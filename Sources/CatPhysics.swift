@@ -55,89 +55,115 @@ enum EyeColorTheme: String, CaseIterable {
 final class CatSettings {
     static let shared = CatSettings()
 
+    private static func readBool(_ d: UserDefaults, _ key: String, default defaultValue: Bool) -> Bool {
+        if let v = d.object(forKey: "KKcat.\(key)") as? Bool { return v }
+        if let v = d.object(forKey: "KuroCat.\(key)") as? Bool { return v }
+        return defaultValue
+    }
+
+    private static func readInt(_ d: UserDefaults, _ key: String, default defaultValue: Int) -> Int {
+        if let v = d.object(forKey: "KKcat.\(key)") as? Int { return v }
+        if let v = d.object(forKey: "KuroCat.\(key)") as? Int { return v }
+        return defaultValue
+    }
+
+    private static func readDouble(_ d: UserDefaults, _ key: String) -> Double? {
+        if d.object(forKey: "KKcat.\(key)") != nil { return d.double(forKey: "KKcat.\(key)") }
+        if d.object(forKey: "KuroCat.\(key)") != nil { return d.double(forKey: "KuroCat.\(key)") }
+        return nil
+    }
+
+    private static func readString(_ d: UserDefaults, _ key: String) -> String? {
+        d.string(forKey: "KKcat.\(key)") ?? d.string(forKey: "KuroCat.\(key)")
+    }
+
     var showKeyBadges: Bool {
-        didSet { UserDefaults.standard.set(showKeyBadges, forKey: "KuroCat.ShowKeyBadges") }
+        didSet { UserDefaults.standard.set(showKeyBadges, forKey: "KKcat.ShowKeyBadges") }
     }
     var showMouseBadges: Bool {
-        didSet { UserDefaults.standard.set(showMouseBadges, forKey: "KuroCat.ShowMouseBadges") }
+        didSet { UserDefaults.standard.set(showMouseBadges, forKey: "KKcat.ShowMouseBadges") }
     }
     var showKeyLegends: Bool {
-        didSet { UserDefaults.standard.set(showKeyLegends, forKey: "KuroCat.ShowKeyLegends") }
+        didSet { UserDefaults.standard.set(showKeyLegends, forKey: "KKcat.ShowKeyLegends") }
     }
     var footEasterEgg: Bool {
-        didSet { UserDefaults.standard.set(footEasterEgg, forKey: "KuroCat.FootEasterEgg") }
+        didSet { UserDefaults.standard.set(footEasterEgg, forKey: "KKcat.FootEasterEgg") }
     }
     var tailEasterEgg: Bool {
-        didSet { UserDefaults.standard.set(tailEasterEgg, forKey: "KuroCat.TailEasterEgg") }
+        didSet { UserDefaults.standard.set(tailEasterEgg, forKey: "KKcat.TailEasterEgg") }
     }
     var keyboardMarquee: Bool {
-        didSet { UserDefaults.standard.set(keyboardMarquee, forKey: "KuroCat.KeyboardMarquee") }
+        didSet { UserDefaults.standard.set(keyboardMarquee, forKey: "KKcat.KeyboardMarquee") }
+    }
+    var highFrameRate: Bool {
+        didSet { UserDefaults.standard.set(highFrameRate, forKey: "KKcat.HighFPS") }
     }
     /// 0 = normal desktop overlay, 1 = OBS transparent window capture, 2 = OBS green screen (#00FF00)
     var obsCaptureMode: Int {
-        didSet { UserDefaults.standard.set(obsCaptureMode, forKey: "KuroCat.OBSCaptureMode") }
+        didSet { UserDefaults.standard.set(obsCaptureMode, forKey: "KKcat.OBSCaptureMode") }
     }
     /// When true in OBS mode, hide cat behind desktop/offscreen while OBS still captures live frames
     var obsHideDesktop: Bool {
-        didSet { UserDefaults.standard.set(obsHideDesktop, forKey: "KuroCat.OBSHideDesktop") }
+        didSet { UserDefaults.standard.set(obsHideDesktop, forKey: "KKcat.OBSHideDesktop") }
     }
     /// Automatically hide the pet when another app enters fullscreen
     var autoHideFullscreen: Bool {
-        didSet { UserDefaults.standard.set(autoHideFullscreen, forKey: "KuroCat.AutoHideFullscreen") }
+        didSet { UserDefaults.standard.set(autoHideFullscreen, forKey: "KKcat.AutoHideFullscreen") }
     }
     var flipHorizontal: Bool {
-        didSet { UserDefaults.standard.set(flipHorizontal, forKey: "KuroCat.FlipHorizontal") }
+        didSet { UserDefaults.standard.set(flipHorizontal, forKey: "KKcat.FlipHorizontal") }
     }
     /// "zh" or "en"
     var language: String {
-        didSet { UserDefaults.standard.set(language, forKey: "KuroCat.Language") }
+        didSet { UserDefaults.standard.set(language, forKey: "KKcat.Language") }
     }
     var isEnglish: Bool { language == "en" }
     /// Runtime-only interactive resize & flip bounding box (toggled via double-click or menu)
     var isEditMode: Bool = false
     var petInteraction: Bool {
-        didSet { UserDefaults.standard.set(petInteraction, forKey: "KuroCat.PetInteraction") }
+        didSet { UserDefaults.standard.set(petInteraction, forKey: "KKcat.PetInteraction") }
     }
     var fullClickThrough: Bool {
-        didSet { UserDefaults.standard.set(fullClickThrough, forKey: "KuroCat.FullClickThrough") }
+        didSet { UserDefaults.standard.set(fullClickThrough, forKey: "KKcat.FullClickThrough") }
     }
     var fullScreenOverlay: Bool {
-        didSet { UserDefaults.standard.set(fullScreenOverlay, forKey: "KuroCat.FullScreenOverlay") }
+        didSet { UserDefaults.standard.set(fullScreenOverlay, forKey: "KKcat.FullScreenOverlay") }
     }
     var scale: CGFloat {
-        didSet { UserDefaults.standard.set(Double(scale), forKey: "KuroCat.Scale") }
+        didSet { UserDefaults.standard.set(Double(scale), forKey: "KKcat.Scale") }
     }
     var coatTheme: CatCoatTheme {
-        didSet { UserDefaults.standard.set(coatTheme.rawValue, forKey: "KuroCat.CoatTheme") }
+        didSet { UserDefaults.standard.set(coatTheme.rawValue, forKey: "KKcat.CoatTheme") }
     }
     var keyboardTheme: KeyboardTheme {
-        didSet { UserDefaults.standard.set(keyboardTheme.rawValue, forKey: "KuroCat.KeyboardTheme") }
+        didSet { UserDefaults.standard.set(keyboardTheme.rawValue, forKey: "KKcat.KeyboardTheme") }
     }
     var eyeTheme: EyeColorTheme {
-        didSet { UserDefaults.standard.set(eyeTheme.rawValue, forKey: "KuroCat.EyeTheme") }
+        didSet { UserDefaults.standard.set(eyeTheme.rawValue, forKey: "KKcat.EyeTheme") }
     }
 
     private init() {
         let d = UserDefaults.standard
-        showKeyBadges = d.object(forKey: "KuroCat.ShowKeyBadges") as? Bool ?? true
-        showMouseBadges = d.object(forKey: "KuroCat.ShowMouseBadges") as? Bool ?? true
-        showKeyLegends = d.object(forKey: "KuroCat.ShowKeyLegends") as? Bool ?? true
-        footEasterEgg = d.object(forKey: "KuroCat.FootEasterEgg") as? Bool ?? true
-        tailEasterEgg = d.object(forKey: "KuroCat.TailEasterEgg") as? Bool ?? true
-        keyboardMarquee = d.object(forKey: "KuroCat.KeyboardMarquee") as? Bool ?? true
-        obsCaptureMode = d.object(forKey: "KuroCat.OBSCaptureMode") as? Int ?? 0
-        obsHideDesktop = d.object(forKey: "KuroCat.OBSHideDesktop") as? Bool ?? false
-        autoHideFullscreen = d.object(forKey: "KuroCat.AutoHideFullscreen") as? Bool ?? false
-        flipHorizontal = d.object(forKey: "KuroCat.FlipHorizontal") as? Bool ?? false
-        language = d.string(forKey: "KuroCat.Language") ?? "zh"
-        petInteraction = d.object(forKey: "KuroCat.PetInteraction") as? Bool ?? true
-        fullClickThrough = d.object(forKey: "KuroCat.FullClickThrough") as? Bool ?? false
-        fullScreenOverlay = d.object(forKey: "KuroCat.FullScreenOverlay") as? Bool ?? true
-        let savedScale = d.double(forKey: "KuroCat.Scale")
+        showKeyBadges = Self.readBool(d, "ShowKeyBadges", default: true)
+        showMouseBadges = Self.readBool(d, "ShowMouseBadges", default: true)
+        showKeyLegends = Self.readBool(d, "ShowKeyLegends", default: true)
+        footEasterEgg = Self.readBool(d, "FootEasterEgg", default: true)
+        tailEasterEgg = Self.readBool(d, "TailEasterEgg", default: true)
+        keyboardMarquee = Self.readBool(d, "KeyboardMarquee", default: false)
+        highFrameRate = Self.readBool(d, "HighFPS", default: false)
+        obsCaptureMode = Self.readInt(d, "OBSCaptureMode", default: 0)
+        obsHideDesktop = Self.readBool(d, "OBSHideDesktop", default: false)
+        autoHideFullscreen = Self.readBool(d, "AutoHideFullscreen", default: false)
+        flipHorizontal = Self.readBool(d, "FlipHorizontal", default: false)
+        language = Self.readString(d, "Language") ?? "zh"
+        petInteraction = Self.readBool(d, "PetInteraction", default: true)
+        fullClickThrough = Self.readBool(d, "FullClickThrough", default: false)
+        fullScreenOverlay = Self.readBool(d, "FullScreenOverlay", default: true)
+        let savedScale = Self.readDouble(d, "Scale") ?? 0
         scale = savedScale > 0.3 ? CGFloat(savedScale) : 1.0
-        coatTheme = CatCoatTheme(rawValue: d.string(forKey: "KuroCat.CoatTheme") ?? "") ?? .classicBlack
-        keyboardTheme = KeyboardTheme(rawValue: d.string(forKey: "KuroCat.KeyboardTheme") ?? "") ?? .classicMilk
-        let savedEye = d.string(forKey: "KuroCat.EyeTheme") ?? ""
+        coatTheme = CatCoatTheme(rawValue: Self.readString(d, "CoatTheme") ?? "") ?? .classicBlack
+        keyboardTheme = KeyboardTheme(rawValue: Self.readString(d, "KeyboardTheme") ?? "") ?? .classicMilk
+        let savedEye = Self.readString(d, "EyeTheme") ?? ""
         eyeTheme = EyeColorTheme.saved(savedEye)
     }
 }
@@ -155,10 +181,19 @@ struct Spring1D {
     }
 
     mutating func step(dt: CGFloat, stiffness: CGFloat = 260, damping: CGFloat = 22) {
+        if abs(target - value) < 0.0005 && abs(velocity) < 0.002 {
+            value = target
+            velocity = 0
+            return
+        }
         let force = (target - value) * stiffness
         let damp = velocity * damping
         velocity += (force - damp) * dt
         value += velocity * dt
+        if abs(target - value) < 0.0005 && abs(velocity) < 0.002 {
+            value = target
+            velocity = 0
+        }
     }
 }
 
@@ -296,7 +331,11 @@ final class CatPhysics {
     // Petting state
     private(set) var petHeadIntensity: CGFloat = 0  // 0..1 -> happy closed lime lines
     private(set) var petBodyIntensity: CGFloat = 0  // 0..1 -> blissful half-squint
-    private(set) var totalPetSessions: Int = UserDefaults.standard.integer(forKey: "KuroCat.PetCount")
+    private(set) var totalPetSessions: Int = {
+        let d = UserDefaults.standard
+        if let v = d.object(forKey: "KKcat.PetCount") as? Int { return v }
+        return d.integer(forKey: "KuroCat.PetCount")
+    }()
     private var petStrokeAccumulator: CGFloat = 0
     private var lastPetTime: CFTimeInterval = 0
     private var isCurrentlyPetting = false
@@ -310,6 +349,7 @@ final class CatPhysics {
     private(set) var isYawning = false
     private var hasYawnedThisIdle = false
     private var sleepZCooldown: CGFloat = 0
+    private var sleepZsSpawned: Int = 0
 
     // Recent key memory so fast single taps linger visibly (~140ms)
     private var recentLeftKey: (key: PhysicalKey, time: CFTimeInterval)?
@@ -323,7 +363,26 @@ final class CatPhysics {
         return min(1.0, max(blinkProgress, max(petClose, sleepClose)))
     }
 
-    var breathingOffset: CGFloat { sin(time * 2.1) * 1.6 }
+    var breathingOffset: CGFloat {
+        if sleepiness >= 0.98 { return 0 }
+        let damp = 1.0 - min(1.0, max(0.0, (sleepiness - 0.83) / 0.15))
+        return sin(time * 2.1) * 1.6 * damp
+    }
+
+    /// Auto-pause keyboard marquee once sleepy/idle so it never burns CPU unattended.
+    var isMarqueeAnimating: Bool {
+        CatSettings.shared.keyboardMarquee && sleepiness < 0.35
+    }
+
+    /// True when the cat is deeply asleep in a completely still ball and needs zero redraws until input.
+    var isDeeplySettled: Bool {
+        !isMarqueeAnimating
+            && keyGlow.isEmpty && floatingKeycaps.isEmpty && sparkles.isEmpty
+            && !isBlinking && !isYawning && petHeadIntensity <= 0.01 && petBodyIntensity <= 0.01
+            && huntIntensity.value <= 0.01 && scruffDrag.value <= 0.01
+            && angerIntensity.value <= 0.01 && dizzyIntensity.value <= 0.01
+            && sleepiness >= 0.98 && lieIntensity.value >= 0.98
+    }
 
     /// True when eyes should draw the signature glowing lime horizontal closed-eye lines
     var isHappyClosedEyes: Bool {
@@ -500,7 +559,7 @@ final class CatPhysics {
         if !isCurrentlyPetting && petStrokeAccumulator > 45 {
             isCurrentlyPetting = true
             totalPetSessions += 1
-            UserDefaults.standard.set(totalPetSessions, forKey: "KuroCat.PetCount")
+            UserDefaults.standard.set(totalPetSessions, forKey: "KKcat.PetCount")
         }
 
         // Gentle nuzzle toward cursor
@@ -610,13 +669,17 @@ final class CatPhysics {
         } else {
             yawnAmount = max(0, yawnAmount - dt * 4.0)
         }
-        if activeKeys.isEmpty && idleSeconds > 45 {
+        if activeKeys.isEmpty && !isScruffDragging && dizzyTimer <= 0 && idleSeconds > 45 {
             let targetSleep = min(1.0, CGFloat((idleSeconds - 45) / 35.0))
             sleepiness += (targetSleep - sleepiness) * dt * 1.5
-            if sleepiness > 0.8 {
+            if targetSleep >= 1.0 && sleepiness > 0.985 {
+                sleepiness = 1.0
+            }
+            if sleepiness >= 0.8 && sleepiness < 0.97 && sleepZsSpawned < 2 {
                 sleepZCooldown -= dt
                 if sleepZCooldown <= 0 {
                     sleepZCooldown = 2.6
+                    sleepZsSpawned += 1
                     sparkles.append(PurrSparkle(
                         position: CGPoint(x: CatPhysics.seatAnchor.x + 42, y: 100),
                         velocity: CGPoint(x: 12, y: -18),
@@ -626,6 +689,10 @@ final class CatPhysics {
             }
         } else {
             sleepiness = max(0, sleepiness - dt * 5.0)
+            if sleepiness < 0.5 {
+                sleepZsSpawned = 0
+                sleepZCooldown = 0
+            }
         }
 
         // 2b. Fast Mouse Movement -> Hunting / Stalking Mode (dilated round boba pupils + low crouch!)
@@ -804,7 +871,7 @@ final class CatPhysics {
         tailTyping.target = (CatSettings.shared.tailEasterEgg && activeKeys.count == 4) ? 1 : 0
         tailTyping.step(dt: dt, stiffness: 180, damping: 24)
         // Marquee chase across the keyboard deck: steady sweep, faster while many keys are held.
-        if CatSettings.shared.keyboardMarquee {
+        if isMarqueeAnimating {
             marqueeBoost.target = max(0, min(1, (CGFloat(activeKeys.count) - 2) / 5))
             marqueeBoost.step(dt: dt, stiffness: 90, damping: 20)
             marqueePhase = (marqueePhase + dt * (0.42 + 0.40 * marqueeBoost.value)).truncatingRemainder(dividingBy: 1.0)
@@ -947,27 +1014,35 @@ final class CatPhysics {
         }
 
         // 7. Tail wag speed reacts organically to energy / petting / hunting tension!
-        let kpmBoost = min(2.4, CGFloat(engine.currentKPM) / 160.0)
-        let petBoost = max(petHeadIntensity, petBodyIntensity) * 1.4
-        let huntBoost = hunt * 2.8
-        let agilityBoost = max(0, min(1, tailAgility.value)) * 3.2
-        let angerBoost = anger * 3.5
-        let tailSpeed: CGFloat = 1.85 + kpmBoost + petBoost + huntBoost + agilityBoost + angerBoost - sleepiness * 1.1
-        tailPhase += dt * tailSpeed
+        if sleepiness < 0.98 {
+            let kpmBoost = min(2.4, CGFloat(engine.currentKPM) / 160.0)
+            let petBoost = max(petHeadIntensity, petBodyIntensity) * 1.4
+            let huntBoost = hunt * 2.8
+            let agilityBoost = max(0, min(1, tailAgility.value)) * 3.2
+            let angerBoost = anger * 3.5
+            let calmFactor = (activeKeys.isEmpty && idleSeconds > 4.0)
+                ? max(0.28, 1.0 - CGFloat(min(1.0, (idleSeconds - 4.0) / 8.0)) * 0.72)
+                : 1.0
+            let baseTailSpeed = max(0, (1.85 - sleepiness * 1.1) * calmFactor)
+            let tailSpeed: CGFloat = baseTailSpeed + kpmBoost + petBoost + huntBoost + agilityBoost + angerBoost
+            tailPhase += dt * tailSpeed
+        }
 
         // 8. Update per-keycap glows
-        let visualActive = Set(activeKeys.map { $0.visualKey })
-        for (k, v) in keyGlow {
-            if visualActive.contains(k) {
-                keyGlow[k] = 1.0
-            } else {
-                let next = v - dt * 4.5
-                if next <= 0.01 { keyGlow.removeValue(forKey: k) }
-                else { keyGlow[k] = next }
+        if !activeKeys.isEmpty || !keyGlow.isEmpty {
+            let visualActive = Set(activeKeys.map { $0.visualKey })
+            for (k, v) in keyGlow {
+                if visualActive.contains(k) {
+                    keyGlow[k] = 1.0
+                } else {
+                    let next = v - dt * 4.5
+                    if next <= 0.01 { keyGlow.removeValue(forKey: k) }
+                    else { keyGlow[k] = next }
+                }
             }
-        }
-        for vk in visualActive {
-            keyGlow[vk] = 1.0
+            for vk in visualActive {
+                keyGlow[vk] = 1.0
+            }
         }
 
         // 9. Update floating keycaps

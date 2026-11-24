@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreText
 import AppKit
 
 enum CatHitZone {
@@ -10,30 +11,102 @@ enum CatHitZone {
 }
 
 enum CatRenderer {
+    private static let sharedRGBSpace = CGColorSpaceCreateDeviceRGB()
+    private static let sharedGraySpace = CGColorSpaceCreateDeviceGray()
+
+    private struct RGBA {
+        var r: CGFloat
+        var g: CGFloat
+        var b: CGFloat
+        var a: CGFloat
+
+        init(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1.0) {
+            self.r = r
+            self.g = g
+            self.b = b
+            self.a = a
+        }
+
+        static let white = RGBA(1, 1, 1, 1)
+
+        static func hex(_ hex: Int, _ alpha: CGFloat = 1.0) -> RGBA {
+            RGBA(
+                CGFloat((hex >> 16) & 255) / 255.0,
+                CGFloat((hex >> 8) & 255) / 255.0,
+                CGFloat(hex & 255) / 255.0,
+                alpha
+            )
+        }
+
+        func withAlpha(_ newAlpha: CGFloat) -> RGBA {
+            RGBA(r, g, b, newAlpha)
+        }
+
+        func blended(with other: RGBA, t: CGFloat) -> RGBA {
+            let c = max(0, min(1, t))
+            return RGBA(
+                r + (other.r - r) * c,
+                g + (other.g - g) * c,
+                b + (other.b - b) * c,
+                a + (other.a - a) * c
+            )
+        }
+
+        var cgColor: CGColor {
+            var comps: [CGFloat] = [r, g, b, a]
+            return CGColor(colorSpace: CatRenderer.sharedRGBSpace, components: &comps)!
+        }
+
+        func setFill(in ctx: CGContext) {
+            ctx.setFillColor(red: r, green: g, blue: b, alpha: a)
+        }
+
+        func setStroke(in ctx: CGContext) {
+            ctx.setStrokeColor(red: r, green: g, blue: b, alpha: a)
+        }
+    }
+
     private static func patterned(_ coat: CatCoatTheme) -> Bool { coat == .shorthair || coat == .orangeWhite }
-    private static func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> NSColor {
-        NSColor(calibratedRed: CGFloat((hex >> 16) & 255)/255,
-                green: CGFloat((hex >> 8) & 255)/255, blue: CGFloat(hex & 255)/255, alpha: alpha)
+    private static func bodyRGBA(_ coat: CatCoatTheme) -> RGBA {
+        coat == .shorthair ? .hex(0xC2C5C1) : (coat == .orangeWhite ? .hex(0xF2EEE4) : catBlackRGBA)
     }
-    private static func bodyColor(_ coat: CatCoatTheme) -> NSColor {
-        coat == .shorthair ? rgb(0xC2C5C1) : (coat == .orangeWhite ? rgb(0xF2EEE4) : catBlack)
+    private static func limbRGBA(_ coat: CatCoatTheme) -> RGBA {
+        coat == .orangeWhite ? .hex(0xD8AA73) : bodyRGBA(coat)
     }
-    private static func limbColor(_ coat: CatCoatTheme) -> NSColor {
-        coat == .orangeWhite ? rgb(0xD8AA73) : bodyColor(coat)
+    private static func pawRGBA(_ coat: CatCoatTheme) -> RGBA {
+        patterned(coat) ? .hex(0xF2EEE4) : (coat == .siamese ? siamesePointRGBA : catBlackRGBA)
     }
-    private static func pawColor(_ coat: CatCoatTheme) -> NSColor {
-        patterned(coat) ? rgb(0xF2EEE4) : (coat == .siamese ? siamesePoint : catBlack)
+    private static func earTailRGBA(_ coat: CatCoatTheme) -> RGBA {
+        coat == .siamese ? siamesePointRGBA : limbRGBA(coat)
     }
-    private static func earTailColor(_ coat: CatCoatTheme) -> NSColor {
-        coat == .siamese ? siamesePoint : limbColor(coat)
+    private static func creaseRGBA(_ coat: CatCoatTheme) -> RGBA {
+        patterned(coat) ? .hex(0x8B8171, 0.60) : contourMintRGBA
     }
-    private static func creaseColor(_ coat: CatCoatTheme) -> NSColor {
-        patterned(coat) ? rgb(0x8B8171, 0.60) : contourMint
+
+    private static func eyePrimaryRGBA(_ theme: EyeColorTheme) -> RGBA {
+        switch theme {
+        case .neonChartreuse: return RGBA(0.79, 0.95, 0.25, 1.0)
+        case .siameseBlue:    return RGBA(0.69, 0.855, 0.95, 1.0)
+        case .warmAmber:      return RGBA(0.98, 0.76, 0.22, 1.0)
+        case .iceCyan:        return RGBA(0.45, 0.92, 0.96, 1.0)
+        case .referenceHazel: return RGBA(218.0 / 255.0, 178.0 / 255.0, 87.0 / 255.0, 1.0)
+        case .softAmber:      return RGBA(217.0 / 255.0, 173.0 / 255.0, 85.0 / 255.0, 1.0)
+        }
+    }
+
+    private static func eyeGlowRGBA(_ theme: EyeColorTheme) -> RGBA {
+        switch theme {
+        case .neonChartreuse: return RGBA(0.77, 0.95, 0.24, 0.85)
+        case .siameseBlue:    return RGBA(0.68, 0.85, 0.95, 0.80)
+        case .warmAmber:      return RGBA(0.98, 0.74, 0.20, 0.85)
+        case .iceCyan:        return RGBA(0.42, 0.90, 0.98, 0.85)
+        case .referenceHazel: return RGBA(218.0 / 255.0, 178.0 / 255.0, 87.0 / 255.0, 0.85)
+        case .softAmber:      return RGBA(217.0 / 255.0, 173.0 / 255.0, 85.0 / 255.0, 0.85)
+        }
     }
 
     static let catBlack = NSColor(calibratedRed: 0.085, green: 0.085, blue: 0.095, alpha: 1.0)
     private static let blackOutlineWidth: CGFloat = 1.6
-    private static let blackOutlineColor = NSColor(calibratedWhite: 1.0, alpha: 0.94)
     static let contourMint = NSColor(calibratedRed: 0.82, green: 0.92, blue: 0.89, alpha: 0.76)
     static let whiskerColor = NSColor(calibratedRed: 0.88, green: 0.90, blue: 0.92, alpha: 0.72)
 
@@ -46,6 +119,182 @@ enum CatRenderer {
     static let siameseOutline  = NSColor(calibratedRed: 0.68,  green: 0.59,  blue: 0.50,  alpha: 0.42) // soft plush rim
     static let siameseCrease   = NSColor(calibratedRed: 0.553, green: 0.471, blue: 0.404, alpha: 0.54) // #8D7867
     static let siameseWhisker  = NSColor(calibratedRed: 0.478, green: 0.388, blue: 0.325, alpha: 0.62) // #7A6353
+
+    private static let catBlackRGBA        = RGBA(0.085, 0.085, 0.095, 1.0)
+    private static let blackOutlineRGBA    = RGBA(1.0, 1.0, 1.0, 0.94)
+    private static let contourMintRGBA     = RGBA(0.82, 0.92, 0.89, 0.76)
+    private static let whiskerRGBA         = RGBA(0.88, 0.90, 0.92, 0.72)
+    private static let siameseCreamRGBA    = RGBA(0.965, 0.937, 0.894, 1.0)
+    private static let siameseLatteRGBA    = RGBA(0.918, 0.859, 0.784, 1.0)
+    private static let siameseMochaRGBA    = RGBA(0.416, 0.314, 0.255, 1.0)
+    private static let siamesePointRGBA    = RGBA(0.208, 0.149, 0.122, 1.0)
+    private static let siameseInnerEarRGBA = RGBA(0.365, 0.275, 0.228, 1.0)
+    private static let siameseOutlineRGBA  = RGBA(0.68,  0.59,  0.50,  0.42)
+    private static let siameseCreaseRGBA   = RGBA(0.553, 0.471, 0.404, 0.54)
+    private static let siameseWhiskerRGBA  = RGBA(0.478, 0.388, 0.325, 0.62)
+
+    // Pre-allocated Siamese CGGradients (zero per-frame gradient or colorspace allocations!)
+    private static let siameseBodyGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [siameseCreamRGBA.cgColor, siameseLatteRGBA.cgColor] as CFArray,
+        locations: [0.15, 1.0]
+    )
+    private static let siameseMaskGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            siamesePointRGBA.cgColor,
+            siamesePointRGBA.withAlpha(0.92).cgColor,
+            siameseMochaRGBA.withAlpha(0.62).cgColor,
+            siameseMochaRGBA.withAlpha(0.0).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.42, 0.74, 1.0]
+    )
+    private static let siameseMuzzleGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            siamesePointRGBA.cgColor,
+            siamesePointRGBA.withAlpha(0.85).cgColor,
+            siamesePointRGBA.withAlpha(0.0).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.50, 1.0]
+    )
+    private static let siameseIrisGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA(0.56, 0.77, 0.90, 1.0).cgColor,
+            RGBA(0.71, 0.87, 0.96, 1.0).cgColor,
+            RGBA(0.86, 0.945, 0.99, 1.0).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.55, 1.0]
+    )
+    private static let siameseLegGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            siameseCreamRGBA.withAlpha(0.0).cgColor,
+            siameseMochaRGBA.withAlpha(0.75).cgColor,
+            siamesePointRGBA.cgColor
+        ] as CFArray,
+        locations: [0.05, 0.50, 0.82]
+    )
+    private static let siameseLimbGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            siameseCreamRGBA.withAlpha(0.0).cgColor,
+            siameseCreamRGBA.cgColor,
+            siameseMochaRGBA.cgColor,
+            siamesePointRGBA.cgColor
+        ] as CFArray,
+        locations: [0.0, 0.16, 0.48, 0.78]
+    )
+
+    // Pre-rendered 64x64 grayscale radial falloff mask for zero-allocation radial glows of any color/radius
+    private static let radialGlowMask: CGImage? = {
+        let size = 64
+        let center = CGFloat(size) * 0.5
+        let maxR = center - 1.0
+        var pixels = [UInt8](repeating: 0, count: size * size)
+        for y in 0..<size {
+            let dy = (CGFloat(y) + 0.5) - center
+            for x in 0..<size {
+                let dx = (CGFloat(x) + 0.5) - center
+                let dist = hypot(dx, dy) / maxR
+                if dist < 1.0 {
+                    pixels[y * size + x] = UInt8((1.0 - dist) * 255.0 + 0.5)
+                }
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bitsPerPixel: 8,
+            bytesPerRow: size,
+            space: sharedGraySpace,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
+    }()
+
+    // Lightweight CoreText line cache replacing per-frame NSGraphicsContext + NSAttributedString allocations
+    private static let fontKeyLegendSingle = NSFont.systemFont(ofSize: 5.2, weight: .semibold) as CTFont
+    private static let fontKeyLegendMulti  = NSFont.systemFont(ofSize: 4.2, weight: .semibold) as CTFont
+    private static let fontBadgeSingle     = NSFont.systemFont(ofSize: 11.5, weight: .bold) as CTFont
+    private static let fontBadgeMulti      = NSFont.systemFont(ofSize: 10.0, weight: .bold) as CTFont
+    private static let fontEditButton      = NSFont.systemFont(ofSize: 10.5, weight: .semibold) as CTFont
+    private static let fontEditScale       = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold) as CTFont
+    private static let fontSleepZ          = NSFont.systemFont(ofSize: 12.0, weight: .bold) as CTFont
+
+    private static let cgColorWhite          = RGBA.white.cgColor
+    private static let cgColorBadgeText      = RGBA(0.12, 0.12, 0.14, 1.0).cgColor
+    private static let cgColorPermissionText = RGBA(0.95, 0.97, 0.90, 1.0).cgColor
+    private static let cgColorKeyLegendDark  = RGBA(0.14, 0.14, 0.16, 0.78).cgColor
+    private static let cgColorKeyLegendLight = RGBA(0.88, 0.90, 0.92, 0.82).cgColor
+
+    private struct TextCacheKey: Hashable {
+        let text: String
+        let styleID: Int
+    }
+
+    private struct CachedTextLine {
+        let line: CTLine
+        let width: CGFloat
+        let ascent: CGFloat
+        let descent: CGFloat
+        let leading: CGFloat
+        var height: CGFloat { ascent + descent + leading }
+    }
+
+    private static var textLineCache: [TextCacheKey: CachedTextLine] = [:]
+
+    private static func makeTextLine(text: String, font: CTFont, color: CGColor?, useContextColor: Bool = false) -> CachedTextLine {
+        var attrs: [CFString: Any] = [kCTFontAttributeName: font]
+        if useContextColor {
+            attrs[kCTForegroundColorFromContextAttributeName] = kCFBooleanTrue
+        } else if let color {
+            attrs[kCTForegroundColorAttributeName] = color
+        }
+        let attrStr = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
+        let line = CTLineCreateWithAttributedString(attrStr)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        return CachedTextLine(line: line, width: width, ascent: ascent, descent: descent, leading: leading)
+    }
+
+    private static func cachedTextLine(_ text: String, styleID: Int) -> CachedTextLine {
+        let key = TextCacheKey(text: text, styleID: styleID)
+        if let hit = textLineCache[key] { return hit }
+        if textLineCache.count >= 64 {
+            textLineCache.removeAll(keepingCapacity: true)
+        }
+        let created: CachedTextLine
+        switch styleID {
+        case 0: created = makeTextLine(text: text, font: fontBadgeSingle, color: cgColorBadgeText)
+        case 1: created = makeTextLine(text: text, font: fontBadgeMulti, color: cgColorBadgeText)
+        case 2: created = makeTextLine(text: text, font: fontEditButton, color: cgColorWhite)
+        case 3: created = makeTextLine(text: text, font: fontEditScale, color: cgColorWhite)
+        case 4: created = makeTextLine(text: text, font: fontEditButton, color: cgColorPermissionText)
+        default: created = makeTextLine(text: text, font: fontSleepZ, color: nil, useContextColor: true)
+        }
+        textLineCache[key] = created
+        return created
+    }
+
+    private static func drawCenteredTextLine(_ tl: CachedTextLine, in ctx: CGContext, centerX: CGFloat, centerY: CGFloat, yOffset: CGFloat = 0) {
+        ctx.saveGState()
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        ctx.textPosition = CGPoint(
+            x: centerX - tl.width * 0.5,
+            y: centerY + (tl.ascent - tl.descent) * 0.5 + yOffset
+        )
+        CTLineDraw(tl.line, ctx)
+        ctx.restoreGState()
+    }
 
     static let permissionPillRect = CGRect(x: 92, y: 294, width: 176, height: 22)
     static let editFlipButtonRect = CGRect(x: 94, y: 12, width: 82, height: 24)
@@ -112,7 +361,7 @@ enum CatRenderer {
 
         let settings = CatSettings.shared
         if settings.obsCaptureMode == 2 {
-            ctx.setFillColor(NSColor(calibratedRed: 0.0, green: 1.0, blue: 0.0, alpha: 1.0).cgColor)
+            ctx.setFillColor(red: 0.0, green: 1.0, blue: 0.0, alpha: 1.0)
             ctx.fill(CGRect(origin: .zero, size: CatPhysics.canvasSize))
         }
         let flipped = settings.flipHorizontal
@@ -139,7 +388,7 @@ enum CatRenderer {
         drawMouse(in: ctx, physics: physics, theme: settings.keyboardTheme)
 
         // 2. Mini Angled 65% Mechanical Keyboard + Dynamic Keycap Glow
-        drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends, flipped: flipped, marquee: settings.keyboardMarquee)
+        drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends, flipped: flipped, marquee: physics.isMarqueeAnimating)
 
         // Rigid-body wobble (pre-dizzy) -> natural sideways collapse onto the keyboard (dizzy >= 0.5)
         let fallAngle: CGFloat = -dizzyFall * 1.46 + sin(physics.time * 9.5) * 0.16 * preWobble
@@ -229,7 +478,7 @@ enum CatRenderer {
                 ctx.saveGState()
                 ctx.translateBy(x: sx, y: sy)
                 ctx.rotate(by: physics.dizzyPhase + CGFloat(i))
-                ctx.setFillColor(NSColor(calibratedRed: 1.0, green: 0.86, blue: 0.22, alpha: 0.96 * dAlpha).cgColor)
+                ctx.setFillColor(red: 1.0, green: 0.86, blue: 0.22, alpha: 0.96 * dAlpha)
                 let star = CGMutablePath()
                 for k in 0..<8 {
                     let rad = (k % 2 == 0) ? r : r * 0.42
@@ -251,7 +500,9 @@ enum CatRenderer {
         }
 
         // 9. Subtle Petting Sparkles / Sleep Z
-        drawSparkles(in: ctx, physics: physics, eyeTheme: settings.eyeTheme)
+        if !physics.sparkles.isEmpty {
+            drawSparkles(in: ctx, physics: physics, eyeTheme: settings.eyeTheme)
+        }
 
         if flipped {
             ctx.restoreGState()
@@ -275,11 +526,11 @@ enum CatRenderer {
         let boxRect = CGRect(x: 10, y: 10, width: 340, height: 300)
         let boxPath = CGPath(roundedRect: boxRect, cornerWidth: 12, cornerHeight: 12, transform: nil)
 
-        ctx.setFillColor(NSColor(calibratedRed: 0.16, green: 0.56, blue: 0.98, alpha: 0.07).cgColor)
+        ctx.setFillColor(red: 0.16, green: 0.56, blue: 0.98, alpha: 0.07)
         ctx.addPath(boxPath)
         ctx.fillPath()
 
-        ctx.setStrokeColor(NSColor(calibratedRed: 0.20, green: 0.62, blue: 1.0, alpha: 0.92).cgColor)
+        ctx.setStrokeColor(red: 0.20, green: 0.62, blue: 1.0, alpha: 0.92)
         ctx.setLineWidth(1.8)
         ctx.setLineDash(phase: 0, lengths: [6, 4])
         ctx.addPath(boxPath)
@@ -289,56 +540,43 @@ enum CatRenderer {
         for c in editCorners {
             let r: CGFloat = 6.5
             let hRect = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-            ctx.setFillColor(NSColor.white.cgColor)
+            ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
             ctx.fillEllipse(in: hRect)
-            ctx.setStrokeColor(NSColor(calibratedRed: 0.14, green: 0.52, blue: 0.96, alpha: 1.0).cgColor)
+            ctx.setStrokeColor(red: 0.14, green: 0.52, blue: 0.96, alpha: 1.0)
             ctx.setLineWidth(2.0)
             ctx.strokeEllipse(in: hRect)
         }
 
         func drawBtn(_ rect: CGRect, title: String, primary: Bool) {
             let p = CGPath(roundedRect: rect, cornerWidth: 11, cornerHeight: 11, transform: nil)
-            let fill = primary
-                ? NSColor(calibratedRed: 0.16, green: 0.54, blue: 0.96, alpha: 0.95)
-                : NSColor(calibratedRed: 0.14, green: 0.15, blue: 0.19, alpha: 0.88)
-            ctx.setFillColor(fill.cgColor)
+            if primary {
+                ctx.setFillColor(red: 0.16, green: 0.54, blue: 0.96, alpha: 0.95)
+            } else {
+                ctx.setFillColor(red: 0.14, green: 0.15, blue: 0.19, alpha: 0.88)
+            }
             ctx.addPath(p)
             ctx.fillPath()
-            ctx.setStrokeColor(NSColor(calibratedWhite: 1.0, alpha: 0.28).cgColor)
+            ctx.setStrokeColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.28)
             ctx.setLineWidth(0.9)
             ctx.addPath(p)
             ctx.strokePath()
 
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
-                .foregroundColor: NSColor.white
-            ]
-            let ns = NSAttributedString(string: title, attributes: attrs)
-            let sz = ns.size()
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-            ns.draw(at: CGPoint(x: rect.midX - sz.width * 0.5, y: rect.midY - sz.height * 0.5))
-            NSGraphicsContext.restoreGraphicsState()
+            let tl = cachedTextLine(title, styleID: 2)
+            drawCenteredTextLine(tl, in: ctx, centerX: rect.midX, centerY: rect.midY)
         }
 
         drawBtn(editFlipButtonRect, title: isEnglish ? "⇄ Flip" : "⇄ 翻转", primary: false)
         drawBtn(editDoneButtonRect, title: isEnglish ? "✓ Done" : "✓ 完成", primary: true)
 
         let scaleStr = String(format: "%.0f%%", scale * 100)
-        let sAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        let sns = NSAttributedString(string: scaleStr, attributes: sAttrs)
-        let ssz = sns.size()
-        let pill = CGRect(x: 180 - (ssz.width + 12) * 0.5, y: 298 - (ssz.height + 4) * 0.5, width: ssz.width + 12, height: ssz.height + 4)
-        ctx.setFillColor(NSColor(calibratedRed: 0.12, green: 0.13, blue: 0.16, alpha: 0.82).cgColor)
+        let stl = cachedTextLine(scaleStr, styleID: 3)
+        let pillW = stl.width + 12
+        let pillH = stl.height + 4
+        let pill = CGRect(x: 180 - pillW * 0.5, y: 298 - pillH * 0.5, width: pillW, height: pillH)
+        ctx.setFillColor(red: 0.12, green: 0.13, blue: 0.16, alpha: 0.82)
         ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 6, cornerHeight: 6, transform: nil))
         ctx.fillPath()
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        sns.draw(at: CGPoint(x: pill.midX - ssz.width * 0.5, y: pill.midY - ssz.height * 0.5))
-        NSGraphicsContext.restoreGraphicsState()
+        drawCenteredTextLine(stl, in: ctx, centerX: pill.midX, centerY: pill.midY)
 
         ctx.restoreGState()
     }
@@ -366,32 +604,30 @@ enum CatRenderer {
         ctx.rotate(by: 0.22) // angled naturally for the cat's right paw (facing the cat!)
 
         // Soft underside shadow
-        ctx.saveGState()
-        ctx.setFillColor(NSColor(calibratedWhite: 0.0, alpha: 0.24).cgColor)
+        ctx.setFillColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.24)
         ctx.fillEllipse(in: CGRect(x: -13.5, y: -13.5 + 4.0, width: 27, height: 31))
-        ctx.restoreGState()
 
         let bodyRect = CGRect(x: -13.5, y: -16.5, width: 27, height: 33)
-        let bodyColor: NSColor
-        let borderColor: NSColor
-        let wheelColor: NSColor
+        let bodyColor: RGBA
+        let borderColor: RGBA
+        let wheelColor: RGBA
         switch theme {
         case .classicMilk:
-            bodyColor = NSColor(calibratedRed: 0.955, green: 0.950, blue: 0.925, alpha: 1.0)
-            borderColor = NSColor(calibratedRed: 0.14, green: 0.14, blue: 0.16, alpha: 1.0)
-            wheelColor = NSColor(calibratedRed: 0.96, green: 0.69, blue: 0.16, alpha: 1.0)
+            bodyColor = RGBA(0.955, 0.950, 0.925, 1.0)
+            borderColor = RGBA(0.14, 0.14, 0.16, 1.0)
+            wheelColor = RGBA(0.96, 0.69, 0.16, 1.0)
         case .midnightHacker:
-            bodyColor = NSColor(calibratedRed: 0.20, green: 0.21, blue: 0.24, alpha: 1.0)
-            borderColor = NSColor(calibratedRed: 0.08, green: 0.08, blue: 0.10, alpha: 1.0)
-            wheelColor = NSColor(calibratedRed: 0.78, green: 0.95, blue: 0.25, alpha: 1.0)
+            bodyColor = RGBA(0.20, 0.21, 0.24, 1.0)
+            borderColor = RGBA(0.08, 0.08, 0.10, 1.0)
+            wheelColor = RGBA(0.78, 0.95, 0.25, 1.0)
         case .retroCream:
-            bodyColor = NSColor(calibratedRed: 0.89, green: 0.87, blue: 0.82, alpha: 1.0)
-            borderColor = NSColor(calibratedRed: 0.20, green: 0.19, blue: 0.18, alpha: 1.0)
-            wheelColor = NSColor(calibratedRed: 0.88, green: 0.42, blue: 0.24, alpha: 1.0)
+            bodyColor = RGBA(0.89, 0.87, 0.82, 1.0)
+            borderColor = RGBA(0.20, 0.19, 0.18, 1.0)
+            wheelColor = RGBA(0.88, 0.42, 0.24, 1.0)
         }
 
         // Mouse body (palm-rest dome toward cat at top, click buttons & scroll wheel away from cat at bottom!)
-        ctx.setFillColor(bodyColor.cgColor)
+        bodyColor.setFill(in: ctx)
         ctx.fillEllipse(in: bodyRect)
 
         // Subtle click flash highlight (cat-facing: left button = inner right side, right button = outer left side!)
@@ -399,7 +635,7 @@ enum CatRenderer {
             ctx.saveGState()
             ctx.addEllipse(in: bodyRect)
             ctx.clip()
-            ctx.setFillColor(NSColor(calibratedRed: 0.79, green: 0.95, blue: 0.25, alpha: 0.38 * physics.mousePressLeft.value).cgColor)
+            ctx.setFillColor(red: 0.79, green: 0.95, blue: 0.25, alpha: 0.38 * physics.mousePressLeft.value)
             ctx.fill(CGRect(x: 0, y: 0, width: 14, height: 17))
             ctx.restoreGState()
         }
@@ -407,13 +643,13 @@ enum CatRenderer {
             ctx.saveGState()
             ctx.addEllipse(in: bodyRect)
             ctx.clip()
-            ctx.setFillColor(NSColor(calibratedRed: 0.79, green: 0.95, blue: 0.25, alpha: 0.38 * physics.mousePressRight.value).cgColor)
+            ctx.setFillColor(red: 0.79, green: 0.95, blue: 0.25, alpha: 0.38 * physics.mousePressRight.value)
             ctx.fill(CGRect(x: -14, y: 0, width: 14, height: 17))
             ctx.restoreGState()
         }
 
         // Button split seam pointing forward (bottom, away from cat!)
-        ctx.setStrokeColor(borderColor.withAlphaComponent(0.32).cgColor)
+        borderColor.withAlpha(0.32).setStroke(in: ctx)
         ctx.setLineWidth(1.05)
         ctx.move(to: CGPoint(x: 0, y: 16))
         ctx.addLine(to: CGPoint(x: 0, y: 1.5))
@@ -422,12 +658,12 @@ enum CatRenderer {
         // Signature amber scroll wheel on the front (bottom) half facing away from cat
         let wheelRect = CGRect(x: -1.9, y: 2.5, width: 3.8, height: 8.5)
         let wheelPath = CGPath(roundedRect: wheelRect, cornerWidth: 1.9, cornerHeight: 1.9, transform: nil)
-        ctx.setFillColor(wheelColor.cgColor)
+        wheelColor.setFill(in: ctx)
         ctx.addPath(wheelPath)
         ctx.fillPath()
 
         // Outer crisp outline
-        ctx.setStrokeColor(borderColor.cgColor)
+        borderColor.setStroke(in: ctx)
         ctx.setLineWidth(1.7)
         ctx.strokeEllipse(in: bodyRect)
 
@@ -444,7 +680,7 @@ enum CatRenderer {
             let pixels = CGRect(x: bounds.minX * scale.width, y: bounds.minY * scale.height,
                                 width: bounds.width * scale.width, height: bounds.height * scale.height).integral
             guard let ctx = CGContext(data: nil, width: Int(pixels.width), height: Int(pixels.height),
-                                      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: CatRenderer.sharedRGBSpace,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
             ctx.translateBy(x: -pixels.minX, y: pixels.maxY)
             ctx.scaleBy(x: scale.width, y: -scale.height)
@@ -473,28 +709,48 @@ enum CatRenderer {
         let scale: CGSize
     }
 
-    private struct KeyboardArtwork {
-        let style: KeyboardStyle
-        let chassis: KeyboardBitmap?
-        let idle: KeyboardBitmap?
-        let keys: [KeyboardKeyArtwork]
-        let deckPath: CGPath
-        let deckStart: CGPoint
-        let deckEnd: CGPoint
+    private struct KeyLegendLayout {
+        let line: CTLine
+        let width: CGFloat
+        let ascent: CGFloat
+        let descent: CGFloat
+        let transform: CGAffineTransform
+
+        func draw(in ctx: CGContext) {
+            ctx.saveGState()
+            ctx.concatenate(transform)
+            ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            ctx.textPosition = CGPoint(x: -width * 0.5, y: (ascent - descent) * 0.5)
+            CTLineDraw(line, ctx)
+            ctx.restoreGState()
+        }
     }
 
     private struct KeyboardKeyArtwork {
         let key: PhysicalKey
         let center: CGPoint
         let path: CGPath
-        let fill: NSColor
+        let fill: RGBA
+        let fillCGColor: CGColor
         let border: CGColor
-        let legend: KeyboardBitmap?
-        let resting: KeyboardBitmap?
+        let legend: KeyLegendLayout?
     }
 
-    // Keep only the currently displayed keyboard. Retina scale can change when the window moves screens.
+    private struct KeyboardArtwork {
+        let style: KeyboardStyle
+        let chassis: KeyboardBitmap?
+        let idle: KeyboardBitmap?
+        let keys: [KeyboardKeyArtwork]
+        let keyIndexByKey: [PhysicalKey: Int]
+        let deckCGColor: CGColor
+        let deckPath: CGPath
+        let deckStart: CGPoint
+        let deckEnd: CGPoint
+    }
+
+    // Keep only the currently displayed keyboard (just 2 bitmaps: chassis + idle!).
     private static var keyboardArtwork: KeyboardArtwork?
+    private static let marqueeStops: [CGFloat] = (0..<24).map { CGFloat($0) / 23.0 }
 
     private static func drawKeyboard(
         in ctx: CGContext,
@@ -516,20 +772,54 @@ enum CatRenderer {
         }
         guard let artwork = keyboardArtwork else { return }
 
-        let glowBaseColor = eyeTheme.glowColor
-        if !marquee, physics.keyGlow.isEmpty, let idle = artwork.idle {
-            idle.draw(in: ctx)
+        let glowRGBA = eyeGlowRGBA(eyeTheme)
+        if !marquee {
+            if let idle = artwork.idle {
+                idle.draw(in: ctx)
+                if !physics.keyGlow.isEmpty {
+                    var activeIndices: [Int] = []
+                    activeIndices.reserveCapacity(physics.keyGlow.count)
+                    for (k, g) in physics.keyGlow where g > 0.001 {
+                        if let idx = artwork.keyIndexByKey[k] {
+                            activeIndices.append(idx)
+                        }
+                    }
+                    if activeIndices.count > 1 { activeIndices.sort() }
+                    ctx.saveGState()
+                    ctx.setFillColor(artwork.deckCGColor)
+                    ctx.setStrokeColor(artwork.deckCGColor)
+                    ctx.setLineWidth(0.8)
+                    for idx in activeIndices {
+                        ctx.addPath(artwork.keys[idx].path)
+                        ctx.drawPath(using: .fillStroke)
+                    }
+                    ctx.restoreGState()
+                    for idx in activeIndices {
+                        let key = artwork.keys[idx]
+                        drawKeyboardKey(key, in: ctx, glow: physics.keyGlow[key.key] ?? 0,
+                                        glowRGBA: glowRGBA, backlight: nil)
+                    }
+                }
+            } else {
+                artwork.chassis?.draw(in: ctx)
+                for key in artwork.keys {
+                    drawKeyboardKey(key, in: ctx, glow: physics.keyGlow[key.key] ?? 0,
+                                    glowRGBA: glowRGBA, backlight: nil)
+                }
+            }
         } else {
             artwork.chassis?.draw(in: ctx)
             let phase = physics.marqueePhase.truncatingRemainder(dividingBy: 1)
-            let backlight = marquee
-                ? KeyboardMarquee(phase: phase, color: hsvColor(hue: phase + 0.52, saturation: 0.55, value: 1),
-                                  start: artwork.deckStart, end: artwork.deckEnd)
-                : nil
-            if let backlight { drawMarquee(backlight, in: ctx, clippedTo: artwork.deckPath) }
+            let backlight = KeyboardMarquee(
+                phase: phase,
+                color: hsvRGBA(hue: phase + 0.52, saturation: 0.55, value: 1),
+                start: artwork.deckStart,
+                end: artwork.deckEnd
+            )
+            drawMarquee(backlight, in: ctx, clippedTo: artwork.deckPath)
             for key in artwork.keys {
                 drawKeyboardKey(key, in: ctx, glow: physics.keyGlow[key.key] ?? 0,
-                                glowColor: glowBaseColor, backlight: backlight)
+                                glowRGBA: glowRGBA, backlight: backlight)
             }
         }
 
@@ -537,7 +827,7 @@ enum CatRenderer {
         for (key, glow) in physics.keyGlow where glow > 0.05 {
             let center = KeyboardLayout.canvasPoint(for: key)
             drawRadialGlow(in: ctx, center: center, radius: 17.0 + glow * 6.0,
-                           color: glowBaseColor.withAlphaComponent(0.36 * glow))
+                           color: glowRGBA.withAlpha(0.36 * glow))
         }
     }
 
@@ -557,32 +847,31 @@ enum CatRenderer {
             radius: 6
         )
 
-        // Dark 3D chassis lower lip
-        let baseColor: NSColor
-        let deckColor: NSColor
-        let keyColor: NSColor
-        let keyBorderColor: NSColor
-        let accentColor: NSColor
+        let baseColor: RGBA
+        let deckColor: RGBA
+        let keyColor: RGBA
+        let keyBorderColor: RGBA
+        let accentColor: RGBA
 
         switch style.theme {
         case .classicMilk:
-            baseColor = NSColor(calibratedRed: 0.10, green: 0.10, blue: 0.12, alpha: 1.0)
-            deckColor = NSColor(calibratedRed: 0.14, green: 0.14, blue: 0.16, alpha: 1.0)
-            keyColor = NSColor(calibratedRed: 0.968, green: 0.964, blue: 0.942, alpha: 1.0)
-            keyBorderColor = NSColor(calibratedRed: 0.78, green: 0.77, blue: 0.74, alpha: 0.75)
-            accentColor = NSColor(calibratedRed: 0.97, green: 0.70, blue: 0.16, alpha: 1.0)
+            baseColor = RGBA(0.10, 0.10, 0.12, 1.0)
+            deckColor = RGBA(0.14, 0.14, 0.16, 1.0)
+            keyColor = RGBA(0.968, 0.964, 0.942, 1.0)
+            keyBorderColor = RGBA(0.78, 0.77, 0.74, 0.75)
+            accentColor = RGBA(0.97, 0.70, 0.16, 1.0)
         case .midnightHacker:
-            baseColor = NSColor(calibratedRed: 0.06, green: 0.06, blue: 0.08, alpha: 1.0)
-            deckColor = NSColor(calibratedRed: 0.10, green: 0.11, blue: 0.13, alpha: 1.0)
-            keyColor = NSColor(calibratedRed: 0.21, green: 0.22, blue: 0.25, alpha: 1.0)
-            keyBorderColor = NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.13, alpha: 0.95)
-            accentColor = NSColor(calibratedRed: 0.77, green: 0.94, blue: 0.25, alpha: 1.0)
+            baseColor = RGBA(0.06, 0.06, 0.08, 1.0)
+            deckColor = RGBA(0.10, 0.11, 0.13, 1.0)
+            keyColor = RGBA(0.21, 0.22, 0.25, 1.0)
+            keyBorderColor = RGBA(0.11, 0.11, 0.13, 0.95)
+            accentColor = RGBA(0.77, 0.94, 0.25, 1.0)
         case .retroCream:
-            baseColor = NSColor(calibratedRed: 0.25, green: 0.24, blue: 0.22, alpha: 1.0)
-            deckColor = NSColor(calibratedRed: 0.38, green: 0.36, blue: 0.33, alpha: 1.0)
-            keyColor = NSColor(calibratedRed: 0.90, green: 0.88, blue: 0.82, alpha: 1.0)
-            keyBorderColor = NSColor(calibratedRed: 0.68, green: 0.65, blue: 0.60, alpha: 0.85)
-            accentColor = NSColor(calibratedRed: 0.88, green: 0.42, blue: 0.24, alpha: 1.0)
+            baseColor = RGBA(0.25, 0.24, 0.22, 1.0)
+            deckColor = RGBA(0.38, 0.36, 0.33, 1.0)
+            keyColor = RGBA(0.90, 0.88, 0.82, 1.0)
+            keyBorderColor = RGBA(0.68, 0.65, 0.60, 0.85)
+            accentColor = RGBA(0.88, 0.42, 0.24, 1.0)
         }
 
         let lowerChassis = roundedQuadPath(
@@ -595,25 +884,31 @@ enum CatRenderer {
         let topChassis = roundedQuadPath(tl: tl, tr: tr, br: br, bl: bl, radius: 5.0)
         let bounds = shadowPath.boundingBoxOfPath.union(lowerChassis.boundingBoxOfPath)
             .union(topChassis.boundingBoxOfPath).insetBy(dx: -2, dy: -2)
+        let deckCG = deckColor.cgColor
         let chassis = KeyboardBitmap(bounds: bounds, scale: style.scale) { ctx in
-            ctx.setFillColor(NSColor(calibratedWhite: 0, alpha: 0.22).cgColor)
+            ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 0.22)
             ctx.addPath(shadowPath)
             ctx.fillPath()
-            ctx.setFillColor(baseColor.cgColor)
+            baseColor.setFill(in: ctx)
             ctx.addPath(lowerChassis)
             ctx.fillPath()
-            ctx.setFillColor(deckColor.cgColor)
+            deckColor.setFill(in: ctx)
             ctx.addPath(topChassis)
             ctx.fillPath()
         }
 
-        // Individual keycaps — tight clean mechanical spacing matching the reference video
+        // Individual keycaps — vector paths + cached CoreText CTLine legends (zero per-key bitmaps!)
         let padU: CGFloat = 0.0028
         let padV: CGFloat = 0.014
         let border = keyBorderColor.cgColor
+        let keyCG = keyColor.cgColor
+        let accentCG = accentColor.cgColor
 
-        let keys = KeyboardLayout.keycaps.map { cap in
-            // 180° rotated to face the cat: su = 1 - u, sv = 1 - v
+        var indexMap: [PhysicalKey: Int] = [:]
+        indexMap.reserveCapacity(KeyboardLayout.keycaps.count)
+
+        let keys: [KeyboardKeyArtwork] = KeyboardLayout.keycaps.enumerated().map { idx, cap in
+            indexMap[cap.key] = idx
             let su0 = (1.0 - (cap.xUnits + cap.widthUnits)) + padU
             let su1 = (1.0 - cap.xUnits) - padU
             let sv0 = (1.0 - CGFloat(cap.row + 1) / 5.0) + padV
@@ -628,70 +923,67 @@ enum CatRenderer {
             let center = CGPoint(x: (kTL.x + kTR.x + kBR.x + kBL.x) * 0.25,
                                  y: (kTL.y + kTR.y + kBR.y + kBL.y) * 0.25)
             let fill = cap.isAmberAccent ? accentColor : keyColor
-            let keyBounds = kPath.boundingBoxOfPath.insetBy(dx: -2, dy: -2)
-            var legendBitmap: KeyboardBitmap?
+            let fillCG = cap.isAmberAccent ? accentCG : keyCG
+
+            var legendLayout: KeyLegendLayout?
             if style.showLegends {
                 let isSpace = cap.key == .space
                 let legend = isSpace ? "space" : keycapLegend(cap.key)
                 if !legend.isEmpty {
                     var labelCenter = center
                     if isSpace {
-                        // The spacebar sits right under the cat: its legs hide the middle, and an
-                        // unlabeled visible end looked like an odd blank patch beside the cat.
-                        // Label the end that stays visible instead.
                         labelCenter = KeyboardLayout.screenQuadPoint(su: su0 + (su1 - su0) * 0.82, sv: (sv0 + sv1) * 0.5)
                     }
-                    let textColor: NSColor
-                    if cap.isAmberAccent || style.theme != .midnightHacker {
-                        textColor = NSColor(calibratedRed: 0.14, green: 0.14, blue: 0.16, alpha: 0.78)
-                    } else {
-                        textColor = NSColor(calibratedRed: 0.88, green: 0.90, blue: 0.92, alpha: 0.82)
-                    }
-                    let fontSize: CGFloat = legend.count <= 1 ? 5.2 : 4.2
-                    let attrs: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
-                        .foregroundColor: textColor
-                    ]
-                    let str = NSAttributedString(string: legend, attributes: attrs)
-                    let size = str.size()
-                    let textRect = CGRect(x: -size.width * 0.5, y: -size.height * 0.5,
-                                          width: size.width, height: size.height)
-                    // Keyboard faces the cat (180°), so legends read upright from the cat's seat.
+                    let textCG = (cap.isAmberAccent || style.theme != .midnightHacker) ? cgColorKeyLegendDark : cgColorKeyLegendLight
+                    let font = legend.count <= 1 ? fontKeyLegendSingle : fontKeyLegendMulti
+                    let tlLine = makeTextLine(text: legend, font: font, color: textCG)
                     var transform = CGAffineTransform(translationX: labelCenter.x, y: labelCenter.y).rotated(by: .pi + 0.052)
                     if style.flipped { transform = transform.scaledBy(x: -1, y: 1) }
-                    legendBitmap = KeyboardBitmap(bounds: textRect.applying(transform).insetBy(dx: -2, dy: -2),
-                                                  scale: style.scale) { ctx in
-                        ctx.concatenate(transform)
-                        NSGraphicsContext.saveGraphicsState()
-                        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-                        str.draw(at: textRect.origin)
-                        NSGraphicsContext.restoreGraphicsState()
-                    }
+                    legendLayout = KeyLegendLayout(
+                        line: tlLine.line,
+                        width: tlLine.width,
+                        ascent: tlLine.ascent,
+                        descent: tlLine.descent,
+                        transform: transform
+                    )
                 }
             }
-            let restingBounds = legendBitmap.map { keyBounds.union($0.bounds) } ?? keyBounds
-            let resting = KeyboardBitmap(bounds: restingBounds, scale: style.scale) { ctx in
-                drawKeycap(in: ctx, path: kPath, fill: fill.cgColor, border: border)
-                legendBitmap?.draw(in: ctx)
-            }
-            return KeyboardKeyArtwork(key: cap.key, center: center, path: kPath, fill: fill, border: border,
-                                      legend: legendBitmap, resting: resting)
+            return KeyboardKeyArtwork(
+                key: cap.key,
+                center: center,
+                path: kPath,
+                fill: fill,
+                fillCGColor: fillCG,
+                border: border,
+                legend: legendLayout
+            )
         }
 
         let idle = KeyboardBitmap(bounds: bounds, scale: style.scale) { ctx in
             chassis?.draw(in: ctx)
             for key in keys {
-                drawKeyboardKey(key, in: ctx, glow: 0, glowColor: accentColor)
+                drawKeycap(in: ctx, path: key.path, fill: key.fillCGColor, border: key.border)
+                key.legend?.draw(in: ctx)
             }
         }
-        return KeyboardArtwork(style: style, chassis: chassis, idle: idle, keys: keys,
-                               deckPath: topChassis, deckStart: tl, deckEnd: br)
+        return KeyboardArtwork(
+            style: style,
+            chassis: chassis,
+            idle: idle,
+            keys: keys,
+            keyIndexByKey: indexMap,
+            deckCGColor: deckCG,
+            deckPath: topChassis,
+            deckStart: tl,
+            deckEnd: br
+        )
     }
 
     private static func drawKeyboardKey(_ key: KeyboardKeyArtwork, in ctx: CGContext, glow: CGFloat,
-                                        glowColor: NSColor, backlight: KeyboardMarquee? = nil) {
-        if backlight == nil, glow == 0, let resting = key.resting {
-            resting.draw(in: ctx)
+                                        glowRGBA: RGBA, backlight: KeyboardMarquee? = nil) {
+        if backlight == nil && glow <= 0.001 {
+            drawKeycap(in: ctx, path: key.path, fill: key.fillCGColor, border: key.border)
+            key.legend?.draw(in: ctx)
             return
         }
 
@@ -700,28 +992,35 @@ enum CatRenderer {
         let illumination = backlight?.illumination(at: center) ?? 0
         var color = key.fill
         if let backlight, illumination > 0.015 {
-            let lit = blendColor(backlight.color, .white, t: illumination * illumination * 0.5)
-            color = blendColor(color, lit, t: illumination * 0.88)
+            let lit = backlight.color.blended(with: .white, t: illumination * illumination * 0.5)
+            color = color.blended(with: lit, t: illumination * 0.88)
         }
         if glow > 0.02 {
-            color = blendColor(color, glowColor, t: glow * 0.55)
+            color = color.blended(with: glowRGBA, t: glow * 0.55)
         }
 
         ctx.saveGState()
-        ctx.translateBy(x: 0, y: pressDepth)
-        if let backlight, illumination > 0.10 {
-            let border = backlight.color.withAlphaComponent(illumination * 215.0 / 255.0).cgColor
-            drawKeycap(in: ctx, path: key.path, fill: color.cgColor, border: border, borderWidth: 1.0)
-        } else {
-            drawKeycap(in: ctx, path: key.path, fill: color.cgColor, border: key.border)
+        if pressDepth > 0.001 {
+            ctx.translateBy(x: 0, y: pressDepth)
         }
+        color.setFill(in: ctx)
+        if let backlight, illumination > 0.10 {
+            backlight.color.withAlpha(illumination * 215.0 / 255.0).setStroke(in: ctx)
+            ctx.setLineWidth(1.0)
+        } else {
+            ctx.setStrokeColor(key.border)
+            ctx.setLineWidth(0.65)
+        }
+        ctx.addPath(key.path)
+        ctx.drawPath(using: .fillStroke)
+
         if let backlight, illumination > 0.45 {
             ctx.saveGState()
             ctx.translateBy(x: key.center.x, y: key.center.y)
             ctx.scaleBy(x: 15.0, y: 10.5)
             let bloom = (illumination - 0.45) / 0.55
             drawRadialGlow(in: ctx, center: .zero, radius: 1.0,
-                           color: backlight.color.withAlphaComponent(bloom * 135.0 / 255.0))
+                           color: backlight.color.withAlpha(bloom * 135.0 / 255.0))
             ctx.restoreGState()
         }
         key.legend?.draw(in: ctx)
@@ -739,14 +1038,14 @@ enum CatRenderer {
 
     private struct KeyboardMarquee {
         let phase: CGFloat
-        let color: NSColor
+        let color: RGBA
         let start: CGPoint
         let end: CGPoint
         let dx: CGFloat
         let dy: CGFloat
         let lengthSquared: CGFloat
 
-        init(phase: CGFloat, color: NSColor, start: CGPoint, end: CGPoint) {
+        init(phase: CGFloat, color: RGBA, start: CGPoint, end: CGPoint) {
             self.phase = phase
             self.color = color
             self.start = start
@@ -771,17 +1070,16 @@ enum CatRenderer {
         ctx.saveGState()
         ctx.addPath(deck)
         ctx.clip()
-        let stops = (0..<24).map { CGFloat($0) / 23 }
-        let colors = stops.map { stop in
-            light.color.withAlphaComponent(light.wave(at: stop) * 200.0 / 255.0).cgColor
+        let colors = marqueeStops.map { stop in
+            light.color.withAlpha(light.wave(at: stop) * 200.0 / 255.0).cgColor
         }
-        if let band = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: stops) {
+        if let band = CGGradient(colorsSpace: sharedRGBSpace, colors: colors as CFArray, locations: marqueeStops) {
             ctx.drawLinearGradient(band, start: light.start, end: light.end,
                                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         }
         let head = CGPoint(x: light.start.x + light.dx * light.phase, y: light.start.y + light.dy * light.phase)
         drawRadialGlow(in: ctx, center: head, radius: 44.0,
-                       color: NSColor(calibratedRed: 240.0 / 255, green: 252.0 / 255, blue: 1, alpha: 150.0 / 255))
+                       color: RGBA(240.0 / 255.0, 252.0 / 255.0, 1.0, 150.0 / 255.0))
         ctx.restoreGState()
     }
 
@@ -817,7 +1115,8 @@ enum CatRenderer {
         let baseTip = CGPoint(x: idleTip.x + (target.x - idleTip.x) * reach, y: idleTip.y + (target.y - idleTip.y) * reach)
 
         // When curling up to sleep, tail sweeps smoothly around the front to wrap cozily around the cat ball!
-        let sleepWag = sin(p * 0.6) * 2.0
+        let wagDamp: CGFloat = physics.sleepiness >= 0.98 ? 0 : (1.0 - min(1.0, max(0.0, (physics.sleepiness - 0.83) / 0.15)))
+        let sleepWag = sin(p * 0.6) * 2.0 * wagDamp
         let wrapRoot = CGPoint(x: seatX + 40, y: seatY - 2)
         let wrapC1 = CGPoint(x: seatX + 54, y: seatY + 13)
         let wrapC2 = CGPoint(x: seatX + 14, y: seatY + 17)
@@ -837,7 +1136,7 @@ enum CatRenderer {
 
         ctx.saveGState()
         if outlineOnly {
-            ctx.setStrokeColor(blackOutlineColor.cgColor)
+            blackOutlineRGBA.setStroke(in: ctx)
             ctx.setLineWidth(11.0 + blackOutlineWidth * 2.0)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
@@ -847,21 +1146,20 @@ enum CatRenderer {
             ctx.restoreGState()
             return
         }
-        let tailColor = earTailColor(coat)
-        ctx.setStrokeColor(tailColor.cgColor)
+        earTailRGBA(coat).setStroke(in: ctx)
         ctx.setLineWidth(coat == .siamese ? 9.5 : 11.0)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         ctx.move(to: root)
         ctx.addCurve(to: tip, control1: c1, control2: c2)
-        let tailLine = ctx.path
+        let tailLine = patterned(coat) ? ctx.path : nil
         ctx.strokePath()
         // Crisp upper separation rim on wrapped sleeping tail so it stands out cleanly against the curled torso!
         if lieS > 0.35 {
             let rAlpha = min(1.0, (lieS - 0.35) / 0.45) * 0.72
-            let rimCol = (coat == .siamese) ? siameseCrease : creaseColor(coat)
+            let rimCol = (coat == .siamese) ? siameseCreaseRGBA : creaseRGBA(coat)
             ctx.saveGState()
-            ctx.setStrokeColor(rimCol.withAlphaComponent(rAlpha).cgColor)
+            rimCol.withAlpha(rAlpha).setStroke(in: ctx)
             ctx.setLineWidth(1.45)
             ctx.setLineCap(.round)
             ctx.move(to: CGPoint(x: root.x - 4, y: root.y - 3))
@@ -877,7 +1175,7 @@ enum CatRenderer {
             ctx.saveGState()
             ctx.addPath(line.copy(strokingWithWidth: 11, lineCap: .round, lineJoin: .round, miterLimit: 10))
             ctx.clip()
-            ctx.setStrokeColor(rgb(coat == .shorthair ? 0x55595A : 0xA57543, 0.50).cgColor)
+            RGBA.hex(coat == .shorthair ? 0x55595A : 0xA57543, 0.50).setStroke(in: ctx)
             ctx.setLineWidth(3.5); ctx.setLineCap(.butt)
             for t: CGFloat in [0.50, 0.78] {
                 let u = 1-t
@@ -973,7 +1271,7 @@ enum CatRenderer {
 
         if outlineOnly {
             ctx.saveGState()
-            ctx.setStrokeColor(blackOutlineColor.cgColor)
+            blackOutlineRGBA.setStroke(in: ctx)
             ctx.setLineWidth(blackOutlineWidth * 2.0)
             ctx.setLineJoin(.round)
             ctx.setLineCap(.round)
@@ -992,7 +1290,7 @@ enum CatRenderer {
 
         ctx.saveGState()
         if coat != .siamese {
-            ctx.setFillColor(bodyColor(coat).cgColor)
+            bodyRGBA(coat).setFill(in: ctx)
             ctx.addPath(path)
             ctx.fillPath()
             if coat == .orangeWhite {
@@ -1002,7 +1300,7 @@ enum CatRenderer {
                 join.move(to: lCheek)
                 join.addCurve(to: crown, control1: H(leftCheekX - 1.5, -14), control2: H(-26 + cheekShift * 0.3, -30 + crownDrop))
                 join.addCurve(to: rCheek, control1: H(26 + cheekShift * 0.3, -30 + crownDrop), control2: H(rightCheekX + 1.5, -14))
-                ctx.setStrokeColor(earTailColor(coat).cgColor); ctx.setLineWidth(1.0); ctx.setLineCap(.round)
+                earTailRGBA(coat).setStroke(in: ctx); ctx.setLineWidth(1.0); ctx.setLineCap(.round)
                 ctx.addPath(join); ctx.strokePath()
             }
             if patterned(coat) {
@@ -1015,9 +1313,7 @@ enum CatRenderer {
             ctx.addPath(path)
             ctx.clip()
 
-            let cs = CGColorSpaceCreateDeviceRGB()
-            let bodyColors = [siameseCream.cgColor, siameseLatte.cgColor] as CFArray
-            if let grad = CGGradient(colorsSpace: cs, colors: bodyColors, locations: [0.15, 1.0]) {
+            if let grad = siameseBodyGradient {
                 ctx.drawLinearGradient(
                     grad,
                     start: CGPoint(x: seatX, y: headCenter.y - 34),
@@ -1042,13 +1338,7 @@ enum CatRenderer {
             ctx.saveGState()
             ctx.translateBy(x: maskCenter.x, y: maskCenter.y)
             ctx.scaleBy(x: maskScaleX * 1.24, y: maskScaleY * 0.88)
-            let maskColors = [
-                siamesePoint.cgColor,
-                siamesePoint.withAlphaComponent(0.92).cgColor,
-                siameseMocha.withAlphaComponent(0.62).cgColor,
-                siameseMocha.withAlphaComponent(0.0).cgColor
-            ] as CFArray
-            if let maskGrad = CGGradient(colorsSpace: cs, colors: maskColors, locations: [0.0, 0.42, 0.74, 1.0]) {
+            if let maskGrad = siameseMaskGradient {
                 ctx.drawRadialGradient(
                     maskGrad,
                     startCenter: .zero, startRadius: 0,
@@ -1063,12 +1353,7 @@ enum CatRenderer {
             ctx.saveGState()
             ctx.translateBy(x: muzzleCenter.x, y: muzzleCenter.y)
             ctx.scaleBy(x: maskScaleX * 1.04, y: maskScaleY * 0.76)
-            let muzzleColors = [
-                siamesePoint.cgColor,
-                siamesePoint.withAlphaComponent(0.85).cgColor,
-                siamesePoint.withAlphaComponent(0.0).cgColor
-            ] as CFArray
-            if let muzGrad = CGGradient(colorsSpace: cs, colors: muzzleColors, locations: [0.0, 0.50, 1.0]) {
+            if let muzGrad = siameseMuzzleGradient {
                 ctx.drawRadialGradient(
                     muzGrad,
                     startCenter: .zero, startRadius: 0,
@@ -1084,7 +1369,7 @@ enum CatRenderer {
         // Ultra-soft plush rim on Siamese cream body (never a harsh dark outline)
         if coat == .siamese {
             ctx.saveGState()
-            ctx.setStrokeColor(siameseOutline.cgColor)
+            siameseOutlineRGBA.setStroke(in: ctx)
             ctx.setLineWidth(1.0)
             ctx.addPath(path)
             ctx.strokePath()
@@ -1096,7 +1381,7 @@ enum CatRenderer {
         ctx.translateBy(x: seatX, y: seatY)
         ctx.rotate(by: bTilt)
         ctx.scaleBy(x: sx, y: sy)
-        ctx.setFillColor(pawColor(coat).cgColor)
+        pawRGBA(coat).setFill(in: ctx)
 
         let leftHindX: CGFloat = isSiamese ? -31.0 : -35.0
         let hindW: CGFloat = isSiamese ? 15.5 : 17.0
@@ -1112,15 +1397,17 @@ enum CatRenderer {
         }
 
         // Subtle bottom rim highlights on tucked haunches
-        let rimColor = (coat == .siamese) ? siameseCream.withAlphaComponent(0.55) : (coat == .classicBlack ? blackOutlineColor.withAlphaComponent(0.0) : creaseColor(coat).withAlphaComponent(0.58))
-        ctx.setStrokeColor(rimColor.cgColor)
-        ctx.setLineWidth(1.3)
-        ctx.setLineCap(.round)
-        ctx.addArc(center: CGPoint(x: leftHindX + hindW * 0.5, y: leftHindY + leftHindH * 0.5), radius: 7.5, startAngle: 0.25, endAngle: .pi - 0.25, clockwise: false)
-        ctx.strokePath()
-        if physics.hindFootActive.value < 0.35 {
-            ctx.addArc(center: CGPoint(x: rightHindX + hindW * 0.5, y: rightHindY + rightHindH * 0.5), radius: 7.5, startAngle: 0.25, endAngle: .pi - 0.25, clockwise: false)
+        if coat != .classicBlack {
+            let rimRGBA = (coat == .siamese) ? siameseCreamRGBA.withAlpha(0.55) : creaseRGBA(coat).withAlpha(0.58)
+            rimRGBA.setStroke(in: ctx)
+            ctx.setLineWidth(1.3)
+            ctx.setLineCap(.round)
+            ctx.addArc(center: CGPoint(x: leftHindX + hindW * 0.5, y: leftHindY + leftHindH * 0.5), radius: 7.5, startAngle: 0.25, endAngle: .pi - 0.25, clockwise: false)
             ctx.strokePath()
+            if physics.hindFootActive.value < 0.35 {
+                ctx.addArc(center: CGPoint(x: rightHindX + hindW * 0.5, y: rightHindY + rightHindH * 0.5), radius: 7.5, startAngle: 0.25, endAngle: .pi - 0.25, clockwise: false)
+                ctx.strokePath()
+            }
         }
         ctx.restoreGState()
     }
@@ -1172,16 +1459,15 @@ enum CatRenderer {
             ctx.saveGState()
             if mark.clipToBib, let bib = bib { ctx.addPath(markPath(bib)); ctx.clip() }
             let path = markPath(mark)
-            let color = rgb(mark.rgb, mark.alpha)
+            let color = RGBA.hex(mark.rgb, mark.alpha)
             if mark.width == 0 {
-                path.closeSubpath(); ctx.setFillColor(color.cgColor); ctx.addPath(path); ctx.fillPath()
+                path.closeSubpath(); color.setFill(in: ctx); ctx.addPath(path); ctx.fillPath()
             } else {
-                ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(mark.width)
+                color.setStroke(in: ctx); ctx.setLineWidth(mark.width)
                 ctx.setLineCap(.round); ctx.setLineJoin(.round); ctx.addPath(path); ctx.strokePath()
             }
             ctx.restoreGState()
         }
-
     }
 
     // MARK: - 3rd Key Hind Foot Easter Egg
@@ -1290,12 +1576,12 @@ enum CatRenderer {
             nPath.addQuadCurve(to: CGPoint(x: nose.x, y: nose.y + 1.5), control: CGPoint(x: nose.x + 1.8, y: nose.y + 0.6))
             nPath.addQuadCurve(to: CGPoint(x: nose.x - 2.3, y: nose.y - 1.1), control: CGPoint(x: nose.x - 1.8, y: nose.y + 0.6))
             nPath.closeSubpath()
-            ctx.setFillColor(NSColor(calibratedRed: 0.14, green: 0.09, blue: 0.08, alpha: 0.95).cgColor)
+            ctx.setFillColor(red: 0.14, green: 0.09, blue: 0.08, alpha: 0.95)
             ctx.addPath(nPath)
             ctx.fillPath()
             // Delicate light-mocha `ω` kitty mouth (hidden while mouth is open yawning)
             if physics.yawnAmount < 0.15 {
-                ctx.setStrokeColor(NSColor(calibratedRed: 0.78, green: 0.66, blue: 0.56, alpha: 0.55).cgColor)
+                ctx.setStrokeColor(red: 0.78, green: 0.66, blue: 0.56, alpha: 0.55)
                 ctx.setLineWidth(1.05)
                 ctx.setLineCap(.round)
                 ctx.move(to: mouthL)
@@ -1323,7 +1609,7 @@ enum CatRenderer {
             ctx.saveGState()
             ctx.translateBy(x: pt.x, y: pt.y)
             ctx.scaleBy(x: pulse, y: pulse)
-            ctx.setStrokeColor(NSColor(calibratedRed: 0.96, green: 0.22, blue: 0.28, alpha: 0.95 * aAlpha).cgColor)
+            ctx.setStrokeColor(red: 0.96, green: 0.22, blue: 0.28, alpha: 0.95 * aAlpha)
             ctx.setLineWidth(2.0)
             ctx.setLineCap(.round)
             // Classic 4-corner anime anger vein mark
@@ -1356,7 +1642,7 @@ enum CatRenderer {
         mouth.addCurve(to: CGPoint(x: 0, y: -ry * 0.92), control1: CGPoint(x: -rx * 1.05, y: -ry * 0.42), control2: CGPoint(x: -rx * 0.68, y: -ry * 0.92))
         mouth.closeSubpath()
 
-        ctx.setFillColor(NSColor(calibratedRed: 0.78, green: 0.19, blue: 0.25, alpha: 0.98).cgColor)
+        ctx.setFillColor(red: 0.78, green: 0.19, blue: 0.25, alpha: 0.98)
         ctx.addPath(mouth)
         ctx.fillPath()
 
@@ -1364,12 +1650,12 @@ enum CatRenderer {
         ctx.addPath(mouth)
         ctx.clip()
 
-        ctx.setFillColor(NSColor(calibratedRed: 0.55, green: 0.10, blue: 0.16, alpha: 0.55).cgColor)
+        ctx.setFillColor(red: 0.55, green: 0.10, blue: 0.16, alpha: 0.55)
         ctx.fillEllipse(in: CGRect(x: -rx * 0.65, y: -ry * 0.72, width: rx * 1.30, height: ry * 0.92))
 
         if y > 0.22 {
             let tAlpha = min(1.0, (y - 0.22) / 0.35)
-            ctx.setFillColor(NSColor(calibratedRed: 0.95, green: 0.48, blue: 0.55, alpha: 0.92 * tAlpha).cgColor)
+            ctx.setFillColor(red: 0.95, green: 0.48, blue: 0.55, alpha: 0.92 * tAlpha)
             let tongue = CGMutablePath()
             tongue.move(to: CGPoint(x: -rx * 0.62, y: ry * 0.55))
             tongue.addQuadCurve(to: CGPoint(x: 0, y: ry * 0.36), control: CGPoint(x: -rx * 0.32, y: ry * 0.16))
@@ -1382,7 +1668,7 @@ enum CatRenderer {
 
         if y > 0.28 {
             let fScale = min(1.0, (y - 0.28) / 0.32)
-            ctx.setFillColor(NSColor(calibratedRed: 1.0, green: 0.99, blue: 0.96, alpha: 0.98).cgColor)
+            ctx.setFillColor(red: 1.0, green: 0.99, blue: 0.96, alpha: 0.98)
             let upperBaseY = -ry * 0.80
             let upperLen = (2.6 + y * 2.2) * fScale
             let upperHalfW = (1.15 + y * 0.55) * fScale
@@ -1414,10 +1700,11 @@ enum CatRenderer {
         }
         ctx.restoreGState()
 
-        let rimColor: NSColor = (coat == .classicBlack || coat == .siamese)
-            ? NSColor(calibratedRed: 0.42, green: 0.08, blue: 0.12, alpha: 0.85)
-            : NSColor(calibratedRed: 0.56, green: 0.22, blue: 0.26, alpha: 0.72)
-        ctx.setStrokeColor(rimColor.cgColor)
+        if coat == .classicBlack || coat == .siamese {
+            ctx.setStrokeColor(red: 0.42, green: 0.08, blue: 0.12, alpha: 0.85)
+        } else {
+            ctx.setStrokeColor(red: 0.56, green: 0.22, blue: 0.26, alpha: 0.72)
+        }
         ctx.setLineWidth(1.0)
         ctx.addPath(mouth)
         ctx.strokePath()
@@ -1425,11 +1712,18 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
+    private static let patternedMuzzleLocal: [CGPoint] = [
+        CGPoint(x: -2.9, y: 8.5), CGPoint(x: -1.8, y: 8.1), CGPoint(x: 1.8, y: 8.1), CGPoint(x: 2.9, y: 8.5),
+        CGPoint(x: 3.2, y: 8.9), CGPoint(x: 0.8, y: 12.1), CGPoint(x: 0, y: 12.3), CGPoint(x: -0.8, y: 12.1),
+        CGPoint(x: -3.2, y: 8.9), CGPoint(x: -2.9, y: 8.5), CGPoint(x: -5.9, y: 14.4), CGPoint(x: -4.7, y: 18),
+        CGPoint(x: -1.4, y: 18), CGPoint(x: 0, y: 14.3), CGPoint(x: 1.4, y: 18), CGPoint(x: 4.7, y: 18),
+        CGPoint(x: 5.9, y: 14.4), CGPoint(x: 0, y: 12.0)
+    ]
+
     // Small opaque nose and soft mouth on the existing white muzzle, below whiskers.
     // All control points share the head's yaw/pitch projection; the caller applies roll.
     private static func drawPatternedMuzzle(in ctx: CGContext, yawRad: CGFloat, pitchRad: CGFloat) {
-        let local: [CGPoint] = [CGPoint(x: -2.9, y: 8.5), CGPoint(x: -1.8, y: 8.1), CGPoint(x: 1.8, y: 8.1), CGPoint(x: 2.9, y: 8.5), CGPoint(x: 3.2, y: 8.9), CGPoint(x: 0.8, y: 12.1), CGPoint(x: 0, y: 12.3), CGPoint(x: -0.8, y: 12.1), CGPoint(x: -3.2, y: 8.9), CGPoint(x: -2.9, y: 8.5), CGPoint(x: -5.9, y: 14.4), CGPoint(x: -4.7, y: 18), CGPoint(x: -1.4, y: 18), CGPoint(x: 0, y: 14.3), CGPoint(x: 1.4, y: 18), CGPoint(x: 4.7, y: 18), CGPoint(x: 5.9, y: 14.4), CGPoint(x: 0, y: 12.0)]
-        let p = local.map { projectHead3D(x: $0.x, y: $0.y, z: 30, yawRad: yawRad, pitchRad: pitchRad).pt }
+        let p = patternedMuzzleLocal.map { projectHead3D(x: $0.x, y: $0.y, z: 30, yawRad: yawRad, pitchRad: pitchRad).pt }
         ctx.saveGState()
         let nose = CGMutablePath()
         nose.move(to: p[0])
@@ -1437,9 +1731,9 @@ enum CatRenderer {
         nose.addCurve(to: p[6], control1: p[4], control2: p[5])
         nose.addCurve(to: p[9], control1: p[7], control2: p[8])
         nose.closeSubpath()
-        ctx.setFillColor(rgb(0xD98F9B).cgColor)
+        RGBA.hex(0xD98F9B).setFill(in: ctx)
         ctx.addPath(nose); ctx.fillPath()
-        ctx.setStrokeColor(rgb(0x8B8C86, 0.78).cgColor)
+        RGBA.hex(0x8B8C86, 0.78).setStroke(in: ctx)
         ctx.setLineWidth(1.15); ctx.setLineCap(.round); ctx.setLineJoin(.round)
         ctx.move(to: p[17]); ctx.addLine(to: p[13])
         ctx.move(to: p[10]); ctx.addCurve(to: p[13], control1: p[11], control2: p[12])
@@ -1491,7 +1785,7 @@ enum CatRenderer {
 
         ctx.saveGState()
         if outlineOnly {
-            ctx.setStrokeColor(blackOutlineColor.cgColor)
+            blackOutlineRGBA.setStroke(in: ctx)
             ctx.setLineWidth(blackOutlineWidth * 2.0)
             ctx.setLineJoin(.round)
             ctx.setLineCap(.round)
@@ -1500,7 +1794,7 @@ enum CatRenderer {
             ctx.restoreGState()
             return
         }
-        ctx.setFillColor(earTailColor(coat).cgColor)
+        earTailRGBA(coat).setFill(in: ctx)
         ctx.addPath(ear)
         ctx.fillPath()
 
@@ -1517,7 +1811,7 @@ enum CatRenderer {
             inner.addQuadCurve(to: tipI, control: CGPoint(x: (inI.x + tipI.x) * 0.5 - sign * 0.8, y: (inI.y + tipI.y) * 0.5))
             inner.addQuadCurve(to: outI, control: CGPoint(x: (outI.x + tipI.x) * 0.5 + sign * 1.2, y: (outI.y + tipI.y) * 0.5))
             inner.closeSubpath()
-            ctx.setFillColor(siameseInnerEar.cgColor)
+            siameseInnerEarRGBA.setFill(in: ctx)
             ctx.addPath(inner)
             ctx.fillPath()
         }
@@ -1534,7 +1828,7 @@ enum CatRenderer {
         coat: CatCoatTheme
     ) {
         let sign: CGFloat = isLeft ? -1.0 : 1.0
-        let eyeColor = eyeTheme.primaryColor
+        let eyeRGBA = eyePrimaryRGBA(eyeTheme)
 
         // Eye sits on the front surface of the 3D head sphere at (±17.5, -2.0, +28.0)
         let proj = projectHead3D(x: sign * 17.2, y: -2.0, z: 27.5, yawRad: yawRad, pitchRad: pitchRad)
@@ -1551,9 +1845,9 @@ enum CatRenderer {
         // Mode 0: Dizzy spinning spiral eyes (@ @) — appear AFTER initial golden stars warning (>0.28)!
         let dizzy = max(0, min(1, physics.dizzyIntensity.value))
         if dizzy > 0.28 {
-            ctx.setFillColor(NSColor(calibratedRed: 0.98, green: 0.98, blue: 0.96, alpha: 0.95).cgColor)
+            ctx.setFillColor(red: 0.98, green: 0.98, blue: 0.96, alpha: 0.95)
             ctx.fillEllipse(in: CGRect(x: -11.5, y: -11.0, width: 23.0, height: 22.0))
-            ctx.setStrokeColor(NSColor(calibratedRed: 0.14, green: 0.14, blue: 0.18, alpha: 0.95).cgColor)
+            ctx.setStrokeColor(red: 0.14, green: 0.14, blue: 0.18, alpha: 0.95)
             ctx.setLineWidth(1.85)
             ctx.setLineCap(.round)
             let spiral = CGMutablePath()
@@ -1575,7 +1869,7 @@ enum CatRenderer {
 
         // Mode 1: Happy closed glowing lime-green curved line eyes (petting head!)
         if physics.isHappyClosedEyes {
-            ctx.setStrokeColor(eyeColor.cgColor)
+            eyeRGBA.setStroke(in: ctx)
             ctx.setLineWidth(2.6)
             ctx.setLineCap(.round)
             ctx.move(to: CGPoint(x: -11.5, y: 1.0))
@@ -1590,7 +1884,7 @@ enum CatRenderer {
 
         // Mode 2: Blissful half-squint glowing lime slits (petting back/body!)
         if physics.isBlissfulSquint {
-            ctx.setFillColor(eyeColor.cgColor)
+            eyeRGBA.setFill(in: ctx)
             let slit = CGMutablePath()
             slit.move(to: CGPoint(x: -11.5, y: -0.5))
             slit.addQuadCurve(to: CGPoint(x: 11.5, y: -0.5), control: CGPoint(x: 0, y: 0.6))
@@ -1631,23 +1925,15 @@ enum CatRenderer {
         }
 
         // Luminous iris (flat-art translucent pale crystal ice-blue top-to-bottom wash for Siamese!)
-        ctx.setFillColor(eyeColor.cgColor)
+        eyeRGBA.setFill(in: ctx)
         ctx.fill(eyeRect)
-        if eyeTheme == .siameseBlue {
-            let cs = CGColorSpaceCreateDeviceRGB()
-            let irisCols = [
-                NSColor(calibratedRed: 0.56, green: 0.77, blue: 0.90, alpha: 1.0).cgColor,  // #8FC4E6 soft cool upper iris
-                NSColor(calibratedRed: 0.71, green: 0.87, blue: 0.96, alpha: 1.0).cgColor,  // #B5DEF5 airy pale sky blue
-                NSColor(calibratedRed: 0.86, green: 0.945, blue: 0.99, alpha: 1.0).cgColor  // #DBF1FC clear luminous lower iris
-            ] as CFArray
-            if let irisGrad = CGGradient(colorsSpace: cs, colors: irisCols, locations: [0.0, 0.55, 1.0]) {
-                ctx.drawLinearGradient(
-                    irisGrad,
-                    start: CGPoint(x: 0, y: -ry),
-                    end: CGPoint(x: 0, y: ry),
-                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-                )
-            }
+        if eyeTheme == .siameseBlue, let irisGrad = siameseIrisGradient {
+            ctx.drawLinearGradient(
+                irisGrad,
+                start: CGPoint(x: 0, y: -ry),
+                end: CGPoint(x: 0, y: ry),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
         }
 
         // Pupil morphs smoothly from vertical almond slit -> HUGE round black boba pupil when hunting!
@@ -1667,19 +1953,23 @@ enum CatRenderer {
             for i in 0...24 {
                 let t = CGFloat(i) / 24
                 let mix = t * t * (3 - 2 * t)
-                ctx.setFillColor(NSColor(calibratedRed: (218 - 77 * mix)/255,
-                    green: (178 - 33 * mix)/255, blue: (87 + 41 * mix)/255, alpha: 1).cgColor)
+                ctx.setFillColor(
+                    red: (218.0 - 77.0 * mix) / 255.0,
+                    green: (178.0 - 33.0 * mix) / 255.0,
+                    blue: (87.0 + 41.0 * mix) / 255.0,
+                    alpha: 1.0
+                )
                 let rim = (1 - t) * 2.2
                 ctx.fillEllipse(in: pupilRect.insetBy(dx: -rim, dy: -rim))
             }
         }
-        ctx.setFillColor(catBlack.cgColor)
+        catBlackRGBA.setFill(in: ctx)
         ctx.fillEllipse(in: pupilRect)
 
         // Tiny crisp white specular sparkle dot (subtle catchlight on translucent Siamese blue eyes + hunting boba sparkle!)
         if hunt > 0.25 {
             let glintAlpha = min(1.0, (hunt - 0.25) / 0.55) * 0.92
-            ctx.setFillColor(NSColor(calibratedWhite: 1.0, alpha: glintAlpha).cgColor)
+            ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: glintAlpha)
             let glintR: CGFloat = 2.1 + hunt * 0.9
             ctx.fillEllipse(in: CGRect(
                 x: px - pupilW * 0.22 - glintR * 0.5,
@@ -1688,7 +1978,7 @@ enum CatRenderer {
                 height: glintR * 2
             ))
         } else if eyeTheme == .siameseBlue {
-            ctx.setFillColor(NSColor(calibratedWhite: 1.0, alpha: 0.86).cgColor)
+            ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.86)
             let glintR: CGFloat = 1.65
             ctx.fillEllipse(in: CGRect(
                 x: px - 2.9 - glintR,
@@ -1703,7 +1993,7 @@ enum CatRenderer {
         // Angry furrowed V-brow slant over upper inner corner of each eye when typing super fast!
         let anger = max(0, min(1, physics.angerIntensity.value))
         if anger > 0.15 {
-            let lidColor: NSColor = (coat == .siamese) ? siamesePoint : bodyColor(coat)
+            let lidRGBA = (coat == .siamese) ? siamesePointRGBA : bodyRGBA(coat)
             ctx.saveGState()
             let brow = CGMutablePath()
             let drop = 7.5 * anger
@@ -1712,7 +2002,7 @@ enum CatRenderer {
             brow.addLine(to: CGPoint(x: sign * 13.5, y: -7.5))
             brow.addLine(to: CGPoint(x: -sign * 13.5, y: -6.5 + drop))
             brow.closeSubpath()
-            ctx.setFillColor(lidColor.cgColor)
+            lidRGBA.setFill(in: ctx)
             ctx.addPath(brow)
             ctx.fillPath()
             ctx.restoreGState()
@@ -1730,8 +2020,8 @@ enum CatRenderer {
     ) {
         let wiggle = sin(physics.time * 4.5) * (max(physics.petHeadIntensity, physics.petBodyIntensity) * 1.2)
         ctx.saveGState()
-        let wColor = (coat == .siamese) ? siameseWhisker : (patterned(coat) ? rgb(0x8D8170) : whiskerColor).withAlphaComponent(0.68)
-        ctx.setStrokeColor(wColor.cgColor)
+        let wRGBA = (coat == .siamese) ? siameseWhiskerRGBA : (patterned(coat) ? RGBA.hex(0x8D8170, 0.68) : whiskerRGBA.withAlpha(0.68))
+        wRGBA.setStroke(in: ctx)
         ctx.setLineWidth(1.0)
         ctx.setLineCap(.round)
 
@@ -1852,13 +2142,7 @@ enum CatRenderer {
             ctx.saveGState()
             ctx.addPath(legPath)
             ctx.clip()
-            let cs = CGColorSpaceCreateDeviceRGB()
-            let colors = [
-                siameseCream.withAlphaComponent(0.0).cgColor,
-                siameseMocha.withAlphaComponent(0.75).cgColor,
-                siamesePoint.cgColor
-            ] as CFArray
-            if let grad = CGGradient(colorsSpace: cs, colors: colors, locations: [0.05, 0.50, 0.82]) {
+            if let grad = siameseLegGradient {
                 ctx.drawLinearGradient(
                     grad,
                     start: CGPoint(x: top.x, y: top.y),
@@ -1874,19 +2158,19 @@ enum CatRenderer {
             let cuffPath = CGPath(roundedRect: cuff, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)
             if coat == .classicBlack {
                 ctx.saveGState()
-                ctx.setStrokeColor(blackOutlineColor.cgColor)
+                blackOutlineRGBA.setStroke(in: ctx)
                 ctx.setLineWidth(blackOutlineWidth * 1.8)
                 ctx.setLineCap(.round)
                 ctx.addArc(center: CGPoint(x: bottom.x, y: bottom.y - 1.5), radius: 7.2, startAngle: 0.15, endAngle: .pi - 0.15, clockwise: false)
                 ctx.strokePath()
                 ctx.restoreGState()
             }
-            ctx.setFillColor(pawColor(coat).cgColor)
+            pawRGBA(coat).setFill(in: ctx)
             ctx.addPath(cuffPath)
             ctx.fillPath()
         }
-        let lineColor = (coat == .siamese) ? siameseCrease : (coat == .classicBlack ? blackOutlineColor.withAlphaComponent(0.75) : creaseColor(coat))
-        ctx.setStrokeColor(lineColor.cgColor)
+        let lineRGBA = (coat == .siamese) ? siameseCreaseRGBA : (coat == .classicBlack ? blackOutlineRGBA.withAlpha(0.75) : creaseRGBA(coat))
+        lineRGBA.setStroke(in: ctx)
         ctx.setLineWidth(1.45)
         ctx.setLineCap(.round)
 
@@ -1921,6 +2205,8 @@ enum CatRenderer {
         let steps = 14
         var leftEdge: [CGPoint] = []
         var rightEdge: [CGPoint] = []
+        leftEdge.reserveCapacity(steps + 1)
+        rightEdge.reserveCapacity(steps + 1)
 
         for i in 0...steps {
             let t = CGFloat(i) / CGFloat(steps)
@@ -1950,7 +2236,7 @@ enum CatRenderer {
 
         ctx.saveGState()
         if coat == .classicBlack {
-            ctx.setStrokeColor(blackOutlineColor.cgColor)
+            blackOutlineRGBA.setStroke(in: ctx)
             ctx.setLineWidth(blackOutlineWidth * 2.0)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
@@ -1968,7 +2254,7 @@ enum CatRenderer {
             ctx.strokeEllipse(in: pawRect)
         }
         if coat != .siamese {
-            ctx.setFillColor((patterned(coat) ? pawColor(coat) : limbColor(coat)).cgColor)
+            (patterned(coat) ? pawRGBA(coat) : limbRGBA(coat)).setFill(in: ctx)
             ctx.addPath(limbPath)
             ctx.fillPath()
             if !patterned(coat) { ctx.fillEllipse(in: pawRect) }
@@ -1979,7 +2265,7 @@ enum CatRenderer {
                 for pt in leftEdge.dropFirst(first + 1) { cuff.addLine(to: pt) }
                 for pt in rightEdge.dropFirst(first).reversed() { cuff.addLine(to: pt) }
                 cuff.closeSubpath()
-                ctx.setFillColor(pawColor(coat).cgColor); ctx.addPath(cuff); ctx.fillPath()
+                pawRGBA(coat).setFill(in: ctx); ctx.addPath(cuff); ctx.fillPath()
                 ctx.fillEllipse(in: pawRect)
             }
         } else {
@@ -1988,24 +2274,17 @@ enum CatRenderer {
             ctx.saveGState()
             ctx.addPath(limbPath)
             ctx.clip()
-            let cs = CGColorSpaceCreateDeviceRGB()
-            let colors = [
-                siameseCream.withAlphaComponent(0.0).cgColor,
-                siameseCream.cgColor,
-                siameseMocha.cgColor,
-                siamesePoint.cgColor
-            ] as CFArray
-            if let grad = CGGradient(colorsSpace: cs, colors: colors, locations: [0.0, 0.16, 0.48, 0.78]) {
+            if let grad = siameseLimbGradient {
                 ctx.drawLinearGradient(grad, start: start, end: end, options: [.drawsAfterEndLocation])
             }
             ctx.restoreGState()
 
             // Solid rich espresso-chocolate rounded paw tip (no winding-rule overlap artifacts!)
-            ctx.setFillColor(siamesePoint.cgColor)
+            siamesePointRGBA.setFill(in: ctx)
             ctx.fillEllipse(in: pawRect)
 
             // Clean outer edge outline on Siamese arm (fading in below shoulder) so it reads crisply over light backgrounds
-            ctx.setStrokeColor(siameseOutline.withAlphaComponent(0.72).cgColor)
+            siameseOutlineRGBA.withAlpha(0.72).setStroke(in: ctx)
             ctx.setLineWidth(1.25)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
@@ -2020,10 +2299,14 @@ enum CatRenderer {
         // Crisp separation stroke along upper-to-mid arm where it crosses the torso
         let highlightEdge = outlineOnLeftSide ? leftEdge : rightEdge
         if highlightEdge.count > 6 && coat != .classicBlack {
-            let strokeColor = (coat == .siamese)
-                ? siameseOutline.withAlphaComponent(outlineAlpha * 0.78)
-                : creaseColor(coat).withAlphaComponent(outlineAlpha * 0.9)
-            ctx.setStrokeColor(strokeColor.cgColor)
+            let strokeRGBA: RGBA
+            if coat == .siamese {
+                strokeRGBA = siameseOutlineRGBA.withAlpha(siameseOutlineRGBA.a * outlineAlpha * 0.78)
+            } else {
+                let base = creaseRGBA(coat)
+                strokeRGBA = base.withAlpha(base.a * outlineAlpha * 0.9)
+            }
+            strokeRGBA.setStroke(in: ctx)
             ctx.setLineWidth(1.35)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
@@ -2041,6 +2324,7 @@ enum CatRenderer {
     // MARK: - Floating Mechanical Keycap Popups
 
     private static func drawFloatingKeycaps(in ctx: CGContext, physics: CatPhysics) {
+        let isFlipped = CatSettings.shared.flipHorizontal
         for badge in physics.floatingKeycaps {
             let progress = badge.age / badge.lifetime
             // Spring pop-in scale (starts crisp and readable immediately!)
@@ -2056,51 +2340,38 @@ enum CatRenderer {
             }
 
             let alpha: CGFloat = progress < 0.62 ? 1.0 : max(0, 1.0 - (progress - 0.62) / 0.38)
-
-            let charCount = badge.label.count
-            let fontSize: CGFloat = charCount <= 1 ? 11.5 : 10.0
-            let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: NSColor(calibratedRed: 0.12, green: 0.12, blue: 0.14, alpha: 1.0)
-            ]
-            let attrStr = NSAttributedString(string: badge.label, attributes: attrs)
-            let strSize = attrStr.size()
-            let w: CGFloat = max(23, ceil(strSize.width) + 12)
+            let styleID = badge.label.count <= 1 ? 0 : 1
+            let tl = cachedTextLine(badge.label, styleID: styleID)
+            let w: CGFloat = max(23, ceil(tl.width) + 12)
             let h: CGFloat = 22
 
             ctx.saveGState()
             ctx.setAlpha(alpha)
             ctx.translateBy(x: badge.position.x, y: badge.position.y)
             ctx.rotate(by: badge.rotation)
-            ctx.scaleBy(x: CatSettings.shared.flipHorizontal ? -scale : scale, y: scale)
+            ctx.scaleBy(x: isFlipped ? -scale : scale, y: scale)
 
             // 3D bottom keycap edge / shadow
             let baseRect = CGRect(x: -w * 0.5, y: -h * 0.5 + 2.5, width: w, height: h)
             let basePath = CGPath(roundedRect: baseRect, cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
-            ctx.setFillColor(NSColor(calibratedRed: 0.15, green: 0.15, blue: 0.17, alpha: 0.95).cgColor)
+            ctx.setFillColor(red: 0.15, green: 0.15, blue: 0.17, alpha: 0.95)
             ctx.addPath(basePath)
             ctx.fillPath()
 
             // Crisp white mechanical keycap top face
             let faceRect = CGRect(x: -w * 0.5, y: -h * 0.5, width: w, height: h)
             let facePath = CGPath(roundedRect: faceRect, cornerWidth: 5.2, cornerHeight: 5.2, transform: nil)
-            ctx.setFillColor(NSColor(calibratedRed: 0.975, green: 0.972, blue: 0.952, alpha: 1.0).cgColor)
+            ctx.setFillColor(red: 0.975, green: 0.972, blue: 0.952, alpha: 1.0)
             ctx.addPath(facePath)
             ctx.fillPath()
 
-            ctx.setStrokeColor(NSColor(calibratedRed: 0.16, green: 0.16, blue: 0.18, alpha: 1.0).cgColor)
+            ctx.setStrokeColor(red: 0.16, green: 0.16, blue: 0.18, alpha: 1.0)
             ctx.setLineWidth(1.45)
             ctx.addPath(facePath)
             ctx.strokePath()
 
-            // Centered bold key label
-            let drawPt = CGPoint(x: -strSize.width * 0.5, y: -strSize.height * 0.5 - 0.5)
-            NSGraphicsContext.saveGraphicsState()
-            let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
-            NSGraphicsContext.current = nsCtx
-            attrStr.draw(at: drawPt)
-            NSGraphicsContext.restoreGraphicsState()
+            // Centered bold key label via cached CoreText CTLine (zero allocations!)
+            drawCenteredTextLine(tl, in: ctx, centerX: 0, centerY: 0, yOffset: -0.5)
 
             ctx.restoreGState()
         }
@@ -2109,25 +2380,26 @@ enum CatRenderer {
     // MARK: - Subtle Petting Sparkles & Sleep Z
 
     private static func drawSparkles(in ctx: CGContext, physics: CatPhysics, eyeTheme: EyeColorTheme) {
+        let primaryRGBA = eyePrimaryRGBA(eyeTheme)
         for sp in physics.sparkles {
             let p = sp.age / sp.lifetime
             let alpha = sin(min(1.0, p) * .pi)
             ctx.saveGState()
             ctx.setAlpha(alpha * 0.85)
             if sp.isSleepZ {
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 11 + p * 3, weight: .bold),
-                    .foregroundColor: eyeTheme.primaryColor
-                ]
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-                NSAttributedString(string: "z", attributes: attrs).draw(at: sp.position)
-                NSGraphicsContext.restoreGraphicsState()
+                let zLine = cachedTextLine("z", styleID: 5)
+                let zScale = (11.0 + p * 3.0) / 12.0
+                primaryRGBA.setFill(in: ctx)
+                ctx.translateBy(x: sp.position.x, y: sp.position.y)
+                ctx.scaleBy(x: zScale, y: zScale)
+                ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+                ctx.textPosition = CGPoint(x: 0, y: zLine.ascent)
+                CTLineDraw(zLine.line, ctx)
             } else {
                 // Tiny glowing chartreuse 4-point star
                 let r: CGFloat = 3.5 + p * 1.5
                 ctx.translateBy(x: sp.position.x, y: sp.position.y)
-                ctx.setFillColor(eyeTheme.primaryColor.cgColor)
+                primaryRGBA.setFill(in: ctx)
                 let star = CGMutablePath()
                 star.move(to: CGPoint(x: 0, y: -r))
                 star.addQuadCurve(to: CGPoint(x: r, y: 0), control: CGPoint(x: 0.8, y: -0.8))
@@ -2149,25 +2421,17 @@ enum CatRenderer {
         let path = CGPath(roundedRect: r, cornerWidth: 11, cornerHeight: 11, transform: nil)
 
         ctx.saveGState()
-        ctx.setFillColor(NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.13, alpha: 0.90).cgColor)
+        ctx.setFillColor(red: 0.11, green: 0.11, blue: 0.13, alpha: 0.90)
         ctx.addPath(path)
         ctx.fillPath()
 
-        ctx.setStrokeColor(NSColor(calibratedRed: 0.79, green: 0.95, blue: 0.25, alpha: 0.90).cgColor)
+        ctx.setStrokeColor(red: 0.79, green: 0.95, blue: 0.25, alpha: 0.90)
         ctx.setLineWidth(1.2)
         ctx.addPath(path)
         ctx.strokePath()
 
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
-            .foregroundColor: NSColor(calibratedRed: 0.95, green: 0.97, blue: 0.90, alpha: 1.0)
-        ]
-        let str = NSAttributedString(string: text, attributes: attrs)
-        let sz = str.size()
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        str.draw(at: CGPoint(x: r.midX - sz.width * 0.5, y: r.midY - sz.height * 0.5 - 0.5))
-        NSGraphicsContext.restoreGraphicsState()
+        let tl = cachedTextLine(text, styleID: 4)
+        drawCenteredTextLine(tl, in: ctx, centerX: r.midX, centerY: r.midY, yOffset: -0.5)
 
         ctx.restoreGState()
     }
@@ -2220,8 +2484,8 @@ enum CatRenderer {
         return p
     }
 
-    /// HSV → RGB, used by the keyboard marquee for its one-hue-cycle-per-sweep backlight.
-    private static func hsvColor(hue h: CGFloat, saturation s: CGFloat, value v: CGFloat) -> NSColor {
+    /// HSV → RGBA, used by the keyboard marquee for its one-hue-cycle-per-sweep backlight.
+    private static func hsvRGBA(hue h: CGFloat, saturation s: CGFloat, value v: CGFloat) -> RGBA {
         var hue = h.truncatingRemainder(dividingBy: 1.0)
         if hue < 0 { hue += 1 }
         let c = v * s
@@ -2236,34 +2500,17 @@ enum CatRenderer {
         case 4: r = x; b = c
         default: r = c; b = x
         }
-        return NSColor(calibratedRed: r + m, green: g + m, blue: b + m, alpha: 1.0)
+        return RGBA(r + m, g + m, b + m, 1.0)
     }
 
-    private static func blendColor(_ a: NSColor, _ b: NSColor, t: CGFloat) -> NSColor {
-        let ca = a.usingColorSpace(.deviceRGB) ?? a
-        let cb = b.usingColorSpace(.deviceRGB) ?? b
-        let clamped = max(0, min(1, t))
-        return NSColor(
-            calibratedRed: ca.redComponent + (cb.redComponent - ca.redComponent) * clamped,
-            green: ca.greenComponent + (cb.greenComponent - ca.greenComponent) * clamped,
-            blue: ca.blueComponent + (cb.blueComponent - ca.blueComponent) * clamped,
-            alpha: ca.alphaComponent + (cb.alphaComponent - ca.alphaComponent) * clamped
-        )
-    }
-
-    private static func drawRadialGlow(in ctx: CGContext, center: CGPoint, radius: CGFloat, color: NSColor) {
-        let cs = CGColorSpaceCreateDeviceRGB()
-        let colors = [color.cgColor, color.withAlphaComponent(0.0).cgColor] as CFArray
-        let locs: [CGFloat] = [0.0, 1.0]
-        if let grad = CGGradient(colorsSpace: cs, colors: colors, locations: locs) {
-            ctx.saveGState()
-            ctx.drawRadialGradient(
-                grad,
-                startCenter: center, startRadius: 0,
-                endCenter: center, endRadius: radius,
-                options: []
-            )
-            ctx.restoreGState()
-        }
+    private static func drawRadialGlow(in ctx: CGContext, center: CGPoint, radius: CGFloat, color: RGBA) {
+        guard radius > 0, color.a > 0.001, let mask = radialGlowMask else { return }
+        let drawR = radius * (32.0 / 31.0)
+        let rect = CGRect(x: center.x - drawR, y: center.y - drawR, width: drawR * 2, height: drawR * 2)
+        ctx.saveGState()
+        ctx.clip(to: rect, mask: mask)
+        color.setFill(in: ctx)
+        ctx.fill(rect)
+        ctx.restoreGState()
     }
 }

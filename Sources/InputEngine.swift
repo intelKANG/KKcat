@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import QuartzCore
 import IOKit
 import IOKit.hid
 import ApplicationServices
@@ -23,9 +24,14 @@ enum InputEngineStatus: String {
 /// Dual-layer full-state keyboard & mouse capture engine for macOS.
 /// Layer 1: IOHIDManager (kernel HID — true NKRO, works in games, IME, modifiers, long holds).
 /// Layer 2: CGEventTap (.listenOnly — catches trackpad taps, virtual/remapped keys, scroll).
-/// Layer 3: Local NSEvent + mouseLocation (always active even before permissions).
+/// Layer 3: Global + Local NSEvent monitors (zero-permission mouse wake + fallback input).
 final class InputEngine {
     static let shared = InputEngine()
+
+    private static let statsDayKey = "KKcat.StatsDay"
+    private static let todayKeysKey = "KKcat.TodayKeys"
+    private static let legacyStatsDayKey = "KuroCat.StatsDay"
+    private static let legacyTodayKeysKey = "KuroCat.TodayKeys"
 
     // Unified active state
     private var hidPressedKeys = Set<PhysicalKey>()
@@ -33,30 +39,41 @@ final class InputEngine {
     private(set) var activeKeys = Set<PhysicalKey>()
     private(set) var pressedOrder: [PhysicalKey] = []
 
-    // Mouse state
+    // Mouse state (initialize lastMouseMoveTime to launch time so idle sleep works after Launch-at-Login)
     private(set) var leftMouseDown = false
     private(set) var rightMouseDown = false
     private(set) var otherMouseDown = false
-    private(set) var lastMouseMoveTime: CFTimeInterval = 0
+    private(set) var lastMouseMoveTime: CFTimeInterval = CACurrentMediaTime()
     private(set) var lastMouseClickTime: CFTimeInterval = 0
     private(set) var lastKeyActivityTime: CFTimeInterval = 0
     private(set) var lastMouseLocation: CGPoint = NSEvent.mouseLocation
     private(set) var mouseVelocity: CGVector = .zero
 
-    // Stats
+    // Stats (zero-allocation midnight rollover cache)
     private(set) var totalKeystrokesToday: Int = 0
     private var recentKeyTimes: [CFTimeInterval] = []
     private var statsDayString: String = ""
+    private var nextDayRolloverCFAbsoluteTime: CFAbsoluteTime = 0
 
     // Engine handles
     private var hidManager: IOHIDManager?
     private var eventTap: CFMachPort?
     private var eventTapRunLoopSource: CFRunLoopSource?
+    private var globalMonitor: Any?
     private var localMonitor: Any?
     private var permissionCheckTimer: Timer?
+    private var currentPermissionPollInterval: TimeInterval = 0
+    private var isEnvironmentSleeping = false
     private var workspaceObservers: [NSObjectProtocol] = []
     private var lastReconcileTime: CFTimeInterval = 0
     private var keyDownTimes: [PhysicalKey: CFTimeInterval] = [:]
+
+    // Throttled wake & global mouse tracking state
+    private var lastGlobalMouseSampleTime: CFTimeInterval = 0
+    private var prevGlobalMouseLocation: CGPoint = NSEvent.mouseLocation
+    private var lastPollMouseTime: CFTimeInterval = 0
+    private var lastActivityWakeTime: CFTimeInterval = 0
+    private var activityWakeScheduled = false
 
     private static let keyToCGCodes: [PhysicalKey: [CGKeyCode]] = {
         var map: [PhysicalKey: [CGKeyCode]] = [:]
@@ -76,11 +93,11 @@ final class InputEngine {
     var onKeyUp: ((PhysicalKey) -> Void)?
     var onMouseClick: ((Int, Bool) -> Void)?   // button (0=L,1=R,2=Other), isDown
     var onStatusChanged: ((InputEngineStatus) -> Void)?
+    var onActivityWake: (() -> Void)?
 
     private var lastModifierFlags: CGEventFlags = []
 
-    // The render and hit-test paths read status every frame. Refresh these
-    // permissions at startup and in the existing watchdog instead.
+    // Cached permission flags refreshed at startup and in the watchdog timer.
     private var inputMonitoringAllowed = false
     private var keyboardMonitoringAllowed = false
 
@@ -101,7 +118,10 @@ final class InputEngine {
     var currentKPM: Int {
         let now = CACurrentMediaTime()
         let cutoff = now - 10.0
-        let count = recentKeyTimes.filter { $0 >= cutoff }.count
+        var count = 0
+        for t in recentKeyTimes where t >= cutoff {
+            count += 1
+        }
         return count * 6
     }
 
@@ -110,6 +130,7 @@ final class InputEngine {
     }
 
     func start() {
+        startGlobalMouseMonitor()
         startLocalFallbackMonitor()
         refreshPermissions()
         tryStartHID()
@@ -117,55 +138,44 @@ final class InputEngine {
         notifyStatus()
 
         let wsCenter = NSWorkspace.shared.notificationCenter
-        let resetNames: [NSNotification.Name] = [
+        let sleepNames: [NSNotification.Name] = [
             NSWorkspace.willSleepNotification,
             NSWorkspace.screensDidSleepNotification,
             NSWorkspace.sessionDidResignActiveNotification
         ]
-        for name in resetNames {
+        for name in sleepNames {
             let obs = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.resetAllKeys()
+                guard let self else { return }
+                self.isEnvironmentSleeping = true
+                self.resetAllKeys()
+                self.flushStats()
+                self.schedulePermissionCheckTimer(fast: false)
             }
             workspaceObservers.append(obs)
         }
 
-        // Periodically check if the user just granted Input Monitoring permission
-        permissionCheckTimer?.invalidate()
-        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let prevStatus = self.status
-            self.refreshPermissions()
-            if !self.inputMonitoringAllowed && self.isHIDActive {
-                self.stopHID()
+        let wakeNames: [NSNotification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification
+        ]
+        for name in wakeNames {
+            let obs = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.isEnvironmentSleeping = false
+                self.rolloverDayIfNeeded()
+                self.checkPermissionsTick()
             }
-            if !self.keyboardMonitoringAllowed && self.isTapActive {
-                self.stopEventTap()
-            }
-            if let tap = self.eventTap, !CFMachPortIsValid(tap) {
-                self.stopEventTap()
-            }
-            if !self.isHIDActive && self.inputMonitoringAllowed {
-                self.tryStartHID()
-            }
-            if !self.isTapActive && self.keyboardMonitoringAllowed {
-                self.tryStartEventTap()
-            } else if self.isTapActive, let tap = self.eventTap, !CGEvent.tapIsEnabled(tap: tap) {
-                CGEvent.tapEnable(tap: tap, enable: true)
-                if !CGEvent.tapIsEnabled(tap: tap) {
-                    self.stopEventTap()
-                }
-            }
-            if self.status != prevStatus {
-                self.notifyStatus()
-            }
+            workspaceObservers.append(obs)
         }
-        RunLoop.main.add(timer, forMode: .common)
-        permissionCheckTimer = timer
+
+        schedulePermissionCheckTimer(fast: status.needsAttention)
     }
 
     func stop() {
         permissionCheckTimer?.invalidate()
         permissionCheckTimer = nil
+        currentPermissionPollInterval = 0
         let wsCenter = NSWorkspace.shared.notificationCenter
         for obs in workspaceObservers {
             wsCenter.removeObserver(obs)
@@ -173,9 +183,81 @@ final class InputEngine {
         workspaceObservers.removeAll()
         stopHID()
         stopEventTap()
+        if let gm = globalMonitor {
+            NSEvent.removeMonitor(gm)
+            globalMonitor = nil
+        }
         if let m = localMonitor {
             NSEvent.removeMonitor(m)
             localMonitor = nil
+        }
+    }
+
+    private func schedulePermissionCheckTimer(fast: Bool) {
+        if isEnvironmentSleeping {
+            permissionCheckTimer?.invalidate()
+            permissionCheckTimer = nil
+            currentPermissionPollInterval = 0
+            return
+        }
+        let interval: TimeInterval = fast ? 1.5 : 10.0
+        let tolerance: TimeInterval = fast ? 0.25 : 3.0
+        if permissionCheckTimer != nil && currentPermissionPollInterval == interval {
+            return
+        }
+        permissionCheckTimer?.invalidate()
+        currentPermissionPollInterval = interval
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            self?.checkPermissionsTick()
+        }
+        timer.tolerance = tolerance
+        RunLoop.main.add(timer, forMode: .common)
+        permissionCheckTimer = timer
+    }
+
+    private func checkPermissionsTick() {
+        let prevStatus = status
+        refreshPermissions()
+        if !inputMonitoringAllowed && isHIDActive {
+            stopHID()
+        }
+        if !keyboardMonitoringAllowed && isTapActive {
+            stopEventTap()
+        }
+        if let tap = eventTap, !CFMachPortIsValid(tap) {
+            stopEventTap()
+        }
+        if !isHIDActive && inputMonitoringAllowed {
+            tryStartHID()
+        }
+        if !isTapActive && keyboardMonitoringAllowed {
+            tryStartEventTap()
+        } else if isTapActive, let tap = eventTap, !CGEvent.tapIsEnabled(tap: tap) {
+            CGEvent.tapEnable(tap: tap, enable: true)
+            if !CGEvent.tapIsEnabled(tap: tap) {
+                stopEventTap()
+            }
+        }
+        let current = status
+        schedulePermissionCheckTimer(fast: current.needsAttention)
+        if current != prevStatus {
+            notifyStatus()
+        }
+    }
+
+    private func notifyActivityWake(now: CFTimeInterval, isDirectInput: Bool) {
+        let minInterval: CFTimeInterval = isDirectInput ? 0.015 : 0.08
+        guard now - lastActivityWakeTime >= minInterval else { return }
+        lastActivityWakeTime = now
+        if Thread.isMainThread {
+            onActivityWake?()
+        } else if !activityWakeScheduled {
+            activityWakeScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.activityWakeScheduled = false
+                self.onActivityWake?()
+            }
         }
     }
 
@@ -194,14 +276,16 @@ final class InputEngine {
         }
     }
 
-    /// Called at 60fps from the render loop to sample global cursor motion (requires zero permissions).
+    /// Called from the active render loop to sample global cursor motion (requires zero permissions).
     func pollMouse(dt: CGFloat) {
+        let now = CACurrentMediaTime()
+        lastPollMouseTime = now
         let loc = NSEvent.mouseLocation
         let dx = loc.x - lastMouseLocation.x
         let dy = loc.y - lastMouseLocation.y
         let dist = hypot(dx, dy)
         if dist > 0.4 {
-            lastMouseMoveTime = CACurrentMediaTime()
+            lastMouseMoveTime = now
             if dt > 0.001 {
                 mouseVelocity = CGVector(dx: dx / dt, dy: dy / dt)
             }
@@ -211,7 +295,6 @@ final class InputEngine {
         lastMouseLocation = loc
 
         // Keep KPM sliding window clean
-        let now = CACurrentMediaTime()
         if recentKeyTimes.count > 120 {
             recentKeyTimes.removeAll { now - $0 > 12.0 }
         }
@@ -247,8 +330,6 @@ final class InputEngine {
             var stale: [PhysicalKey] = []
             for key in activeKeys {
                 let heldFor = now - (keyDownTimes[key] ?? 0)
-                // Check per-key (not global lastKeyActivityTime) so a stuck key releases
-                // immediately even while the user keeps typing other keys!
                 if heldFor > 0.25 && !isKeyPhysicallyDown(key) {
                     stale.append(key)
                 }
@@ -351,7 +432,6 @@ final class InputEngine {
 
         // Standard Keyboard / Keypad page (0x07)
         if usagePage == UInt32(kHIDPage_KeyboardOrKeypad) {
-            // Filter out HID error/rollover pseudo-usages (0x00..0x03)
             guard usage >= 0x04 else { return }
             if let key = PhysicalKey.fromHIDUsage(usage) {
                 setKeyState(key, isDown: intVal != 0, fromHID: true)
@@ -382,8 +462,6 @@ final class InputEngine {
 
     private func tryStartEventTap() {
         guard !isTapActive else { return }
-        // Only activate keyboard EventTap when macOS actually granted Input Monitoring or Accessibility;
-        // otherwise listenOnly tap silently drops keyboard events while returning non-nil!
         guard keyboardMonitoringAllowed else { return }
 
         var mask: CGEventMask = 0
@@ -452,14 +530,9 @@ final class InputEngine {
 
         switch type {
         case .keyDown:
-            // Ignore OS auto-repeat events so holding W in a game doesn't spam floating keycaps!
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
             if let key = PhysicalKey.fromCGKeyCode(keyCode), !isRepeat {
-                // On macOS (especially 13.x Chinese IME / auto-pairing editors), typing `(` or `（`
-                // injects synthetic CGEvent keyDowns (e.g. `)`, `9`, `0`, Left Arrow) with NO keyUp.
-                // When kernel HID is active and the key isn't physically down, treat it as a brief tap
-                // instead of holding it in tapPressedKeys so the right paw never gets glued to the keyboard!
                 if isHIDActive && !hidPressedKeys.contains(key) && !isKeyPhysicallyDown(key) {
                     setKeyState(key, isDown: true, fromHID: false)
                     setKeyState(key, isDown: false, fromHID: false)
@@ -477,9 +550,6 @@ final class InputEngine {
             let flags = event.flags
             if let key = PhysicalKey.fromCGKeyCode(keyCode) {
                 if key == .capsLock {
-                    // CapsLock's .maskAlphaShift is a lock toggle, not a physical hold.
-                    // When HID is active it tracks exact physical press/release; otherwise
-                    // treat flagsChanged as a brief tap so the paw never sticks on CapsLock.
                     if !isHIDActive {
                         setKeyState(.capsLock, isDown: true, fromHID: false)
                         setKeyState(.capsLock, isDown: false, fromHID: false)
@@ -489,7 +559,6 @@ final class InputEngine {
                     setKeyState(key, isDown: isDown, fromHID: false)
                 }
             }
-            // If all Shift/Control/Option/Command flags cleared, ensure neither side lingers in tapPressedKeys.
             if !flags.contains(.maskShift) {
                 if tapPressedKeys.contains(.leftShift) { setKeyState(.leftShift, isDown: false, fromHID: false) }
                 if tapPressedKeys.contains(.rightShift) { setKeyState(.rightShift, isDown: false, fromHID: false) }
@@ -520,7 +589,9 @@ final class InputEngine {
         case .otherMouseUp:
             updateMouseButton(2, isDown: false)
         case .scrollWheel:
-            lastMouseMoveTime = CACurrentMediaTime()
+            let now = CACurrentMediaTime()
+            lastMouseMoveTime = now
+            notifyActivityWake(now: now, isDirectInput: false)
         default:
             break
         }
@@ -559,26 +630,83 @@ final class InputEngine {
         }
     }
 
-    // MARK: - Layer 3: Local Window Monitor (Immediate testing before permissions)
+    // MARK: - Layer 3: Global Mouse Wake (Zero Permissions) & Local Fallback Monitor
 
-    private func startLocalFallbackMonitor() {
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
-            guard let self else { return event }
-            if !self.isHIDActive && !self.isTapActive {
-                if event.type == .keyDown && !event.isARepeat {
-                    if let key = PhysicalKey.fromCGKeyCode(event.keyCode) {
-                        self.setKeyState(key, isDown: true, fromHID: false)
-                    }
-                } else if event.type == .keyUp {
-                    if let key = PhysicalKey.fromCGKeyCode(event.keyCode) {
-                        self.setKeyState(key, isDown: false, fromHID: false)
-                    }
-                } else if event.type == .flagsChanged {
-                    if let key = PhysicalKey.fromCGKeyCode(event.keyCode) {
-                        let cgFlags = CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue))
-                        self.setKeyState(key, isDown: self.isModifierKeyDown(key: key, flags: cgFlags), fromHID: false)
+    private func startGlobalMouseMonitor() {
+        if let gm = globalMonitor {
+            NSEvent.removeMonitor(gm)
+            globalMonitor = nil
+        }
+        prevGlobalMouseLocation = NSEvent.mouseLocation
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
+        ) { [weak self] event in
+            guard let self else { return }
+            let now = CACurrentMediaTime()
+            guard now - self.lastGlobalMouseSampleTime >= 0.08 else { return }
+            let sampleDt = CGFloat(now - self.lastGlobalMouseSampleTime)
+            self.lastGlobalMouseSampleTime = now
+            let loc = NSEvent.mouseLocation
+            let gdx = loc.x - self.prevGlobalMouseLocation.x
+            let gdy = loc.y - self.prevGlobalMouseLocation.y
+            self.prevGlobalMouseLocation = loc
+            if hypot(gdx, gdy) > 0.4 || event.type == .scrollWheel {
+                self.lastMouseMoveTime = now
+                // Update coarse location/velocity when active render-loop polling is idle or paused
+                if now - self.lastPollMouseTime > 0.09 {
+                    self.lastMouseLocation = loc
+                    if sampleDt > 0.01 && sampleDt < 0.5 {
+                        self.mouseVelocity = CGVector(dx: gdx / sampleDt, dy: gdy / sampleDt)
                     }
                 }
+                self.notifyActivityWake(now: now, isDirectInput: false)
+            }
+        }
+    }
+
+    private func startLocalFallbackMonitor() {
+        if let m = localMonitor {
+            NSEvent.removeMonitor(m)
+            localMonitor = nil
+        }
+        let mask: NSEvent.EventTypeMask = [
+            .keyDown, .keyUp, .flagsChanged,
+            .mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel
+        ]
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            guard let self else { return event }
+            switch event.type {
+            case .keyDown, .keyUp, .flagsChanged:
+                if !self.isHIDActive && !self.isTapActive {
+                    if event.type == .keyDown && !event.isARepeat {
+                        if let key = PhysicalKey.fromCGKeyCode(event.keyCode) {
+                            self.setKeyState(key, isDown: true, fromHID: false)
+                        }
+                    } else if event.type == .keyUp {
+                        if let key = PhysicalKey.fromCGKeyCode(event.keyCode) {
+                            self.setKeyState(key, isDown: false, fromHID: false)
+                        }
+                    } else if event.type == .flagsChanged {
+                        if let key = PhysicalKey.fromCGKeyCode(event.keyCode) {
+                            let cgFlags = CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue))
+                            self.setKeyState(key, isDown: self.isModifierKeyDown(key: key, flags: cgFlags), fromHID: false)
+                        }
+                    }
+                }
+            case .leftMouseDown, .rightMouseDown:
+                let now = CACurrentMediaTime()
+                self.lastMouseMoveTime = now
+                self.lastMouseClickTime = now
+                self.notifyActivityWake(now: now, isDirectInput: true)
+            case .mouseMoved, .leftMouseDragged, .scrollWheel:
+                let now = CACurrentMediaTime()
+                if now - self.lastGlobalMouseSampleTime >= 0.08 {
+                    self.lastGlobalMouseSampleTime = now
+                    self.lastMouseMoveTime = now
+                    self.notifyActivityWake(now: now, isDirectInput: false)
+                }
+            default:
+                break
             }
             return event
         }
@@ -594,7 +722,6 @@ final class InputEngine {
                 hidPressedKeys.insert(key)
             } else {
                 hidPressedKeys.remove(key)
-                // If HID explicitly says the physical key was released, clear any lingering tap state too
                 tapPressedKeys.remove(key)
             }
         } else {
@@ -616,10 +743,14 @@ final class InputEngine {
             lastKeyActivityTime = now
             keyDownTimes[key] = now
             recentKeyTimes.append(now)
+            if recentKeyTimes.count > 160 {
+                recentKeyTimes.removeAll { now - $0 > 12.0 }
+            }
             incrementTodayStats()
             pressedOrder.removeAll { $0 == key }
             pressedOrder.append(key)
             onKeyDown?(key)
+            notifyActivityWake(now: now, isDirectInput: true)
         } else if wasActive && !isNowActive {
             keyDownTimes.removeValue(forKey: key)
             pressedOrder.removeAll { $0 == key }
@@ -653,6 +784,7 @@ final class InputEngine {
             lastMouseMoveTime = now
             if isDown { lastMouseClickTime = now }
             onMouseClick?(button, isDown)
+            notifyActivityWake(now: now, isDirectInput: true)
         }
     }
 
@@ -663,42 +795,79 @@ final class InputEngine {
         }
     }
 
-    // MARK: - Daily Stats Persistence
+    // MARK: - Zero-Allocation Daily Stats Persistence
 
-    private func todayString() -> String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: Date())
+    private static func computeDayInfo(for date: Date) -> (dayString: String, nextRollover: CFAbsoluteTime) {
+        let cal = Calendar.current
+        let comps = cal.dateComponents([.year, .month, .day], from: date)
+        let y = comps.year ?? 2026
+        let m = comps.month ?? 1
+        let d = comps.day ?? 1
+        let dayString = String(format: "%04d-%02d-%02d", y, m, d)
+        let startOfDay = cal.startOfDay(for: date)
+        let nextMidnight = cal.date(byAdding: .day, value: 1, to: startOfDay)
+            ?? startOfDay.addingTimeInterval(86400)
+        return (dayString, nextMidnight.timeIntervalSinceReferenceDate)
+    }
+
+    func rolloverDayIfNeeded(nowAbs: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()) {
+        guard nowAbs >= nextDayRolloverCFAbsoluteTime else { return }
+        let info = Self.computeDayInfo(for: Date(timeIntervalSinceReferenceDate: nowAbs))
+        nextDayRolloverCFAbsoluteTime = info.nextRollover
+        if info.dayString != statsDayString {
+            statsDayString = info.dayString
+            totalKeystrokesToday = 0
+            let d = UserDefaults.standard
+            d.set(info.dayString, forKey: Self.statsDayKey)
+            d.set(0, forKey: Self.todayKeysKey)
+        }
     }
 
     private func loadStats() {
-        let today = todayString()
-        statsDayString = today
-        let savedDay = UserDefaults.standard.string(forKey: "KuroCat.StatsDay") ?? ""
-        if savedDay == today {
-            totalKeystrokesToday = UserDefaults.standard.integer(forKey: "KuroCat.TodayKeys")
+        let d = UserDefaults.standard
+        let info = Self.computeDayInfo(for: Date())
+        statsDayString = info.dayString
+        nextDayRolloverCFAbsoluteTime = info.nextRollover
+
+        let savedDay: String
+        let savedKeys: Int
+        if let kkDay = d.string(forKey: Self.statsDayKey) {
+            savedDay = kkDay
+            savedKeys = d.integer(forKey: Self.todayKeysKey)
+        } else if let legacyDay = d.string(forKey: Self.legacyStatsDayKey) {
+            savedDay = legacyDay
+            savedKeys = d.integer(forKey: Self.legacyTodayKeysKey)
+        } else {
+            savedDay = ""
+            savedKeys = 0
+        }
+
+        if savedDay == info.dayString {
+            totalKeystrokesToday = savedKeys
+            d.set(info.dayString, forKey: Self.statsDayKey)
+            d.set(savedKeys, forKey: Self.todayKeysKey)
         } else {
             totalKeystrokesToday = 0
-            UserDefaults.standard.set(today, forKey: "KuroCat.StatsDay")
-            UserDefaults.standard.set(0, forKey: "KuroCat.TodayKeys")
+            d.set(info.dayString, forKey: Self.statsDayKey)
+            d.set(0, forKey: Self.todayKeysKey)
         }
     }
 
     private func incrementTodayStats() {
-        let today = todayString()
-        if today != statsDayString {
-            statsDayString = today
-            totalKeystrokesToday = 0
-            UserDefaults.standard.set(today, forKey: "KuroCat.StatsDay")
+        let nowAbs = CFAbsoluteTimeGetCurrent()
+        if nowAbs >= nextDayRolloverCFAbsoluteTime {
+            rolloverDayIfNeeded(nowAbs: nowAbs)
         }
         totalKeystrokesToday += 1
         if totalKeystrokesToday % 10 == 0 {
-            UserDefaults.standard.set(totalKeystrokesToday, forKey: "KuroCat.TodayKeys")
+            UserDefaults.standard.set(totalKeystrokesToday, forKey: Self.todayKeysKey)
         }
     }
 
     func flushStats() {
-        UserDefaults.standard.set(statsDayString, forKey: "KuroCat.StatsDay")
-        UserDefaults.standard.set(totalKeystrokesToday, forKey: "KuroCat.TodayKeys")
+        rolloverDayIfNeeded()
+        let d = UserDefaults.standard
+        d.set(statsDayString, forKey: Self.statsDayKey)
+        d.set(totalKeystrokesToday, forKey: Self.todayKeysKey)
     }
 }

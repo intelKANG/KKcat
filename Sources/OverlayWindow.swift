@@ -12,6 +12,8 @@ private struct RenderedPose {
         let captureMode: Int
         let showEditControls: Bool
         let englishLabels: Bool
+        let showPermissionPill: Bool
+        let permissionPillText: String
     }
 
     let appearance: Appearance
@@ -21,30 +23,47 @@ private struct RenderedPose {
     let tailBend: CGPoint
     let leftPaw: CGPoint
     let rightPaw: CGPoint
+    let hindFoot: CGPoint
+    let hindFootActive: CGFloat
     let eyeClosure: CGFloat
+    let yawn: CGFloat
+    let lie: CGFloat
     let headTurn: CGPoint
     let headTilt: CGFloat
     let eyeGaze: CGPoint
     let mouseOffset: CGPoint
     let pawOnMouse: Bool
 
-    init(physics: CatPhysics, settings: CatSettings, size: CGSize) {
+    init(physics: CatPhysics, settings: CatSettings, size: CGSize, status: InputEngineStatus) {
         let coat = settings.coatTheme
-        appearance = Appearance(coat: coat, keyboard: settings.keyboardTheme, eyes: settings.eyeTheme,
-                                showsLegends: settings.showKeyLegends, size: size, flipped: settings.flipHorizontal,
-                                captureMode: settings.obsCaptureMode, showEditControls: settings.isEditMode,
-                                englishLabels: settings.isEnglish)
-        hasEffects = settings.keyboardMarquee || !physics.sparkles.isEmpty
+        appearance = Appearance(
+            coat: coat,
+            keyboard: settings.keyboardTheme,
+            eyes: settings.eyeTheme,
+            showsLegends: settings.showKeyLegends,
+            size: size,
+            flipped: settings.flipHorizontal,
+            captureMode: settings.obsCaptureMode,
+            showEditControls: settings.isEditMode,
+            englishLabels: settings.isEnglish,
+            showPermissionPill: status.needsAttention,
+            permissionPillText: status.permissionPillText
+        )
+        hasEffects = physics.isMarqueeAnimating || !physics.sparkles.isEmpty
             || !physics.floatingKeycaps.isEmpty || !physics.keyGlow.isEmpty
             || physics.angerIntensity.value > 0.02 || physics.dizzyIntensity.value > 0.02
-            || physics.scruffDrag.value > 0.02 || physics.lieIntensity.value > 0.02
+            || physics.scruffDrag.value > 0.02
         head = CatRenderer.headPosition(physics, coat: coat)
         let tailCurve = CatRenderer.tailCurve(physics)
         tail = tailCurve.tip
         tailBend = tailCurve.control2
         leftPaw = physics.leftPaw.point
         rightPaw = physics.rightPaw.point
+        hindFoot = physics.hindFoot.point
+        hindFootActive = physics.hindFootActive.value
         eyeClosure = physics.effectiveEyeClosure
+        yawn = physics.yawnAmount
+        lie = physics.lieIntensity.value
         headTurn = CGPoint(x: physics.headYaw.value, y: physics.headPitch.value)
         headTilt = physics.headTilt.value
         eyeGaze = physics.eyeGaze.point
@@ -57,15 +76,26 @@ private struct RenderedPose {
             || pawOnMouse != previous.pawOnMouse { return true }
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
         // Estimate how far visible features moved in canvas coordinates, then convert to screen points.
-        let movement = max(distance(head, previous.head), distance(tail, previous.tail),
-                           distance(tailBend, previous.tailBend),
-                           distance(leftPaw, previous.leftPaw), distance(rightPaw, previous.rightPaw),
-                           abs(eyeClosure - previous.eyeClosure) * 40, distance(headTurn, previous.headTurn) * 24,
-                           abs(headTilt - previous.headTilt) * 52, distance(eyeGaze, previous.eyeGaze) * 10,
-                           distance(mouseOffset, previous.mouseOffset))
+        let footWeight = max(hindFootActive, previous.hindFootActive)
+        let movement = max(
+            distance(head, previous.head),
+            distance(tail, previous.tail),
+            distance(tailBend, previous.tailBend),
+            distance(leftPaw, previous.leftPaw),
+            distance(rightPaw, previous.rightPaw),
+            distance(hindFoot, previous.hindFoot) * footWeight,
+            abs(hindFootActive - previous.hindFootActive) * 32,
+            abs(eyeClosure - previous.eyeClosure) * 40,
+            abs(yawn - previous.yawn) * 30,
+            abs(lie - previous.lie) * 62,
+            distance(headTurn, previous.headTurn) * 24,
+            abs(headTilt - previous.headTilt) * 52,
+            distance(eyeGaze, previous.eyeGaze) * 10,
+            distance(mouseOffset, previous.mouseOffset)
+        )
         let scale = max(appearance.size.width / CatPhysics.canvasSize.width,
                         appearance.size.height / CatPhysics.canvasSize.height)
-        return movement * scale >= 0.65
+        return movement * scale >= 0.75
     }
 }
 
@@ -75,6 +105,7 @@ final class CatCanvasView: NSView {
     var onRightClickMenu: ((NSEvent) -> Void)?
 
     private var lastHoverCanvasPt: CGPoint?
+    private var wasCursorInsideWindow = false
     private var isDragging = false
     private var activeResizeCorner: Int = -1 // -1 = none, 0=TL, 1=TR, 2=BL, 3=BR
     private var resizeAnchorScreenPt: CGPoint = .zero
@@ -90,6 +121,39 @@ final class CatCanvasView: NSView {
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { false }
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        configureLayerBacking()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configureLayerBacking()
+    }
+
+    private func configureLayerBacking() {
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        layer?.isOpaque = false
+        layer?.backgroundColor = CGColor.clear
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let backingScale = window?.backingScaleFactor {
+            layer?.contentsScale = backingScale
+        }
+        needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if let backingScale = window?.backingScaleFactor {
+            layer?.contentsScale = backingScale
+        }
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
@@ -102,13 +166,18 @@ final class CatCanvasView: NSView {
         let status = InputEngine.shared.status
         CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: status.needsAttention,
                          permissionPillText: status.permissionPillText)
-        lastDrawnPose = RenderedPose(physics: physics, settings: CatSettings.shared, size: bounds.size)
+        lastDrawnPose = RenderedPose(physics: physics, settings: CatSettings.shared, size: bounds.size, status: status)
         ctx.restoreGState()
     }
 
     func poseNeedsDisplay() -> Bool {
         guard let previous = lastDrawnPose else { return true }
-        let current = RenderedPose(physics: physics, settings: CatSettings.shared, size: bounds.size)
+        let current = RenderedPose(
+            physics: physics,
+            settings: CatSettings.shared,
+            size: bounds.size,
+            status: InputEngine.shared.status
+        )
         return current.visiblyDiffers(from: previous)
     }
 
@@ -122,16 +191,21 @@ final class CatCanvasView: NSView {
         return CGPoint(x: localX, y: localY)
     }
 
-    /// Called on every 60fps tick to handle smart click-through AND petting strokes.
+    /// Smart click-through & petting stroke check with O(1) early-exit when cursor is outside window.
     func updateHoverAndClickThrough() {
         guard let win = window else { return }
-        let screenPt = NSEvent.mouseLocation
         if isDraggingOrResizing {
             win.ignoresMouseEvents = false
             return
         }
 
-        guard let pt = canvasPoint(fromScreenPoint: screenPt) else {
+        let screenPt = NSEvent.mouseLocation
+        let winFrame = win.frame
+        if !winFrame.contains(screenPt) {
+            if !wasCursorInsideWindow && win.ignoresMouseEvents && !isShowingOpenHand {
+                return
+            }
+            wasCursorInsideWindow = false
             lastHoverCanvasPt = nil
             physics.updateTailHover(canvasPoint: nil)
             if !win.ignoresMouseEvents {
@@ -140,6 +214,12 @@ final class CatCanvasView: NSView {
             resetCursorIfNeeded()
             return
         }
+
+        wasCursorInsideWindow = true
+        let pt = CGPoint(
+            x: (screenPt.x - winFrame.minX) / winFrame.width * CatPhysics.canvasSize.width,
+            y: (winFrame.maxY - screenPt.y) / winFrame.height * CatPhysics.canvasSize.height
+        )
 
         if CatSettings.shared.isEditMode {
             let editHit = CatRenderer.hitTestEditOverlay(point: pt)
@@ -289,6 +369,7 @@ final class CatCanvasView: NSView {
                 : resizeAnchorScreenPt.y
             CatSettings.shared.scale = newScale
             win.setFrame(CGRect(x: originX, y: originY, width: newW, height: newH), display: true)
+            needsDisplay = true
             return
         }
         guard isDragging else { return }
@@ -306,17 +387,14 @@ final class CatCanvasView: NSView {
         guard let win = window else { return }
         if activeResizeCorner >= 0 {
             activeResizeCorner = -1
-            UserDefaults.standard.set(Double(win.frame.origin.x), forKey: "KuroCat.PosX")
-            UserDefaults.standard.set(Double(win.frame.origin.y), forKey: "KuroCat.PosY")
+            OverlayWindow.saveWindowOrigin(win.frame.origin)
             return
         }
         guard isDragging else { return }
         isDragging = false
         physics.setDragging(false)
         NSCursor.openHand.set()
-        // Save position
-        UserDefaults.standard.set(Double(win.frame.origin.x), forKey: "KuroCat.PosX")
-        UserDefaults.standard.set(Double(win.frame.origin.y), forKey: "KuroCat.PosY")
+        OverlayWindow.saveWindowOrigin(win.frame.origin)
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -325,6 +403,11 @@ final class CatCanvasView: NSView {
 }
 
 final class OverlayWindow: NSPanel {
+    fileprivate static let posXKey = "KKcat.PosX"
+    fileprivate static let posYKey = "KKcat.PosY"
+    fileprivate static let legacyPosXKey = "KuroCat.PosX"
+    fileprivate static let legacyPosYKey = "KuroCat.PosY"
+
     let catView = CatCanvasView()
 
     init() {
@@ -356,13 +439,15 @@ final class OverlayWindow: NSPanel {
 
         catView.frame = CGRect(origin: .zero, size: size)
         catView.autoresizingMask = [.width, .height]
+        catView.wantsLayer = true
+        catView.layerContentsRedrawPolicy = .onSetNeedsDisplay
         contentView = catView
     }
 
     func applyOBSMode() {
         let mode = CatSettings.shared.obsCaptureMode
         let hideDesktop = (mode > 0 && CatSettings.shared.obsHideDesktop)
-        title = "KuroCat"
+        title = "KKcat"
         sharingType = .readOnly
         if mode == 2 {
             isOpaque = true
@@ -405,23 +490,38 @@ final class OverlayWindow: NSPanel {
             y: oldFrame.minY
         )
         setFrame(CGRect(origin: newOrigin, size: newSize), display: true)
-        UserDefaults.standard.set(Double(newOrigin.x), forKey: "KuroCat.PosX")
-        UserDefaults.standard.set(Double(newOrigin.y), forKey: "KuroCat.PosY")
+        catView.needsDisplay = true
+        Self.saveWindowOrigin(newOrigin)
     }
 
     func resetPosition() {
         let origin = OverlayWindow.defaultOrigin(for: frame.size)
         setFrameOrigin(origin)
-        UserDefaults.standard.set(Double(origin.x), forKey: "KuroCat.PosX")
-        UserDefaults.standard.set(Double(origin.y), forKey: "KuroCat.PosY")
+        Self.saveWindowOrigin(origin)
+    }
+
+    fileprivate static func saveWindowOrigin(_ origin: CGPoint) {
+        let d = UserDefaults.standard
+        d.set(Double(origin.x), forKey: posXKey)
+        d.set(Double(origin.y), forKey: posYKey)
     }
 
     private static func initialOrigin(for size: CGSize) -> CGPoint {
         let d = UserDefaults.standard
-        if d.object(forKey: "KuroCat.PosX") != nil && d.object(forKey: "KuroCat.PosY") != nil {
-            let x = CGFloat(d.double(forKey: "KuroCat.PosX"))
-            let y = CGFloat(d.double(forKey: "KuroCat.PosY"))
-            let saved = CGPoint(x: x, y: y)
+        let savedOrigin: CGPoint?
+        if d.object(forKey: posXKey) != nil && d.object(forKey: posYKey) != nil {
+            savedOrigin = CGPoint(x: CGFloat(d.double(forKey: posXKey)),
+                                  y: CGFloat(d.double(forKey: posYKey)))
+        } else if d.object(forKey: legacyPosXKey) != nil && d.object(forKey: legacyPosYKey) != nil {
+            let migrated = CGPoint(x: CGFloat(d.double(forKey: legacyPosXKey)),
+                                   y: CGFloat(d.double(forKey: legacyPosYKey)))
+            saveWindowOrigin(migrated)
+            savedOrigin = migrated
+        } else {
+            savedOrigin = nil
+        }
+
+        if let saved = savedOrigin {
             // Ensure saved origin is still on a connected display
             let rect = CGRect(origin: saved, size: size)
             if NSScreen.screens.contains(where: { $0.frame.intersects(rect) }) {

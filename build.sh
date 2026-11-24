@@ -1,8 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+BUILD_UNIVERSAL=0
+for arg in "$@"; do
+    case "$arg" in
+        --universal)
+            BUILD_UNIVERSAL=1
+            ;;
+        *)
+            echo "Usage: $0 [--universal]" >&2
+            exit 1
+            ;;
+    esac
+done
+
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-APP_NAME="KuroCat"
+APP_NAME="KKcat"
+BUNDLE_ID="com.kang.kkcat"
 APP_BUNDLE="$ROOT/${APP_NAME}.app"
 CONTENTS="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
@@ -106,32 +120,42 @@ COMMON_FLAGS=(
     -framework ApplicationServices
 )
 
-TMP_BIN_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_BIN_DIR"' EXIT
+if [ "$BUILD_UNIVERSAL" -eq 1 ]; then
+    TMP_BIN_DIR="$(mktemp -d)"
+    trap 'rm -rf "$TMP_BIN_DIR"' EXIT
 
-echo "==> Compiling arm64 slice (macOS 11.0+)..."
-swiftc "${COMMON_FLAGS[@]}" -target arm64-apple-macos11.0 "${SWIFT_SOURCES[@]}" -o "$TMP_BIN_DIR/${APP_NAME}_arm64"
+    echo "==> Compiling arm64 slice (macOS 11.0+)..."
+    swiftc "${COMMON_FLAGS[@]}" -target arm64-apple-macos11.0 "${SWIFT_SOURCES[@]}" -o "$TMP_BIN_DIR/${APP_NAME}_arm64"
 
-echo "==> Compiling x86_64 (Intel) slice (macOS 11.0+)..."
-swiftc "${COMMON_FLAGS[@]}" -target x86_64-apple-macos11.0 "${SWIFT_SOURCES[@]}" -o "$TMP_BIN_DIR/${APP_NAME}_x86_64"
+    echo "==> Compiling x86_64 (Intel) slice (macOS 11.0+)..."
+    swiftc "${COMMON_FLAGS[@]}" -target x86_64-apple-macos11.0 "${SWIFT_SOURCES[@]}" -o "$TMP_BIN_DIR/${APP_NAME}_x86_64"
 
-echo "==> Creating Universal binary (arm64 + x86_64)..."
-lipo -create "$TMP_BIN_DIR/${APP_NAME}_arm64" "$TMP_BIN_DIR/${APP_NAME}_x86_64" -output "$MACOS_DIR/$APP_NAME"
+    echo "==> Creating Universal binary (arm64 + x86_64)..."
+    lipo -create "$TMP_BIN_DIR/${APP_NAME}_arm64" "$TMP_BIN_DIR/${APP_NAME}_x86_64" -output "$MACOS_DIR/$APP_NAME"
+else
+    HOST_ARCH="$(uname -m)"
+    case "$HOST_ARCH" in
+        arm64|aarch64) TARGET_ARCH="arm64" ;;
+        x86_64)        TARGET_ARCH="x86_64" ;;
+        *)
+            echo "[ERROR] Unsupported host architecture: $HOST_ARCH" >&2
+            exit 1
+            ;;
+    esac
+    echo "==> Compiling native ${TARGET_ARCH} binary (macOS 11.0+)... (pass --universal for fat binary)"
+    swiftc "${COMMON_FLAGS[@]}" -target "${TARGET_ARCH}-apple-macos11.0" "${SWIFT_SOURCES[@]}" -o "$MACOS_DIR/$APP_NAME"
+fi
 lipo -info "$MACOS_DIR/$APP_NAME"
 
-# Keep a consistent signing identity across builds so macOS can match privacy grants.
-# Switching identities can require granting Input Monitoring again. Order of preference:
-#   1. $KUROCAT_SIGN_IDENTITY (CI imports the shared certificate and sets this)
-#   2. Developer ID Application / Apple Development certificate in the keychain
-#   3. Self-signed "KuroCat Code Signing" certificate (create once: scripts/create-macos-signing-cert.sh)
-#   4. Ad-hoc (last resort — permission will be lost on every update)
-SIGN_IDENTITY="${KUROCAT_SIGN_IDENTITY:-}"
+# Keep a consistent signing identity across builds so macOS preserves Input Monitoring privacy grants.
+SIGN_IDENTITY="${KKCAT_SIGN_IDENTITY:-${KUROCAT_SIGN_IDENTITY:-}}"
 if [ -z "$SIGN_IDENTITY" ]; then
     SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/{print $2; exit}')"
 fi
 if [ -z "$SIGN_IDENTITY" ]; then
-    # Prefer the long-lived shared "KuroCat Code Signing" cert (matches CI so permissions survive updates)
-    if security find-identity -p codesigning 2>/dev/null | grep -q '"KuroCat Code Signing"'; then
+    if security find-identity -p codesigning 2>/dev/null | grep -q '"KKcat Code Signing"'; then
+        SIGN_IDENTITY="KKcat Code Signing"
+    elif security find-identity -p codesigning 2>/dev/null | grep -q '"KuroCat Code Signing"'; then
         SIGN_IDENTITY="KuroCat Code Signing"
     fi
 fi
@@ -141,18 +165,16 @@ fi
 
 if [ -n "$SIGN_IDENTITY" ]; then
     echo "==> Signing with stable certificate: $SIGN_IDENTITY"
-    codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "com.chanke.kurocat" "$APP_BUNDLE"
+    codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 else
-    echo "==> WARNING: no stable signing certificate found — signing ad-hoc." >&2
-    echo "    Users will have to re-enable Input Monitoring after EVERY update." >&2
-    echo "    Run scripts/create-macos-signing-cert.sh once to fix this." >&2
-    if [ -n "${KUROCAT_REQUIRE_STABLE_SIGNATURE:-}" ]; then
-        echo "[ERROR] KUROCAT_REQUIRE_STABLE_SIGNATURE is set: refusing to ship an ad-hoc build." >&2
+    echo "==> Signing ad-hoc (no Developer ID / code-signing certificate found)." >&2
+    if [ -n "${KKCAT_REQUIRE_STABLE_SIGNATURE:-${KUROCAT_REQUIRE_STABLE_SIGNATURE:-}}" ]; then
+        echo "[ERROR] KKCAT_REQUIRE_STABLE_SIGNATURE is set: refusing to ship an ad-hoc build." >&2
         exit 1
     fi
-    codesign --force --deep --sign - --identifier "com.chanke.kurocat" "$APP_BUNDLE"
+    codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 fi
-echo "==> Designated requirement (what macOS uses to recognise KuroCat across updates):"
+echo "==> Designated requirement:"
 codesign -d -r- "$APP_BUNDLE" 2>&1 | grep -i designated || true
 
 echo "==> Built successfully: $APP_BUNDLE"

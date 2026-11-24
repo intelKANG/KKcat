@@ -1,24 +1,67 @@
 import Foundation
 import AppKit
+import QuartzCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private enum RenderCadence: Equatable {
+        case paused
+        case idleSlow
+        case active30
+        case active60
+
+        var interval: TimeInterval? {
+            switch self {
+            case .paused:   return nil
+            case .idleSlow: return 0.20       // 5 Hz coalesced calm idle
+            case .active30: return 1.0 / 30.0 // 30 FPS eco active
+            case .active60: return 1.0 / 60.0 // 60 FPS high-refresh active
+            }
+        }
+
+        var tolerance: TimeInterval {
+            switch self {
+            case .paused:   return 0
+            case .idleSlow: return 0.05       // macOS Timer Coalescing
+            case .active30: return 0.004
+            case .active60: return 0.002
+            }
+        }
+    }
+
     private var statusItem: NSStatusItem!
     private var overlayWindow: OverlayWindow!
     private var renderTimer: Timer?
+    private var currentCadence: RenderCadence = .paused
     private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
+    private var lastRenderStepTime: CFTimeInterval = 0
+    private var activeHoldUntil: CFTimeInterval = 0
     private var lastFullscreenCheckTime: CFTimeInterval = 0
+    private var fullscreenTransitionWorkItem: DispatchWorkItem?
+    private var workspaceObservers: [NSObjectProtocol] = []
+
     private var hiddenByFullscreen = false
-    private var ticksSinceLastRedraw = 0
+    private var isSystemAsleep = false
+    private var isScreenAsleep = false
+    private var isSessionActive = true
     private var lastDemoKeyTime: CFTimeInterval = 0
     private var isPetVisible = true
-    private var availableUpdateVersion: String?
-    private var availableUpdateURL: URL?
-    private var availableAssetURL: URL?
-    private var isUpdating = false
     private var isHandingOverToNewerCopy = false
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.7"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0.0"
+    }
+
+    private var isEnvironmentAsleep: Bool {
+        isSystemAsleep || isScreenAsleep || !isSessionActive
+    }
+
+    private var isOBSBackgroundCapture: Bool {
+        let s = CatSettings.shared
+        return s.obsCaptureMode > 0 && s.obsHideDesktop
+    }
+
+    private var preferredActiveCadence: RenderCadence {
+        CatSettings.shared.highFrameRate ? .active60 : .active30
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -38,47 +81,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSMenu.popUpContextMenu(menu, with: event, for: self.overlayWindow.catView)
         }
 
-        // Wire dual-layer InputEngine -> CatPhysics
+        setupWorkspaceObservers()
+
+        // Wire dual-layer InputEngine -> CatPhysics & event-driven scheduler wakeup
         let engine = InputEngine.shared
         engine.onKeyDown = { [weak self] key in
-            DispatchQueue.main.async {
-                self?.overlayWindow.catView.physics.triggerKeyDown(key)
+            let work = { [weak self] in
+                guard let self else { return }
+                self.overlayWindow.catView.physics.triggerKeyDown(key)
+                self.wakeRenderLoopIfNeeded(forceActive: true)
             }
+            if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
         }
         engine.onMouseClick = { [weak self] button, isDown in
-            DispatchQueue.main.async {
-                self?.overlayWindow.catView.physics.triggerMouseClick(button: button, isDown: isDown)
+            let work = { [weak self] in
+                guard let self else { return }
+                self.overlayWindow.catView.physics.triggerMouseClick(button: button, isDown: isDown)
+                self.wakeRenderLoopIfNeeded(forceActive: true)
             }
+            if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+        }
+        engine.onActivityWake = { [weak self] in
+            let work: () -> Void = { [weak self] in
+                self?.wakeRenderLoopIfNeeded(forceActive: false)
+            }
+            if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+        }
+        engine.onStatusChanged = { [weak self] _ in
+            guard let self else { return }
+            self.overlayWindow.catView.needsDisplay = true
+            self.wakeRenderLoopIfNeeded(forceActive: true)
         }
         engine.start()
 
         setupStatusItem()
         if isAutoStartEnabled() {
-            // Keep LaunchAgent path updated if user moved KuroCat.app into /Applications
+            // Migrate legacy LaunchAgent if present and keep app path updated
             _ = setAutoStartEnabled(true)
         }
-        startRenderLoop()
 
-        // Auto-check GitHub Releases for updates shortly after launch
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            self?.checkForUpdates(manual: false)
+        if CatSettings.shared.autoHideFullscreen {
+            refreshFullscreenAutoHide(now: CACurrentMediaTime(), wakeOnUnhide: false)
         }
+        lastFrameTime = CACurrentMediaTime()
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        // Quitting during launch because a newer copy is running: leave its stats alone.
         if isHandingOverToNewerCopy { return }
-        renderTimer?.invalidate()
+        fullscreenTransitionWorkItem?.cancel()
+        applyCadence(.paused)
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for obs in workspaceObservers {
+            wsCenter.removeObserver(obs)
+        }
+        workspaceObservers.removeAll()
         InputEngine.shared.flushStats()
         InputEngine.shared.stop()
     }
 
-    // MARK: - One KuroCat at a time (newest copy wins)
+    // MARK: - Single Instance Guard (newest copy wins)
 
-    /// Users often download a new KuroCat.app while an older copy is still running (or is started
-    /// by the login item from another folder). That old process kept running and kept announcing
-    /// "new version available" even though they had already updated. Keep only the newest copy:
-    /// quit older ones, or hand over to an already-running newer one. Returns true if THIS process quits.
     private func resolveDuplicateRunningCopies() -> Bool {
         guard let bundleID = Bundle.main.bundleIdentifier else { return false }
         let myPID = ProcessInfo.processInfo.processIdentifier
@@ -98,7 +161,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         for other in others {
-            // Same path (replaced in place by an update) or an older/equal copy elsewhere.
             if !other.terminate() { _ = other.forceTerminate() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                 if !other.isTerminated { _ = other.forceTerminate() }
@@ -107,108 +169,282 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
-    /// Reads CFBundleShortVersionString straight from disk (Bundle(url:) may return cached info).
     private static func shortVersion(ofAppAt url: URL) -> String? {
         let plistURL = url.appendingPathComponent("Contents/Info.plist")
         guard let dict = NSDictionary(contentsOf: plistURL) as? [String: Any] else { return nil }
         return dict["CFBundleShortVersionString"] as? String
     }
 
-    /// A newer KuroCat.app that is already on disk (e.g. downloaded to ~/Downloads but never
-    /// launched because LaunchServices just re-activated this running copy).
-    private func newestDownloadedCopy() -> (url: URL, version: String)? {
-        guard let bundleID = Bundle.main.bundleIdentifier else { return nil }
-        let myURL = Bundle.main.bundleURL.standardizedFileURL
-        var best: (url: URL, version: String)?
-        let appURLs: [URL]
-        if #available(macOS 12.0, *) {
-            appURLs = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
-        } else {
-            appURLs = (LSCopyApplicationURLsForBundleIdentifier(bundleID as CFString, nil)?.takeRetainedValue() as? [URL]) ?? []
+    private func isVersion(_ lhs: String, newerThan rhs: String) -> Bool {
+        func parse(_ v: String) -> [Int] {
+            let trimmed = v.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+            return trimmed.split(separator: ".").map { Int($0.prefix(while: { $0.isNumber })) ?? 0 }
         }
-        for url in appURLs {
-            let std = url.standardizedFileURL
-            guard std != myURL, !std.path.contains("/.Trash/"),
-                  let v = Self.shortVersion(ofAppAt: std),
-                  isVersion(v, newerThan: best?.version ?? currentAppVersion) else { continue }
-            best = (std, v)
+        let a = parse(lhs)
+        let b = parse(rhs)
+        let count = max(a.count, b.count)
+        for i in 0..<count {
+            let va = i < a.count ? a[i] : 0
+            let vb = i < b.count ? b[i] : 0
+            if va != vb { return va > vb }
         }
-        return best
+        return false
     }
 
-    private func switchToDownloadedCopy(_ url: URL) {
-        let config = NSWorkspace.OpenConfiguration()
-        config.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
-            DispatchQueue.main.async {
-                if error == nil { NSApp.terminate(nil) }
+    // MARK: - Workspace Sleep / Space / App Observers
+
+    private func setupWorkspaceObservers() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+
+        workspaceObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.isSystemAsleep = true
+                self.applyCadence(.paused)
             }
-        }
+        )
+        workspaceObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.isSystemAsleep = false
+                self.lastFrameTime = CACurrentMediaTime()
+                self.wakeRenderLoopIfNeeded(forceActive: true)
+            }
+        )
+        workspaceObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.isScreenAsleep = true
+                self.applyCadence(.paused)
+            }
+        )
+        workspaceObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.isScreenAsleep = false
+                self.lastFrameTime = CACurrentMediaTime()
+                self.wakeRenderLoopIfNeeded(forceActive: true)
+            }
+        )
+        workspaceObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.isSessionActive = false
+                self.applyCadence(.paused)
+            }
+        )
+        workspaceObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.isSessionActive = true
+                self.lastFrameTime = CACurrentMediaTime()
+                self.wakeRenderLoopIfNeeded(forceActive: true)
+            }
+        )
+        workspaceObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.handleWorkspaceAppOrSpaceChanged()
+            }
+        )
+        workspaceObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.handleWorkspaceAppOrSpaceChanged()
+            }
+        )
     }
 
-    // MARK: - Adaptive Redraw
+    private func handleWorkspaceAppOrSpaceChanged() {
+        guard CatSettings.shared.autoHideFullscreen else { return }
+        refreshFullscreenAutoHide(now: CACurrentMediaTime())
+        fullscreenTransitionWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, CatSettings.shared.autoHideFullscreen else { return }
+            self.refreshFullscreenAutoHide(now: CACurrentMediaTime())
+        }
+        fullscreenTransitionWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: work)
+    }
 
-    private func startRenderLoop() {
-        lastFrameTime = CACurrentMediaTime()
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            guard let self, self.isPetVisible else { return }
-            let now = CACurrentMediaTime()
-            let dt = CGFloat(now - self.lastFrameTime)
-            self.lastFrameTime = now
-
-            // Fullscreen auto-hide check (~2Hz)
-            if now - self.lastFullscreenCheckTime > 0.5 {
-                self.lastFullscreenCheckTime = now
-                let s = CatSettings.shared
-                let obsBg = (s.obsCaptureMode > 0 && s.obsHideDesktop)
-                if s.autoHideFullscreen && !obsBg {
-                    let fs = Self.isOtherAppFullscreen()
-                    if fs != self.hiddenByFullscreen {
-                        self.hiddenByFullscreen = fs
-                        self.overlayWindow.alphaValue = fs ? 0.0 : 1.0
-                        if fs { self.overlayWindow.ignoresMouseEvents = true }
+    private func refreshFullscreenAutoHide(now: CFTimeInterval, wakeOnUnhide: Bool = true) {
+        lastFullscreenCheckTime = now
+        let settings = CatSettings.shared
+        if settings.autoHideFullscreen && !isOBSBackgroundCapture {
+            let fs = Self.isOtherAppFullscreen()
+            if fs != hiddenByFullscreen {
+                hiddenByFullscreen = fs
+                overlayWindow.alphaValue = fs ? 0.0 : 1.0
+                if fs {
+                    overlayWindow.ignoresMouseEvents = true
+                    applyCadence(.paused)
+                } else {
+                    lastFrameTime = now
+                    overlayWindow.catView.needsDisplay = true
+                    if wakeOnUnhide {
+                        wakeRenderLoopIfNeeded(forceActive: true)
                     }
-                } else if self.hiddenByFullscreen {
-                    self.hiddenByFullscreen = false
-                    self.overlayWindow.alphaValue = 1.0
                 }
             }
-
-            let view = self.overlayWindow.catView
-            let physics = view.physics
-            let input = InputEngine.shared
-            let windowFrame = self.overlayWindow.frame
-            let previousMouseMoveTime = input.lastMouseMoveTime
-            let wasBlinking = physics.isBlinking
-            let wasYawning = physics.isYawning
-            physics.step(dt: dt, windowFrameInScreen: windowFrame)
-            view.updateHoverAndClickThrough()
-
-            // Track the mouse at 60 Hz. Ordinary movement away from the pet can share the idle redraw cadence.
-            let lastDirectInput = max(input.lastKeyActivityTime, input.lastMouseClickTime, self.lastDemoKeyTime)
-            let mouseMoving = now - input.lastMouseMoveTime < 0.12
-            let mouseStartedMoving = mouseMoving && now - previousMouseMoveTime >= 0.12
-            let mouseNearPet = mouseMoving && windowFrame.insetBy(dx: -24, dy: -24).contains(input.lastMouseLocation)
-            let isAsleep = physics.sleepiness >= 0.95
-            let isActive = now - lastDirectInput < 0.8 || !input.activeKeys.isEmpty
-                || mouseStartedMoving || mouseNearPet
-                || input.leftMouseDown || input.rightMouseDown || input.otherMouseDown || view.isDraggingOrResizing
-                || !physics.keyGlow.isEmpty || !physics.floatingKeycaps.isEmpty
-                || physics.petHeadIntensity > 0.02 || physics.huntIntensity.value > 0.02
-                || physics.scruffDrag.value > 0.02 || physics.lieIntensity.value > 0.02
-                || physics.angerIntensity.value > 0.02 || physics.dizzyIntensity.value > 0.02
-                || wasYawning || physics.isYawning || (!isAsleep && (wasBlinking || physics.isBlinking))
-            let ticksPerRedraw = isActive ? 1 : (isAsleep ? 3 : 2) // 60, 20, or 30 FPS on a 60 Hz tick.
-            self.ticksSinceLastRedraw += 1
-            // Give small idle movements time to accumulate, but refresh at least every 100 ms.
-            if self.ticksSinceLastRedraw >= ticksPerRedraw &&
-                (isActive || self.ticksSinceLastRedraw >= 6 || view.poseNeedsDisplay()) {
-                self.ticksSinceLastRedraw = 0
-                view.needsDisplay = true
+        } else if hiddenByFullscreen {
+            hiddenByFullscreen = false
+            overlayWindow.alphaValue = 1.0
+            lastFrameTime = now
+            overlayWindow.catView.needsDisplay = true
+            if wakeOnUnhide {
+                wakeRenderLoopIfNeeded(forceActive: true)
             }
         }
+    }
+
+    // MARK: - Event-Driven Multi-Tier Render Scheduler
+
+    private func applyCadence(_ next: RenderCadence) {
+        guard next != currentCadence else { return }
+        renderTimer?.invalidate()
+        renderTimer = nil
+        currentCadence = next
+
+        guard let interval = next.interval else { return }
+        lastFrameTime = CACurrentMediaTime()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            self?.renderTick()
+        }
+        timer.tolerance = next.tolerance
         RunLoop.main.add(timer, forMode: .common)
         renderTimer = timer
+    }
+
+    private func wakeRenderLoopIfNeeded(forceActive: Bool = false) {
+        let now = CACurrentMediaTime()
+
+        // If hidden by fullscreen and user pressed Esc/clicked in-place, re-verify fullscreen state
+        if hiddenByFullscreen && CatSettings.shared.autoHideFullscreen && (now - lastFullscreenCheckTime >= 1.0) {
+            refreshFullscreenAutoHide(now: now, wakeOnUnhide: false)
+        }
+
+        guard isPetVisible, !isEnvironmentAsleep, !(hiddenByFullscreen && !isOBSBackgroundCapture) else {
+            applyCadence(.paused)
+            return
+        }
+
+        let input = InputEngine.shared
+        let lastDirectInput = max(input.lastKeyActivityTime, input.lastMouseClickTime, lastDemoKeyTime)
+        let hasDirectInput = (now - lastDirectInput) < 1.0
+            || !input.activeKeys.isEmpty
+            || input.leftMouseDown || input.rightMouseDown || input.otherMouseDown
+        let mouseNearPet = overlayWindow.frame.insetBy(dx: -40, dy: -40).contains(NSEvent.mouseLocation)
+        let mouseFast = hypot(input.mouseVelocity.dx, input.mouseVelocity.dy) > 1200
+
+        let wasPaused = (currentCadence == .paused)
+        let shouldPromoteActive = forceActive || wasPaused || hasDirectInput || mouseNearPet || mouseFast
+
+        guard shouldPromoteActive else {
+            // Already running in .idleSlow/.active30/.active60 for distant slow mouse motion: avoid timer churn
+            return
+        }
+
+        activeHoldUntil = max(activeHoldUntil, now + 0.35)
+        let target = preferredActiveCadence
+        let prevFrameTime = lastFrameTime
+
+        if currentCadence != target {
+            applyCadence(target)
+        }
+
+        // Render an immediate zero-latency frame when waking from .paused or .idleSlow
+        if now - lastRenderStepTime >= 0.008 {
+            lastFrameTime = wasPaused ? (now - (1.0 / 60.0)) : max(now - 0.125, prevFrameTime)
+            renderTick()
+        }
+    }
+
+    private func renderTick() {
+        let now = CACurrentMediaTime()
+
+        guard isPetVisible, !isEnvironmentAsleep else {
+            applyCadence(.paused)
+            return
+        }
+
+        // Lightweight 3.0s fallback check ONLY when Fullscreen Auto-Hide is explicitly enabled
+        if CatSettings.shared.autoHideFullscreen && (now - lastFullscreenCheckTime >= 3.0) {
+            refreshFullscreenAutoHide(now: now, wakeOnUnhide: false)
+        }
+        if hiddenByFullscreen && !isOBSBackgroundCapture {
+            applyCadence(.paused)
+            return
+        }
+
+        let totalDt = max(0, min(CGFloat(now - lastFrameTime), 0.25))
+        lastFrameTime = now
+        lastRenderStepTime = now
+
+        let view = overlayWindow.catView
+        let physics = view.physics
+        let windowFrame = overlayWindow.frame
+        let wasBlinking = physics.isBlinking
+        let wasYawning = physics.isYawning
+
+        // Sub-step in <= 40ms increments so .idleSlow (125ms) advances real-time sleep/breathing accurately
+        let maxStep: CGFloat = 1.0 / 25.0
+        if totalDt <= maxStep {
+            physics.step(dt: max(totalDt, 1.0 / 240.0), windowFrameInScreen: windowFrame)
+        } else {
+            var remaining = totalDt
+            while remaining > 0.0001 {
+                let chunk = min(remaining, maxStep)
+                physics.step(dt: chunk, windowFrameInScreen: windowFrame)
+                remaining -= chunk
+            }
+        }
+
+        view.updateHoverAndClickThrough()
+
+        if view.poseNeedsDisplay() {
+            view.needsDisplay = true
+        }
+
+        let nextCadence = computeDesiredCadence(now: now, wasBlinking: wasBlinking, wasYawning: wasYawning)
+        applyCadence(nextCadence)
+    }
+
+    private func computeDesiredCadence(now: CFTimeInterval, wasBlinking: Bool, wasYawning: Bool) -> RenderCadence {
+        let settings = CatSettings.shared
+        if !isPetVisible || isEnvironmentAsleep || (hiddenByFullscreen && !isOBSBackgroundCapture) {
+            return .paused
+        }
+
+        let view = overlayWindow.catView
+        let physics = view.physics
+        let input = InputEngine.shared
+        let windowFrame = overlayWindow.frame
+
+        if physics.isDeeplySettled && !settings.isEditMode && !view.isDraggingOrResizing && now >= activeHoldUntil {
+            return .paused
+        }
+
+        let lastDirectInput = max(input.lastKeyActivityTime, input.lastMouseClickTime, lastDemoKeyTime)
+        let mouseMoving = (now - input.lastMouseMoveTime) < 0.18
+        let cursorPt = input.lastMouseLocation
+        let mouseNearPet = (mouseMoving && windowFrame.insetBy(dx: -40, dy: -40).contains(cursorPt))
+            || (!overlayWindow.ignoresMouseEvents && mouseMoving && windowFrame.contains(NSEvent.mouseLocation))
+        let mouseFast = mouseMoving && hypot(input.mouseVelocity.dx, input.mouseVelocity.dy) > 1200
+
+        let isActive = now < activeHoldUntil
+            || (now - lastDirectInput) < 1.0
+            || !input.activeKeys.isEmpty
+            || input.leftMouseDown || input.rightMouseDown || input.otherMouseDown
+            || view.isDraggingOrResizing
+            || mouseNearPet || mouseFast
+            || physics.isMarqueeAnimating
+            || !physics.keyGlow.isEmpty || !physics.floatingKeycaps.isEmpty || !physics.sparkles.isEmpty
+            || physics.petHeadIntensity > 0.02 || physics.petBodyIntensity > 0.02
+            || physics.huntIntensity.value > 0.02 || physics.scruffDrag.value > 0.02
+            || physics.angerIntensity.value > 0.02 || physics.dizzyIntensity.value > 0.02
+            || (physics.lieIntensity.value - physics.lieIntensity.target) > 0.04
+            || wasYawning || physics.isYawning
+            || (physics.sleepiness < 0.95 && (wasBlinking || physics.isBlinking))
+
+        return isActive ? preferredActiveCadence : .idleSlow
     }
 
     // MARK: - Menu Bar Icon & Menu
@@ -217,7 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
             button.image = makeMenuBarCatIcon()
-            button.toolTip = "KuroCat 黑猫键盘桌宠"
+            button.toolTip = "KKcat 键盘桌宠"
         }
         let menu = NSMenu()
         menu.delegate = self
@@ -225,6 +461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        InputEngine.shared.rolloverDayIfNeeded()
         menu.removeAllItems()
         for item in buildMenu().items {
             item.menu?.removeItem(item)
@@ -255,12 +492,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             statusText = engine.status.rawValue
         }
-        let statusItem = NSMenuItem(title: "\(statusPrefix) \(statusText)", action: engine.status.needsAttention ? #selector(openInputMonitoringSettings) : nil, keyEquivalent: "")
-        statusItem.target = self
-        menu.addItem(statusItem)
+        let statusMenuItem = NSMenuItem(
+            title: "\(statusPrefix) \(statusText)",
+            action: engine.status.needsAttention ? #selector(openInputMonitoringSettings) : nil,
+            keyEquivalent: ""
+        )
+        statusMenuItem.target = self
+        menu.addItem(statusMenuItem)
 
         if engine.status == .needsPermission {
-            let grantItem = NSMenuItem(title: tr("🔑 前往系统设置开启「输入监控」...", "🔑 Open Input Monitoring Settings..."), action: #selector(openInputMonitoringSettings), keyEquivalent: "")
+            let grantItem = NSMenuItem(
+                title: tr("🔑 前往系统设置开启「输入监控」...", "🔑 Open Input Monitoring Settings..."),
+                action: #selector(openInputMonitoringSettings),
+                keyEquivalent: ""
+            )
             grantItem.target = self
             menu.addItem(grantItem)
         }
@@ -276,26 +521,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         // Visibility & Interactive modes
-        let visItem = NSMenuItem(title: isPetVisible ? tr("隐藏桌宠", "Hide Pet") : tr("显示桌宠", "Show Pet"), action: #selector(toggleVisibility), keyEquivalent: "")
+        let visItem = NSMenuItem(
+            title: isPetVisible ? tr("隐藏桌宠", "Hide Pet") : tr("显示桌宠", "Show Pet"),
+            action: #selector(toggleVisibility),
+            keyEquivalent: ""
+        )
         visItem.target = self
         menu.addItem(visItem)
 
-        let clickThroughItem = NSMenuItem(title: tr("完全鼠标穿透 (按住 ⌥Option 可临时右键/拖动)", "Full Click-Through (Hold ⌥Option to Drag/Menu)"), action: #selector(toggleClickThrough), keyEquivalent: "")
+        let clickThroughItem = NSMenuItem(
+            title: tr("完全鼠标穿透 (按住 ⌥Option 可临时右键/拖动)", "Full Click-Through (Hold ⌥Option to Drag/Menu)"),
+            action: #selector(toggleClickThrough),
+            keyEquivalent: ""
+        )
         clickThroughItem.target = self
         clickThroughItem.state = settings.fullClickThrough ? .on : .off
         menu.addItem(clickThroughItem)
 
-        let fullscreenItem = NSMenuItem(title: tr("全屏游戏/应用置顶显示", "Always On Top Over Fullscreen"), action: #selector(toggleFullScreenOverlay), keyEquivalent: "")
+        let fullscreenItem = NSMenuItem(
+            title: tr("全屏游戏/应用置顶显示", "Always On Top Over Fullscreen"),
+            action: #selector(toggleFullScreenOverlay),
+            keyEquivalent: ""
+        )
         fullscreenItem.target = self
         fullscreenItem.state = settings.fullScreenOverlay ? .on : .off
         menu.addItem(fullscreenItem)
 
-        let autoHideFsItem = NSMenuItem(title: tr("全屏应用时自动隐藏", "Auto-Hide in Fullscreen Apps"), action: #selector(toggleAutoHideFullscreen), keyEquivalent: "")
+        let autoHideFsItem = NSMenuItem(
+            title: tr("全屏应用时自动隐藏", "Auto-Hide in Fullscreen Apps"),
+            action: #selector(toggleAutoHideFullscreen),
+            keyEquivalent: ""
+        )
         autoHideFsItem.target = self
         autoHideFsItem.state = settings.autoHideFullscreen ? .on : .off
         menu.addItem(autoHideFsItem)
 
-        let autoStartItem = NSMenuItem(title: tr("开机自动启动", "Launch at Login"), action: #selector(toggleAutoStart), keyEquivalent: "")
+        let highFpsItem = NSMenuItem(
+            title: tr("高帧率模式 (60 FPS)", "High Frame Rate (60 FPS)"),
+            action: #selector(toggleHighFrameRate),
+            keyEquivalent: ""
+        )
+        highFpsItem.target = self
+        highFpsItem.state = settings.highFrameRate ? .on : .off
+        highFpsItem.toolTip = tr("默认关闭（省电 30 FPS）；开启后活跃动画以 60 FPS 渲染", "Default off (Eco 30 FPS); enable for 60 FPS active animations")
+        menu.addItem(highFpsItem)
+
+        let autoStartItem = NSMenuItem(
+            title: tr("开机自动启动", "Launch at Login"),
+            action: #selector(toggleAutoStart),
+            keyEquivalent: ""
+        )
         autoStartItem.target = self
         autoStartItem.state = isAutoStartEnabled() ? .on : .off
         menu.addItem(autoStartItem)
@@ -303,17 +578,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         // Features
-        let badgesItem = NSMenuItem(title: tr("显示按键气泡 ([S] [W] [⇧])", "Show Key & Click Badges"), action: #selector(toggleKeyBadges), keyEquivalent: "")
+        let badgesItem = NSMenuItem(
+            title: tr("显示按键气泡 ([S] [W] [⇧])", "Show Key & Click Badges"),
+            action: #selector(toggleKeyBadges),
+            keyEquivalent: ""
+        )
         badgesItem.target = self
         badgesItem.state = settings.showKeyBadges ? .on : .off
         menu.addItem(badgesItem)
 
-        let legendsItem = NSMenuItem(title: tr("显示键盘字符", "Show Keycap Legends"), action: #selector(toggleKeyLegends), keyEquivalent: "")
+        let legendsItem = NSMenuItem(
+            title: tr("显示键盘字符", "Show Keycap Legends"),
+            action: #selector(toggleKeyLegends),
+            keyEquivalent: ""
+        )
         legendsItem.target = self
         legendsItem.state = settings.showKeyLegends ? .on : .off
         menu.addItem(legendsItem)
 
-        let marqueeItem = NSMenuItem(title: tr("键盘跑马灯流光", "Keyboard RGB Marquee"), action: #selector(toggleKeyboardMarquee), keyEquivalent: "")
+        let marqueeItem = NSMenuItem(
+            title: tr("键盘跑马灯流光", "Keyboard RGB Marquee"),
+            action: #selector(toggleKeyboardMarquee),
+            keyEquivalent: ""
+        )
         marqueeItem.target = self
         marqueeItem.state = settings.keyboardMarquee ? .on : .off
         menu.addItem(marqueeItem)
@@ -348,7 +635,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        // Interactive resize & flip toggle (replaces static scale submenu; also triggered by double-clicking cat)
+        // Interactive resize & flip toggle (also triggered by double-clicking cat)
         let editItem = NSMenuItem(
             title: settings.isEditMode
                 ? tr("✓ 完成调整大小与方向", "✓ Finish Resize & Flip")
@@ -448,31 +735,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let relaunchItem = NSMenuItem(title: tr("重启 KuroCat (授权后刷新)", "Restart KuroCat"), action: #selector(relaunchApp), keyEquivalent: "")
+        let versionItem = NSMenuItem(title: "KKcat v\(currentAppVersion)", action: nil, keyEquivalent: "")
+        versionItem.isEnabled = false
+        menu.addItem(versionItem)
+
+        let relaunchItem = NSMenuItem(
+            title: tr("重启 KKcat (授权后刷新)", "Restart KKcat"),
+            action: #selector(relaunchApp),
+            keyEquivalent: ""
+        )
         relaunchItem.target = self
         menu.addItem(relaunchItem)
 
-        if let ver = availableUpdateVersion {
-            let title = isUpdating
-                ? tr("⏳ 正在下载更新 \(ver)...", "⏳ Downloading update \(ver)...")
-                : tr("🆕 发现新版本 \(ver) — 点击自动更新", "🆕 Update Available \(ver) — Click to Update")
-            let updateItem = NSMenuItem(title: title, action: #selector(openUpdateDownload), keyEquivalent: "")
-            updateItem.target = self
-            updateItem.isEnabled = !isUpdating
-            menu.addItem(updateItem)
-        } else {
-            let checkItem = NSMenuItem(
-                title: tr("检查更新 (当前 v\(currentAppVersion))", "Check for Updates (v\(currentAppVersion))"),
-                action: #selector(manualCheckForUpdates),
-                keyEquivalent: ""
-            )
-            checkItem.target = self
-            menu.addItem(checkItem)
-        }
-
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: tr("退出 KuroCat", "Quit KuroCat"), action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(
+            title: tr("退出 KKcat", "Quit KKcat"),
+            action: #selector(quitApp),
+            keyEquivalent: "q"
+        )
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -486,8 +767,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = "已授权，键盘监听启动失败"
-            alert.informativeText = "请重启 KuroCat，让系统重新建立键盘监听。\n当前程序位置：\(Bundle.main.bundlePath)"
-            alert.addButton(withTitle: "重启 KuroCat")
+            alert.informativeText = "请重启 KKcat，让系统重新建立键盘监听。\n当前程序位置：\(Bundle.main.bundlePath)"
+            alert.addButton(withTitle: "重启 KKcat")
             alert.addButton(withTitle: "打开输入监控")
             alert.addButton(withTitle: "取消")
             let response = alert.runModal()
@@ -504,16 +785,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         isPetVisible.toggle()
         if isPetVisible {
             lastFrameTime = CACurrentMediaTime()
-            ticksSinceLastRedraw = 0
             overlayWindow.catView.needsDisplay = true
             overlayWindow.orderFrontRegardless()
+            wakeRenderLoopIfNeeded(forceActive: true)
         } else {
+            applyCadence(.paused)
             overlayWindow.orderOut(nil)
         }
     }
 
     @objc private func toggleClickThrough() {
         CatSettings.shared.fullClickThrough.toggle()
+        overlayWindow.catView.updateHoverAndClickThrough()
     }
 
     @objc private func toggleFullScreenOverlay() {
@@ -521,28 +804,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         overlayWindow.applyWindowLevelAndBehavior()
     }
 
-    // MARK: - Launch at Login (macOS LaunchAgent — works reliably for signed & ad-hoc builds)
+    @objc private func toggleHighFrameRate() {
+        CatSettings.shared.highFrameRate.toggle()
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    // MARK: - Launch at Login (macOS LaunchAgent)
+
+    private var launchAgentsDirectoryURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+    }
 
     private var launchAgentURL: URL {
-        let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-        return dir.appendingPathComponent("com.chanke.kurocat.plist")
+        launchAgentsDirectoryURL.appendingPathComponent("com.kang.kkcat.plist")
+    }
+
+    private var legacyLaunchAgentURL: URL {
+        launchAgentsDirectoryURL.appendingPathComponent("com.chanke.kurocat.plist")
     }
 
     private func isAutoStartEnabled() -> Bool {
-        FileManager.default.fileExists(atPath: launchAgentURL.path)
+        let fm = FileManager.default
+        return fm.fileExists(atPath: launchAgentURL.path) || fm.fileExists(atPath: legacyLaunchAgentURL.path)
     }
 
     @discardableResult
     private func setAutoStartEnabled(_ enable: Bool) -> Bool {
         let fm = FileManager.default
         let url = launchAgentURL
+        let legacyURL = legacyLaunchAgentURL
+        if fm.fileExists(atPath: legacyURL.path) {
+            try? fm.removeItem(at: legacyURL)
+        }
         if enable {
             do {
                 try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let appPath = Bundle.main.bundlePath
                 let plist: [String: Any] = [
-                    "Label": "com.chanke.kurocat",
+                    "Label": "com.kang.kkcat",
                     "ProgramArguments": ["/usr/bin/open", "-a", appPath],
                     "RunAtLoad": true,
                     "KeepAlive": false
@@ -571,26 +871,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleKeyBadges() {
         CatSettings.shared.showKeyBadges.toggle()
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func toggleMouseBadges() {
         CatSettings.shared.showMouseBadges.toggle()
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func toggleKeyLegends() {
         CatSettings.shared.showKeyLegends.toggle()
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func toggleFootEgg() {
         CatSettings.shared.footEasterEgg.toggle()
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func toggleTailEgg() {
         CatSettings.shared.tailEasterEgg.toggle()
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func toggleKeyboardMarquee() {
         CatSettings.shared.keyboardMarquee.toggle()
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func togglePetInteraction() {
@@ -604,19 +912,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             CatSettings.shared.obsHideDesktop = false
         }
         overlayWindow.applyOBSMode()
+        refreshFullscreenAutoHide(now: CACurrentMediaTime(), wakeOnUnhide: false)
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func toggleOBSHideDesktop() {
         CatSettings.shared.obsHideDesktop.toggle()
         overlayWindow.applyOBSMode()
+        refreshFullscreenAutoHide(now: CACurrentMediaTime(), wakeOnUnhide: false)
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func toggleAutoHideFullscreen() {
         CatSettings.shared.autoHideFullscreen.toggle()
-        if !CatSettings.shared.autoHideFullscreen && hiddenByFullscreen {
-            hiddenByFullscreen = false
-            overlayWindow.alphaValue = 1.0
-        }
+        refreshFullscreenAutoHide(now: CACurrentMediaTime(), wakeOnUnhide: false)
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     private static func isOtherAppFullscreen() -> Bool {
@@ -629,12 +939,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return false
         }
         let pid = front.processIdentifier
+        let screens = NSScreen.screens
         for w in list {
             guard let ownerPID = w[kCGWindowOwnerPID as String] as? pid_t, ownerPID == pid,
                   let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
                   let boundsDict = w[kCGWindowBounds as String] as? [String: Any],
                   let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { continue }
-            for screen in NSScreen.screens {
+            for screen in screens {
                 if rect.width >= screen.frame.width - 2 && rect.height >= screen.frame.height - 2 {
                     return true
                 }
@@ -646,24 +957,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleEditMode() {
         CatSettings.shared.isEditMode.toggle()
         overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func selectLanguage(_ sender: NSMenuItem) {
         guard let code = sender.representedObject as? String else { return }
         CatSettings.shared.language = code
         overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func selectScale(_ sender: NSMenuItem) {
         guard let num = sender.representedObject as? NSNumber else { return }
         overlayWindow.applyScale(CGFloat(num.doubleValue))
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func selectCoatTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let coat = CatCoatTheme(rawValue: raw) else { return }
         CatSettings.shared.coatTheme = coat
-        // Auto-pair signature eye color (still freely overridable via 瞳色切换!)
         switch coat {
         case .classicBlack:
             CatSettings.shared.eyeTheme = .neonChartreuse
@@ -674,22 +987,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .orangeWhite:
             CatSettings.shared.eyeTheme = .warmAmber
         }
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func selectKeyboardTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let theme = KeyboardTheme(rawValue: raw) else { return }
         CatSettings.shared.keyboardTheme = theme
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func selectEyeTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let theme = EyeColorTheme(rawValue: raw) else { return }
         CatSettings.shared.eyeTheme = theme
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func resetPosition() {
         overlayWindow.resetPosition()
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     @objc private func runDemoBurst() {
@@ -700,6 +1020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let now = CACurrentMediaTime()
                 self.lastDemoKeyTime = now
                 self.overlayWindow.catView.physics.triggerKeyDown(k, at: now)
+                self.wakeRenderLoopIfNeeded(forceActive: true)
             }
         }
     }
@@ -717,285 +1038,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func quitApp() {
         NSApp.terminate(nil)
-    }
-
-    // MARK: - Auto Update Checker & In-App Self-Updater
-
-    private static let updatePageURLString = "https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L"
-    private static let updateVersionJSONURLString = "https://kurocat-download.app.workbuddy.host/version.json?sharecode=JVAABIVZ7L"
-    private static let defaultMacAssetURLString = "https://kurocat-download.app.workbuddy.host/downloads/KuroCat-macOS-universal.zip?sharecode=JVAABIVZ7L"
-
-    @objc private func manualCheckForUpdates() {
-        checkForUpdates(manual: true)
-    }
-
-    @objc private func openUpdateDownload() {
-        performInAppUpdate()
-    }
-
-    private func parseUpdateInfo(from data: Data) -> (tag: String, pageURL: URL?, assetURL: URL?)? {
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let tagName = json["tag_name"] as? String, !tagName.isEmpty {
-            let pageStr = (json["html_url"] as? String) ?? Self.updatePageURLString
-            let assets = json["assets"] as? [String: Any]
-            let macStr = (assets?["macos"] as? String) ?? Self.defaultMacAssetURLString
-            return (tagName, URL(string: pageStr), URL(string: macStr))
-        }
-        if let html = String(data: data, encoding: .utf8) {
-            let patterns = [
-                #"v(\d+\.\d+\.\d+)\s*已发布"#,
-                #"版本\s*v(\d+\.\d+\.\d+)"#
-            ]
-            for pattern in patterns {
-                if let regex = try? NSRegularExpression(pattern: pattern),
-                   let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
-                   let r = Range(match.range(at: 1), in: html) {
-                    return ("v" + String(html[r]), URL(string: Self.updatePageURLString), URL(string: Self.defaultMacAssetURLString))
-                }
-            }
-        }
-        return nil
-    }
-
-    private func fetchUpdateEndpoint(_ urlString: String, completion: @escaping ((tag: String, pageURL: URL?, assetURL: URL?)?) -> Void) {
-        guard let url = URL(string: urlString) else {
-            completion(nil)
-            return
-        }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        req.setValue("KuroCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
-
-        URLSession.shared.dataTask(with: req) { [weak self] data, _, error in
-            guard let self else { return }
-            guard error == nil, let data, let parsed = self.parseUpdateInfo(from: data) else {
-                completion(nil)
-                return
-            }
-            completion(parsed)
-        }.resume()
-    }
-
-    private func checkForUpdates(manual: Bool) {
-        fetchUpdateEndpoint(Self.updateVersionJSONURLString) { [weak self] primary in
-            guard let self else { return }
-            if let info = primary {
-                DispatchQueue.main.async { self.handleUpdateResult(info, manual: manual) }
-                return
-            }
-            self.fetchUpdateEndpoint(Self.updatePageURLString) { [weak self] fallback in
-                guard let self else { return }
-                DispatchQueue.main.async {
-                    if let info = fallback {
-                        self.handleUpdateResult(info, manual: manual)
-                    } else if manual {
-                        self.showInfoAlert(title: "检查更新失败", message: "无法连接到更新服务器，请稍后重试或检查网络连接。")
-                    }
-                }
-            }
-        }
-    }
-
-    private func handleUpdateResult(_ info: (tag: String, pageURL: URL?, assetURL: URL?), manual: Bool) {
-        if isVersion(info.tag, newerThan: currentAppVersion),
-           let local = newestDownloadedCopy(), !isVersion(info.tag, newerThan: local.version) {
-            // The user already downloaded the latest version; they are just still running the old copy.
-            NSApp.activate(ignoringOtherApps: true)
-            let alert = NSAlert()
-            alert.alertStyle = .informational
-            alert.messageText = "你已经下载了新版本 v\(local.version)"
-            alert.informativeText = "但现在运行的还是旧版 v\(currentAppVersion)：\n\(Bundle.main.bundlePath)\n\n新版本位置：\n\(local.url.path)\n\n点击「切换到新版本」会关闭旧版并打开新版。建议把新版拖进「应用程序」文件夹并删除旧版。"
-            alert.addButton(withTitle: "切换到新版本")
-            alert.addButton(withTitle: "稍后再说")
-            if alert.runModal() == .alertFirstButtonReturn {
-                switchToDownloadedCopy(local.url)
-            }
-            return
-        }
-        if isVersion(info.tag, newerThan: currentAppVersion) {
-            availableUpdateVersion = info.tag
-            availableUpdateURL = info.pageURL
-            availableAssetURL = info.assetURL
-            promptUpdateAvailable(latestTag: info.tag)
-        } else if manual {
-            showInfoAlert(title: "已是最新版本", message: "当前版本 v\(currentAppVersion) 已是最新版本。")
-        }
-    }
-
-    private func isVersion(_ lhs: String, newerThan rhs: String) -> Bool {
-        func parse(_ v: String) -> [Int] {
-            let trimmed = v.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
-            return trimmed.split(separator: ".").map { Int($0.prefix(while: { $0.isNumber })) ?? 0 }
-        }
-        let a = parse(lhs)
-        let b = parse(rhs)
-        let count = max(a.count, b.count)
-        for i in 0..<count {
-            let va = i < a.count ? a[i] : 0
-            let vb = i < b.count ? b[i] : 0
-            if va != vb { return va > vb }
-        }
-        return false
-    }
-
-    private func promptUpdateAvailable(latestTag: String) {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "发现 KuroCat 新版本 \(latestTag)"
-        alert.informativeText = "当前版本：v\(currentAppVersion)\n最新版本：\(latestTag)\n当前运行位置：\(Bundle.main.bundlePath)\n\n点击「立即更新」将在后台自动下载安装包并重启应用。"
-        alert.addButton(withTitle: "立即更新")
-        alert.addButton(withTitle: "打开下载页")
-        alert.addButton(withTitle: "稍后再说")
-        let resp = alert.runModal()
-        if resp == .alertFirstButtonReturn {
-            performInAppUpdate()
-        } else if resp == .alertSecondButtonReturn {
-            let fallback = URL(string: Self.updatePageURLString)!
-            NSWorkspace.shared.open(availableUpdateURL ?? fallback)
-        }
-    }
-
-    private func performInAppUpdate() {
-        guard !isUpdating else { return }
-        guard let assetURL = availableAssetURL ?? URL(string: Self.defaultMacAssetURLString) else { return }
-        isUpdating = true
-
-        var req = URLRequest(url: assetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
-        req.setValue("KuroCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
-
-        URLSession.shared.downloadTask(with: req) { [weak self] tempURL, response, error in
-            guard let self else { return }
-            let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard error == nil, let tempURL, httpStatus == 200 || httpStatus == 0 else {
-                DispatchQueue.main.async {
-                    self.isUpdating = false
-                    self.handleUpdateDownloadFailure()
-                }
-                return
-            }
-
-            let fm = FileManager.default
-            let workDir = fm.temporaryDirectory.appendingPathComponent("KuroCatUpdate-\(UUID().uuidString)")
-            let zipURL = workDir.appendingPathComponent("KuroCat-macOS-universal.zip")
-            let extractDir = workDir.appendingPathComponent("extracted")
-            do {
-                try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
-                try fm.copyItem(at: tempURL, to: zipURL)
-                let attrs = try fm.attributesOfItem(atPath: zipURL.path)
-                let fileSize = (attrs[.size] as? NSNumber)?.intValue ?? 0
-                guard fileSize > 50_000 else {
-                    throw NSError(domain: "KuroCatUpdate", code: 1)
-                }
-
-                let unzip = Process()
-                unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-                unzip.arguments = ["-x", "-k", zipURL.path, extractDir.path]
-                try unzip.run()
-                unzip.waitUntilExit()
-                guard unzip.terminationStatus == 0 else {
-                    throw NSError(domain: "KuroCatUpdate", code: 2)
-                }
-
-                let newAppURL = extractDir.appendingPathComponent("KuroCat.app")
-                guard fm.fileExists(atPath: newAppURL.appendingPathComponent("Contents/MacOS/KuroCat").path) else {
-                    throw NSError(domain: "KuroCatUpdate", code: 3)
-                }
-
-                let currentAppURL = Bundle.main.bundleURL
-                let parentWritable = fm.isWritableFile(atPath: currentAppURL.deletingLastPathComponent().path)
-
-                DispatchQueue.main.async {
-                    self.installDownloadedApp(newAppURL: newAppURL, currentAppURL: currentAppURL, workDir: workDir, needsAdmin: !parentWritable)
-                }
-            } catch {
-                try? fm.removeItem(at: workDir)
-                DispatchQueue.main.async {
-                    self.isUpdating = false
-                    self.handleUpdateDownloadFailure()
-                }
-            }
-        }.resume()
-    }
-
-    private func installDownloadedApp(newAppURL: URL, currentAppURL: URL, workDir: URL, needsAdmin: Bool) {
-        func shQuote(_ s: String) -> String {
-            "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        }
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let dst = shQuote(currentAppURL.path)
-        let src = shQuote(newAppURL.path)
-        let tmp = shQuote(workDir.path)
-
-        if needsAdmin {
-            let cmd = "rm -rf \(dst).bak && mv \(dst) \(dst).bak && cp -R \(src) \(dst) && rm -rf \(dst).bak \(tmp)"
-            let escaped = cmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            let osa = Process()
-            osa.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            osa.arguments = ["-e", "do shell script \"\(escaped)\" with administrator privileges"]
-            do {
-                try osa.run()
-                osa.waitUntilExit()
-                if osa.terminationStatus == 0 {
-                    let relaunch = Process()
-                    relaunch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                    relaunch.arguments = ["-n", currentAppURL.path]
-                    try? relaunch.run()
-                    NSApp.terminate(nil)
-                    return
-                }
-            } catch {}
-            try? FileManager.default.removeItem(at: workDir)
-            isUpdating = false
-            handleUpdateDownloadFailure()
-            return
-        }
-
-        let script = """
-        while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
-        rm -rf \(dst).bak
-        if mv \(dst) \(dst).bak && cp -R \(src) \(dst); then
-            rm -rf \(dst).bak
-            open -n \(dst)
-        else
-            mv \(dst).bak \(dst) 2>/dev/null
-        fi
-        rm -rf \(tmp)
-        """
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-        proc.arguments = ["-c", script]
-        do {
-            try proc.run()
-            NSApp.terminate(nil)
-        } catch {
-            try? FileManager.default.removeItem(at: workDir)
-            isUpdating = false
-            handleUpdateDownloadFailure()
-        }
-    }
-
-    private func handleUpdateDownloadFailure() {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "自动更新失败"
-        alert.informativeText = "下载或替换安装包时出错，是否打开下载页手动下载？"
-        alert.addButton(withTitle: "打开下载页")
-        alert.addButton(withTitle: "取消")
-        if alert.runModal() == .alertFirstButtonReturn {
-            let fallback = URL(string: Self.updatePageURLString)!
-            NSWorkspace.shared.open(availableUpdateURL ?? fallback)
-        }
-    }
-
-    private func showInfoAlert(title: String, message: String) {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: "好")
-        alert.runModal()
     }
 
     // MARK: - Crisp Vector Menu Bar Cat Silhouette Icon
