@@ -95,7 +95,7 @@ private struct RenderedPose {
         )
         let scale = max(appearance.size.width / CatPhysics.canvasSize.width,
                         appearance.size.height / CatPhysics.canvasSize.height)
-        return movement * scale >= 0.75
+        return movement * scale >= 0.14
     }
 }
 

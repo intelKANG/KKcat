@@ -12,18 +12,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var interval: TimeInterval? {
             switch self {
             case .paused:   return nil
-            case .idleSlow: return 0.20       // 5 Hz coalesced calm idle
+            case .idleSlow: return 1.0 / 12.0 // 12 Hz smooth breathing/tail sway when hands are off keyboard & mouse
             case .active30: return 1.0 / 30.0 // 30 FPS eco active
-            case .active60: return 1.0 / 60.0 // 60 FPS high-refresh active
+            case .active60: return 1.0 / 60.0 // 60 FPS silky-smooth active
             }
         }
 
         var tolerance: TimeInterval {
             switch self {
             case .paused:   return 0
-            case .idleSlow: return 0.05       // macOS Timer Coalescing
-            case .active30: return 0.004
-            case .active60: return 0.002
+            case .idleSlow: return 0.025      // macOS Timer Coalescing
+            case .active30: return 0.003
+            case .active60: return 0.0015
             }
         }
     }
@@ -335,14 +335,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let mouseFast = hypot(input.mouseVelocity.dx, input.mouseVelocity.dy) > 1200
 
         let wasPaused = (currentCadence == .paused)
-        let shouldPromoteActive = forceActive || wasPaused || hasDirectInput || mouseNearPet || mouseFast
+        let wasIdleSlow = (currentCadence == .idleSlow)
+        let mouseRecentlyMoved = (now - input.lastMouseMoveTime) < 0.45
+        let shouldPromoteActive = forceActive || wasPaused || wasIdleSlow || hasDirectInput || mouseRecentlyMoved || mouseNearPet || mouseFast
 
         guard shouldPromoteActive else {
-            // Already running in .idleSlow/.active30/.active60 for distant slow mouse motion: avoid timer churn
             return
         }
 
-        activeHoldUntil = max(activeHoldUntil, now + 0.35)
+        activeHoldUntil = max(activeHoldUntil, now + 0.55)
         let target = preferredActiveCadence
         let prevFrameTime = lastFrameTime
 
@@ -351,8 +352,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // Render an immediate zero-latency frame when waking from .paused or .idleSlow
-        if now - lastRenderStepTime >= 0.008 {
-            lastFrameTime = wasPaused ? (now - (1.0 / 60.0)) : max(now - 0.125, prevFrameTime)
+        if (wasPaused || wasIdleSlow || forceActive) && (now - lastRenderStepTime >= 0.006) {
+            lastFrameTime = wasPaused ? (now - (1.0 / 60.0)) : max(now - (1.0 / 12.0), prevFrameTime)
             renderTick()
         }
     }
@@ -416,25 +417,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let view = overlayWindow.catView
         let physics = view.physics
         let input = InputEngine.shared
-        let windowFrame = overlayWindow.frame
 
         if physics.isDeeplySettled && !settings.isEditMode && !view.isDraggingOrResizing && now >= activeHoldUntil {
             return .paused
         }
 
         let lastDirectInput = max(input.lastKeyActivityTime, input.lastMouseClickTime, lastDemoKeyTime)
-        let mouseMoving = (now - input.lastMouseMoveTime) < 0.18
-        let cursorPt = input.lastMouseLocation
-        let mouseNearPet = (mouseMoving && windowFrame.insetBy(dx: -40, dy: -40).contains(cursorPt))
-            || (!overlayWindow.ignoresMouseEvents && mouseMoving && windowFrame.contains(NSEvent.mouseLocation))
-        let mouseFast = mouseMoving && hypot(input.mouseVelocity.dx, input.mouseVelocity.dy) > 1200
+        // Promote to full 60 FPS whenever the cursor moves ANYWHERE on screen so 2.5D head/eye tracking is buttery smooth!
+        let mouseMoving = (now - input.lastMouseMoveTime) < 0.55
 
         let isActive = now < activeHoldUntil
-            || (now - lastDirectInput) < 1.0
+            || (now - lastDirectInput) < 1.15
+            || mouseMoving
             || !input.activeKeys.isEmpty
             || input.leftMouseDown || input.rightMouseDown || input.otherMouseDown
             || view.isDraggingOrResizing
-            || mouseNearPet || mouseFast
             || physics.isMarqueeAnimating
             || !physics.keyGlow.isEmpty || !physics.floatingKeycaps.isEmpty || !physics.sparkles.isEmpty
             || physics.petHeadIntensity > 0.02 || physics.petBodyIntensity > 0.02

@@ -158,7 +158,7 @@ final class CatSettings {
         footEasterEgg = Self.readBool(d, "FootEasterEgg", default: true)
         tailEasterEgg = Self.readBool(d, "TailEasterEgg", default: true)
         keyboardMarquee = Self.readBool(d, "KeyboardMarquee", default: false)
-        highFrameRate = Self.readBool(d, "HighFPS", default: false)
+        highFrameRate = Self.readBool(d, "HighFPS", default: true)
         obsCaptureMode = Self.readInt(d, "OBSCaptureMode", default: 0)
         obsHideDesktop = Self.readBool(d, "OBSHideDesktop", default: false)
         autoHideFullscreen = Self.readBool(d, "AutoHideFullscreen", default: false)

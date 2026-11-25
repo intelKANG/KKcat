@@ -246,7 +246,7 @@ final class InputEngine {
     }
 
     private func notifyActivityWake(now: CFTimeInterval, isDirectInput: Bool) {
-        let minInterval: CFTimeInterval = isDirectInput ? 0.015 : 0.08
+        let minInterval: CFTimeInterval = isDirectInput ? 0.012 : 0.03
         guard now - lastActivityWakeTime >= minInterval else { return }
         lastActivityWakeTime = now
         if Thread.isMainThread {
@@ -643,7 +643,7 @@ final class InputEngine {
         ) { [weak self] event in
             guard let self else { return }
             let now = CACurrentMediaTime()
-            guard now - self.lastGlobalMouseSampleTime >= 0.08 else { return }
+            guard now - self.lastGlobalMouseSampleTime >= 0.016 else { return }
             let sampleDt = CGFloat(now - self.lastGlobalMouseSampleTime)
             self.lastGlobalMouseSampleTime = now
             let loc = NSEvent.mouseLocation
