@@ -35,7 +35,7 @@ enum EyeColorTheme: String, CaseIterable {
 
     var primaryColor: NSColor {
         switch self {
-        case .emeraldSilver:  return NSColor(calibratedRed: 0.56, green: 0.69, blue: 0.53, alpha: 1.0) // 清透英短灰底祖母绿
+        case .emeraldSilver:  return NSColor(calibratedRed: 0.60, green: 0.63, blue: 0.53, alpha: 1.0) // 真实低饱和雾灰豆青色
         case .oliveMeadow:    return NSColor(calibratedRed: 0.70, green: 0.80, blue: 0.39, alpha: 1.0) // 明亮狸花黄绿橄榄瞳
         case .neonChartreuse: return NSColor(calibratedRed: 0.79, green: 0.95, blue: 0.25, alpha: 1.0) // #C9F240
         case .siameseBlue:    return NSColor(calibratedRed: 0.69, green: 0.855, blue: 0.95, alpha: 1.0) // #B0DAF2 通透浅淡冰蓝
@@ -48,7 +48,7 @@ enum EyeColorTheme: String, CaseIterable {
 
     var glowColor: NSColor {
         switch self {
-        case .emeraldSilver:  return NSColor(calibratedRed: 0.54, green: 0.72, blue: 0.52, alpha: 0.85)
+        case .emeraldSilver:  return NSColor(calibratedRed: 0.62, green: 0.66, blue: 0.55, alpha: 0.85)
         case .oliveMeadow:    return NSColor(calibratedRed: 0.72, green: 0.84, blue: 0.38, alpha: 0.85)
         case .neonChartreuse: return NSColor(calibratedRed: 0.77, green: 0.95, blue: 0.24, alpha: 0.85)
         case .siameseBlue:    return NSColor(calibratedRed: 0.68, green: 0.85, blue: 0.95, alpha: 0.80)

@@ -114,7 +114,7 @@ enum CatRenderer {
 
     private static func eyePrimaryRGBA(_ theme: EyeColorTheme) -> RGBA {
         switch theme {
-        case .emeraldSilver:  return RGBA(0.55, 0.69, 0.52, 1.0)
+        case .emeraldSilver:  return RGBA(0.60, 0.63, 0.53, 1.0)
         case .oliveMeadow:    return RGBA(0.70, 0.80, 0.39, 1.0)
         case .neonChartreuse: return RGBA(0.79, 0.95, 0.25, 1.0)
         case .siameseBlue:    return RGBA(0.69, 0.855, 0.95, 1.0)
@@ -127,7 +127,7 @@ enum CatRenderer {
 
     private static func eyeGlowRGBA(_ theme: EyeColorTheme) -> RGBA {
         switch theme {
-        case .emeraldSilver:  return RGBA(0.54, 0.72, 0.52, 0.85)
+        case .emeraldSilver:  return RGBA(0.62, 0.66, 0.55, 0.85)
         case .oliveMeadow:    return RGBA(0.72, 0.84, 0.38, 0.85)
         case .neonChartreuse: return RGBA(0.77, 0.95, 0.24, 0.85)
         case .siameseBlue:    return RGBA(0.68, 0.85, 0.95, 0.80)
@@ -231,11 +231,21 @@ enum CatRenderer {
     private static let emeraldIrisGradient: CGGradient? = CGGradient(
         colorsSpace: sharedRGBSpace,
         colors: [
-            RGBA(0.42, 0.56, 0.41, 1.0).cgColor,
-            RGBA(0.58, 0.72, 0.54, 1.0).cgColor,
-            RGBA(0.75, 0.85, 0.68, 1.0).cgColor
+            RGBA.hex(0x464A3D).cgColor, // Upper-lid smoky olive-charcoal shadow
+            RGBA.hex(0x7A806B).cgColor, // Mid muted sage-olive iris
+            RGBA.hex(0xA6AC96).cgColor, // Translucent celadon-sage lower glass glow
+            RGBA.hex(0xB8BEAA).cgColor  // Crisp lower rim catchlight
         ] as CFArray,
-        locations: [0.0, 0.55, 1.0]
+        locations: [0.0, 0.34, 0.76, 1.0]
+    )
+    private static let emeraldLimbalGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA.hex(0x9EA48E, 0.0).cgColor,
+            RGBA.hex(0x464A3D, 0.32).cgColor,
+            RGBA.hex(0x1E201B, 0.82).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.78, 1.0]
     )
 
     // Pre-rendered 64x64 grayscale radial falloff mask for zero-allocation radial glows of any color/radius
@@ -2032,8 +2042,8 @@ enum CatRenderer {
 
         // Signature dark eyeliner rim on British Silver Shaded & Dragon Li Tabby so eyes pop like real photos!
         if (coat == .silverShaded || coat == .tabbyMittens) && physics.effectiveEyeClosure < 0.92 {
-            (coat == .silverShaded ? RGBA.hex(0x2B2E33, 0.86) : RGBA.hex(0x161514, 0.90)).setFill(in: ctx)
-            ctx.fillEllipse(in: eyeRect.insetBy(dx: -1.45, dy: -1.35))
+            (coat == .silverShaded ? RGBA.hex(0x1C1D1A, 0.92) : RGBA.hex(0x161514, 0.90)).setFill(in: ctx)
+            ctx.fillEllipse(in: eyeRect.insetBy(dx: -1.65, dy: -1.55))
         }
 
         // Clip to the visible opening before painting any iris/pupil pixels.
@@ -2070,19 +2080,34 @@ enum CatRenderer {
                 end: CGPoint(x: 0, y: ry),
                 options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
             )
+            // Authentic dark outer limbal ring giving deep glass-marble dimensionality!
+            if let limbalGrad = emeraldLimbalGradient {
+                ctx.drawRadialGradient(
+                    limbalGrad,
+                    startCenter: .zero, startRadius: 0,
+                    endCenter: .zero, endRadius: max(rx, ry),
+                    options: [.drawsAfterEndLocation]
+                )
+            }
         }
 
-        // Pupil morphs smoothly from vertical almond slit -> HUGE round black boba pupil when hunting!
+        // Pupil morphs smoothly from vertical almond/oval -> HUGE round black boba pupil when hunting!
         let gaze = physics.eyeGaze.point
         let px = gaze.x * (4.2 - hunt * 1.2)
         let py = gaze.y * (3.6 - hunt * 1.0)
         let pScale = physics.pupilScale.value
-        let normalW: CGFloat = 5.0 * pScale
-        let normalH: CGFloat = 13.5 * min(1.12, pScale)
-        let huntDiameter: CGFloat = 18.8 // huge round boba pupil leaving an electric chartreuse ring!
+        // British Silver Shorthair has soft, wide, innocent oval pupils (~9.6pt wide) instead of sharp narrow slits!
+        let normalW: CGFloat = (isBritishRound ? 9.6 : 5.0) * pScale
+        let normalH: CGFloat = (isBritishRound ? 14.8 : 13.5) * min(1.12, pScale)
+        let huntDiameter: CGFloat = 18.8
         let pupilW = normalW + (huntDiameter - normalW) * hunt
         let pupilH = normalH + (huntDiameter - normalH) * hunt
         let pupilRect = CGRect(x: px - pupilW * 0.5, y: py - pupilH * 0.5, width: pupilW, height: pupilH)
+        if eyeTheme == .emeraldSilver {
+            // Subtle warm olive-amber inner collar right around the pupil (visible in close-up photo!)
+            RGBA.hex(0x6D6A49, 0.55).setFill(in: ctx)
+            ctx.fillEllipse(in: pupilRect.insetBy(dx: -1.4, dy: -1.2))
+        }
         // Photo-sampled hazel: #DAB257 outside, a narrow #8D9180 ring by the pupil.
         // Paint inside the existing lid clip and follow the animated pupil position/size.
         if eyeTheme == .referenceHazel {
@@ -2113,7 +2138,17 @@ enum CatRenderer {
                 width: glintR * 2,
                 height: glintR * 2
             ))
-        } else if eyeTheme == .siameseBlue || coat == .silverShaded || coat == .tabbyMittens {
+        } else if coat == .silverShaded {
+            // Pinpoint top-rim overhead light reflection right at the upper edge of the dark pupil (matches photo 2!)
+            ctx.setFillColor(red: 1.0, green: 0.99, blue: 0.95, alpha: 0.92)
+            let glintR: CGFloat = 1.55
+            ctx.fillEllipse(in: CGRect(
+                x: px + 0.6 - glintR,
+                y: py - pupilH * 0.44 - glintR,
+                width: glintR * 2,
+                height: glintR * 2
+            ))
+        } else if eyeTheme == .siameseBlue || coat == .tabbyMittens {
             ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.86)
             let glintR: CGFloat = 1.65
             ctx.fillEllipse(in: CGRect(
