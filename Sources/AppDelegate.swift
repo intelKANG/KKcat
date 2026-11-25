@@ -650,6 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let coatTitle: String
             if en {
                 switch coat {
+                case .silverWuhua: coatTitle = "Silver Shaded - Wuhua"
                 case .silverShaded: coatTitle = "British Silver Shaded (Chubby)"
                 case .tabbyMittens: coatTitle = "Dragon Li Tabby w/ Mittens (Slim)"
                 case .classicBlack: coatTitle = "Classic Black Cat"
@@ -699,6 +700,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let eyeTitle: String
             if en {
                 switch eye {
+                case .wuhuaEmerald: eyeTitle = "Wuhua Boba Sea-Emerald"
                 case .emeraldSilver: eyeTitle = "British Emerald Green"
                 case .oliveMeadow: eyeTitle = "Tabby Olive Green"
                 case .neonChartreuse: eyeTitle = "Neon Chartreuse"
@@ -979,6 +981,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               let coat = CatCoatTheme(rawValue: raw) else { return }
         CatSettings.shared.coatTheme = coat
         switch coat {
+        case .silverWuhua:
+            CatSettings.shared.eyeTheme = .wuhuaEmerald
         case .silverShaded:
             CatSettings.shared.eyeTheme = .emeraldSilver
         case .tabbyMittens:

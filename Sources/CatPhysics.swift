@@ -11,6 +11,7 @@ enum KeyboardTheme: String, CaseIterable {
 }
 
 enum CatCoatTheme: String, CaseIterable {
+    case silverWuhua = "银渐层-五花"
     case silverShaded = "英短银渐层（胖墩墩）"
     case tabbyMittens = "白手套狸花猫（瘦精精）"
     case classicBlack = "经典小黑猫 (原版)"
@@ -20,6 +21,7 @@ enum CatCoatTheme: String, CaseIterable {
 }
 
 enum EyeColorTheme: String, CaseIterable {
+    case wuhuaEmerald = "五花湖水黑曜圆瞳 (五花标配)"
     case emeraldSilver = "英短祖母绿 (银渐层标配)"
     case oliveMeadow = "狸花橄榄绿 (狸花标配)"
     case neonChartreuse = "经典荧光黄绿 (原版)"
@@ -35,6 +37,7 @@ enum EyeColorTheme: String, CaseIterable {
 
     var primaryColor: NSColor {
         switch self {
+        case .wuhuaEmerald:   return NSColor(calibratedRed: 0.36, green: 0.56, blue: 0.48, alpha: 1.0) // 五花深湖水翡翠绿边
         case .emeraldSilver:  return NSColor(calibratedRed: 0.60, green: 0.63, blue: 0.53, alpha: 1.0) // 真实低饱和雾灰豆青色
         case .oliveMeadow:    return NSColor(calibratedRed: 0.70, green: 0.80, blue: 0.39, alpha: 1.0) // 明亮狸花黄绿橄榄瞳
         case .neonChartreuse: return NSColor(calibratedRed: 0.79, green: 0.95, blue: 0.25, alpha: 1.0) // #C9F240
@@ -48,6 +51,7 @@ enum EyeColorTheme: String, CaseIterable {
 
     var glowColor: NSColor {
         switch self {
+        case .wuhuaEmerald:   return NSColor(calibratedRed: 0.42, green: 0.66, blue: 0.56, alpha: 0.85)
         case .emeraldSilver:  return NSColor(calibratedRed: 0.62, green: 0.66, blue: 0.55, alpha: 0.85)
         case .oliveMeadow:    return NSColor(calibratedRed: 0.72, green: 0.84, blue: 0.38, alpha: 0.85)
         case .neonChartreuse: return NSColor(calibratedRed: 0.77, green: 0.95, blue: 0.24, alpha: 0.85)

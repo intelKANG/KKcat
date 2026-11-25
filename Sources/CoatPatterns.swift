@@ -213,8 +213,81 @@ enum CoatPatterns {
         ]),
     ]
 
+    static let silverWuhua: [CoatMark] = [
+        // Pure snow-cream front chest & belly plush fur (NS12 chinchilla-bright!)
+        CoatMark(head: false, skull: false, clipToBib: false, width: 0, rgb: 0xFAF9F6, alpha: 0.97, points: [
+            CGPoint(x: 0, y: -76), CGPoint(x: 21, y: -72), CGPoint(x: 35, y: -58), CGPoint(x: 41, y: -38),
+            CGPoint(x: 41, y: -16), CGPoint(x: 36, y: 6), CGPoint(x: 25, y: 24), CGPoint(x: 11, y: 35),
+            CGPoint(x: 0, y: 37), CGPoint(x: -11, y: 35), CGPoint(x: -25, y: 24), CGPoint(x: -36, y: 6),
+            CGPoint(x: -41, y: -16), CGPoint(x: -41, y: -38), CGPoint(x: -35, y: -58), CGPoint(x: -21, y: -72)
+        ]),
+        // Photo 2 & 4 signature: soft diffused warm champagne-cream neck ruff wash (smooth plush area, never harsh stripes!)
+        CoatMark(head: false, skull: false, clipToBib: false, width: 0, rgb: 0xEADFD0, alpha: 0.48, points: [
+            CGPoint(x: 0, y: -64), CGPoint(x: 22, y: -60), CGPoint(x: 34, y: -50), CGPoint(x: 32, y: -38),
+            CGPoint(x: 18, y: -32), CGPoint(x: 0, y: -30), CGPoint(x: -18, y: -32), CGPoint(x: -32, y: -38),
+            CGPoint(x: -34, y: -50), CGPoint(x: -22, y: -60)
+        ]),
+        CoatMark(head: false, skull: false, clipToBib: false, width: 3.8, rgb: 0xDFD1BC, alpha: 0.30, points: [
+            CGPoint(x: -25, y: -47), CGPoint(x: -13, y: -43), CGPoint(x: 0, y: -42), CGPoint(x: 13, y: -43), CGPoint(x: 25, y: -47)
+        ]),
+        // Very faint silver-tipped outer hip/shoulder whisper shading (matching photo 2)
+        CoatMark(head: false, skull: false, clipToBib: false, width: 4.5, rgb: 0xAEB3BA, alpha: 0.22, points: [
+            CGPoint(x: -47, y: -34), CGPoint(x: -40, y: -35), CGPoint(x: -34, y: -32)
+        ]),
+        CoatMark(head: false, skull: false, clipToBib: false, width: 4.5, rgb: 0xAEB3BA, alpha: 0.22, points: [
+            CGPoint(x: 47, y: -34), CGPoint(x: 40, y: -35), CGPoint(x: 34, y: -32)
+        ]),
+        // Bright snow-milk full round cheeks, chubby peanut whisker pads & chin!
+        CoatMark(head: true, skull: false, clipToBib: false, width: 0, rgb: 0xFCFBF9, alpha: 0.96, points: [
+            CGPoint(x: 0, y: -8), CGPoint(x: -15, y: -6), CGPoint(x: -32, y: 0), CGPoint(x: -43, y: 10),
+            CGPoint(x: -44, y: 20), CGPoint(x: -37, y: 29), CGPoint(x: -24, y: 35), CGPoint(x: -10, y: 38),
+            CGPoint(x: 0, y: 39), CGPoint(x: 10, y: 38), CGPoint(x: 24, y: 35), CGPoint(x: 37, y: 29),
+            CGPoint(x: 44, y: 20), CGPoint(x: 43, y: 10), CGPoint(x: 32, y: 0), CGPoint(x: 15, y: -6)
+        ]),
+        // Subtle warm biscuit blush on outer lower cheek edges (photo 1, 2 & 4!)
+        CoatMark(head: true, skull: false, clipToBib: false, width: 4.4, rgb: 0xE5D8C3, alpha: 0.34, points: [
+            CGPoint(x: -42, y: 12), CGPoint(x: -36, y: 21), CGPoint(x: -26, y: 27)
+        ]),
+        CoatMark(head: true, skull: false, clipToBib: false, width: 4.4, rgb: 0xE5D8C3, alpha: 0.34, points: [
+            CGPoint(x: 42, y: 12), CGPoint(x: 36, y: 21), CGPoint(x: 26, y: 27)
+        ]),
+        // Photo 1, 2, 4, 5 signature: soft velvety silver-taupe smudge right on the nose bridge above the pink nose!
+        CoatMark(head: true, skull: false, clipToBib: false, width: 0, rgb: 0xB4B0AC, alpha: 0.44, points: [
+            CGPoint(x: 0, y: -4.5), CGPoint(x: 5.5, y: -2.0), CGPoint(x: 6.2, y: 4.2),
+            CGPoint(x: 3.8, y: 8.2), CGPoint(x: -3.8, y: 8.2), CGPoint(x: -6.2, y: 4.2),
+            CGPoint(x: -5.5, y: -2.0)
+        ]),
+        // Delicate parted silver-tipped forehead wisps (photo 2 & 4: parted center-M wisps, airy and soft!)
+        CoatMark(head: true, skull: false, clipToBib: false, width: 2.3, rgb: 0x8C9096, alpha: 0.36, points: [
+            CGPoint(x: -5.5, y: -30), CGPoint(x: -4.8, y: -23), CGPoint(x: -3.5, y: -15)
+        ]),
+        CoatMark(head: true, skull: false, clipToBib: false, width: 2.3, rgb: 0x8C9096, alpha: 0.36, points: [
+            CGPoint(x: 5.5, y: -30), CGPoint(x: 4.8, y: -23), CGPoint(x: 3.5, y: -15)
+        ]),
+        CoatMark(head: true, skull: false, clipToBib: false, width: 2.0, rgb: 0x9599A0, alpha: 0.30, points: [
+            CGPoint(x: -13.5, y: -29), CGPoint(x: -12.0, y: -22), CGPoint(x: -9.8, y: -15)
+        ]),
+        CoatMark(head: true, skull: false, clipToBib: false, width: 2.0, rgb: 0x9599A0, alpha: 0.30, points: [
+            CGPoint(x: 13.5, y: -29), CGPoint(x: 12.0, y: -22), CGPoint(x: 9.8, y: -15)
+        ]),
+        CoatMark(head: true, skull: false, clipToBib: false, width: 1.8, rgb: 0xA2A6AC, alpha: 0.24, points: [
+            CGPoint(x: -22, y: -25), CGPoint(x: -19.5, y: -19), CGPoint(x: -17.5, y: -14)
+        ]),
+        CoatMark(head: true, skull: false, clipToBib: false, width: 1.8, rgb: 0xA2A6AC, alpha: 0.24, points: [
+            CGPoint(x: 22, y: -25), CGPoint(x: 19.5, y: -19), CGPoint(x: 17.5, y: -14)
+        ]),
+        // Faint outer-eye silver-grey cheek contour flicks (photo 2)
+        CoatMark(head: true, skull: false, clipToBib: false, width: 1.8, rgb: 0x9CA0A6, alpha: 0.30, points: [
+            CGPoint(x: -31, y: 1.0), CGPoint(x: -37, y: 3.2), CGPoint(x: -42, y: 5.0)
+        ]),
+        CoatMark(head: true, skull: false, clipToBib: false, width: 1.8, rgb: 0x9CA0A6, alpha: 0.30, points: [
+            CGPoint(x: 31, y: 1.0), CGPoint(x: 37, y: 3.2), CGPoint(x: 42, y: 5.0)
+        ]),
+    ]
+
     static func marks(for coat: CatCoatTheme) -> [CoatMark] {
         switch coat {
+        case .silverWuhua: return silverWuhua
         case .silverShaded: return silverShaded
         case .tabbyMittens: return tabbyMittens
         case .shorthair: return shorthair
