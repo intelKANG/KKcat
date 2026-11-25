@@ -66,25 +66,56 @@ enum CatRenderer {
         }
     }
 
-    private static func patterned(_ coat: CatCoatTheme) -> Bool { coat == .shorthair || coat == .orangeWhite }
+    private static func patterned(_ coat: CatCoatTheme) -> Bool {
+        coat == .shorthair || coat == .orangeWhite || coat == .silverShaded || coat == .tabbyMittens
+    }
     private static func bodyRGBA(_ coat: CatCoatTheme) -> RGBA {
-        coat == .shorthair ? .hex(0xC2C5C1) : (coat == .orangeWhite ? .hex(0xF2EEE4) : catBlackRGBA)
+        switch coat {
+        case .silverShaded: return .hex(0xC6CBD1)
+        case .tabbyMittens: return .hex(0x585147)
+        case .shorthair:    return .hex(0xC2C5C1)
+        case .orangeWhite:  return .hex(0xF2EEE4)
+        default:            return catBlackRGBA
+        }
     }
     private static func limbRGBA(_ coat: CatCoatTheme) -> RGBA {
-        coat == .orangeWhite ? .hex(0xD8AA73) : bodyRGBA(coat)
+        switch coat {
+        case .silverShaded: return .hex(0xD8DCE0)
+        case .tabbyMittens: return .hex(0x4E473E)
+        case .orangeWhite:  return .hex(0xD8AA73)
+        default:            return bodyRGBA(coat)
+        }
     }
     private static func pawRGBA(_ coat: CatCoatTheme) -> RGBA {
-        patterned(coat) ? .hex(0xF2EEE4) : (coat == .siamese ? siamesePointRGBA : catBlackRGBA)
+        switch coat {
+        case .silverShaded: return .hex(0xF6F6F3)
+        case .tabbyMittens: return .hex(0xF8F7F3)
+        case .shorthair, .orangeWhite: return .hex(0xF2EEE4)
+        case .siamese:      return siamesePointRGBA
+        case .classicBlack: return catBlackRGBA
+        }
     }
     private static func earTailRGBA(_ coat: CatCoatTheme) -> RGBA {
-        coat == .siamese ? siamesePointRGBA : limbRGBA(coat)
+        switch coat {
+        case .silverShaded: return .hex(0xBFC0C3)
+        case .tabbyMittens: return .hex(0x453F37)
+        case .siamese:      return siamesePointRGBA
+        default:            return limbRGBA(coat)
+        }
     }
     private static func creaseRGBA(_ coat: CatCoatTheme) -> RGBA {
-        patterned(coat) ? .hex(0x8B8171, 0.60) : contourMintRGBA
+        switch coat {
+        case .silverShaded: return .hex(0x858B94, 0.56)
+        case .tabbyMittens: return .hex(0x23211E, 0.68)
+        case .shorthair, .orangeWhite: return .hex(0x8B8171, 0.60)
+        default:            return contourMintRGBA
+        }
     }
 
     private static func eyePrimaryRGBA(_ theme: EyeColorTheme) -> RGBA {
         switch theme {
+        case .emeraldSilver:  return RGBA(0.55, 0.69, 0.52, 1.0)
+        case .oliveMeadow:    return RGBA(0.70, 0.80, 0.39, 1.0)
         case .neonChartreuse: return RGBA(0.79, 0.95, 0.25, 1.0)
         case .siameseBlue:    return RGBA(0.69, 0.855, 0.95, 1.0)
         case .warmAmber:      return RGBA(0.98, 0.76, 0.22, 1.0)
@@ -96,6 +127,8 @@ enum CatRenderer {
 
     private static func eyeGlowRGBA(_ theme: EyeColorTheme) -> RGBA {
         switch theme {
+        case .emeraldSilver:  return RGBA(0.54, 0.72, 0.52, 0.85)
+        case .oliveMeadow:    return RGBA(0.72, 0.84, 0.38, 0.85)
         case .neonChartreuse: return RGBA(0.77, 0.95, 0.24, 0.85)
         case .siameseBlue:    return RGBA(0.68, 0.85, 0.95, 0.80)
         case .warmAmber:      return RGBA(0.98, 0.74, 0.20, 0.85)
@@ -185,6 +218,24 @@ enum CatRenderer {
             siamesePointRGBA.cgColor
         ] as CFArray,
         locations: [0.0, 0.16, 0.48, 0.78]
+    )
+    private static let silverShadedBodyGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA.hex(0xBEBFC2).cgColor,
+            RGBA.hex(0xDCDBD8).cgColor,
+            RGBA.hex(0xF1F0EC).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.48, 1.0]
+    )
+    private static let emeraldIrisGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA(0.42, 0.56, 0.41, 1.0).cgColor,
+            RGBA(0.58, 0.72, 0.54, 1.0).cgColor,
+            RGBA(0.75, 0.85, 0.68, 1.0).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.55, 1.0]
     )
 
     // Pre-rendered 64x64 grayscale radial falloff mask for zero-allocation radial glows of any color/radius
@@ -1147,7 +1198,8 @@ enum CatRenderer {
             return
         }
         earTailRGBA(coat).setStroke(in: ctx)
-        ctx.setLineWidth(coat == .siamese ? 9.5 : 11.0)
+        let tailWidth: CGFloat = coat == .silverShaded ? 13.0 : (coat == .tabbyMittens ? 9.2 : (coat == .siamese ? 9.5 : 11.0))
+        ctx.setLineWidth(tailWidth)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         ctx.move(to: root)
@@ -1173,18 +1225,33 @@ enum CatRenderer {
         }
         if patterned(coat), let line = tailLine {
             ctx.saveGState()
-            ctx.addPath(line.copy(strokingWithWidth: 11, lineCap: .round, lineJoin: .round, miterLimit: 10))
+            ctx.addPath(line.copy(strokingWithWidth: tailWidth, lineCap: .round, lineJoin: .round, miterLimit: 10))
             ctx.clip()
-            RGBA.hex(coat == .shorthair ? 0x55595A : 0xA57543, 0.50).setStroke(in: ctx)
-            ctx.setLineWidth(3.5); ctx.setLineCap(.butt)
-            for t: CGFloat in [0.50, 0.78] {
+            let ringPositions: [CGFloat]
+            if coat == .tabbyMittens {
+                RGBA.hex(0x181716, 0.85).setStroke(in: ctx)
+                ringPositions = [0.30, 0.50, 0.68, 0.85]
+            } else if coat == .silverShaded {
+                RGBA.hex(0x6D737B, 0.46).setStroke(in: ctx)
+                ringPositions = [0.46, 0.68, 0.86]
+            } else {
+                RGBA.hex(coat == .shorthair ? 0x55595A : 0xA57543, 0.50).setStroke(in: ctx)
+                ringPositions = [0.50, 0.78]
+            }
+            ctx.setLineWidth(coat == .tabbyMittens ? 3.8 : 3.5); ctx.setLineCap(.butt)
+            for t in ringPositions {
                 let u = 1-t
                 let p = CGPoint(x: u*u*u*root.x + 3*u*u*t*c1.x + 3*u*t*t*c2.x + t*t*t*tip.x,
                                 y: u*u*u*root.y + 3*u*u*t*c1.y + 3*u*t*t*c2.y + t*t*t*tip.y)
                 let dx = 3*u*u*(c1.x-root.x)+6*u*t*(c2.x-c1.x)+3*t*t*(tip.x-c2.x)
                 let dy = 3*u*u*(c1.y-root.y)+6*u*t*(c2.y-c1.y)+3*t*t*(tip.y-c2.y)
-                let length = max(0.001, hypot(dx,dy)), nx = -dy/length*8, ny = dx/length*8
+                let length = max(0.001, hypot(dx,dy)), nx = -dy/length*9, ny = dx/length*9
                 ctx.move(to: CGPoint(x:p.x+nx,y:p.y+ny)); ctx.addLine(to: CGPoint(x:p.x-nx,y:p.y-ny)); ctx.strokePath()
+            }
+            if coat == .tabbyMittens || coat == .silverShaded {
+                (coat == .tabbyMittens ? RGBA.hex(0x181716, 0.92) : RGBA.hex(0x636870, 0.55)).setFill(in: ctx)
+                let capR = tailWidth * 0.62
+                ctx.fillEllipse(in: CGRect(x: tip.x - capR, y: tip.y - capR, width: capR * 2, height: capR * 2))
             }
             ctx.restoreGState()
         }
@@ -1231,20 +1298,22 @@ enum CatRenderer {
         }
 
         let isSiamese = (coat == .siamese)
+        let isChubby = (coat == .silverShaded)
+        let isSlim = (coat == .tabbyMittens)
         let cheekShift = yaw * 3.0
         let crownDrop = pitch * 2.0
-        let cheekHalfW: CGFloat = isSiamese ? 42.5 : 42.5
-        let crownCtrlW: CGFloat = isSiamese ? 25.0 : 26.0
-        let crownBaseY: CGFloat = isSiamese ? -29.5 : -30.0
-        let cheekY: CGFloat = isSiamese ? 6.5 : 5.0
-        let neckPinchX: CGFloat = isSiamese ? 6.5 : 2.5
-        let neckCtrlY: CGFloat = isSiamese ? 27.5 : 24.0
-        let hipHalfW: CGFloat = isSiamese ? 44.5 : 49.0
-        let waistCtrlW: CGFloat = isSiamese ? 41.0 : 51.5
-        let waistCtrlY: CGFloat = isSiamese ? -50.0 : -48.0
-        let botOuterW: CGFloat = isSiamese ? 42.0 : 47.0
-        let botInnerW: CGFloat = isSiamese ? 32.0 : 36.0
-        let botHalfW: CGFloat = isSiamese ? 22.0 : 24.0
+        let cheekHalfW: CGFloat = isChubby ? 48.5 : (isSlim ? 38.6 : 42.5)
+        let crownCtrlW: CGFloat = isChubby ? 30.5 : (isSlim ? 23.5 : (isSiamese ? 25.0 : 26.0))
+        let crownBaseY: CGFloat = isChubby ? -30.5 : (isSiamese ? -29.5 : -30.0)
+        let cheekY: CGFloat = isChubby ? 7.8 : (isSlim ? 4.2 : (isSiamese ? 6.5 : 5.0))
+        let neckPinchX: CGFloat = isChubby ? 0.4 : (isSlim ? 5.6 : (isSiamese ? 6.5 : 2.5))
+        let neckCtrlY: CGFloat = isChubby ? 26.5 : (isSiamese ? 27.5 : 24.0)
+        let hipHalfW: CGFloat = isChubby ? 56.5 : (isSlim ? 41.8 : (isSiamese ? 44.5 : 49.0))
+        let waistCtrlW: CGFloat = isChubby ? 59.5 : (isSlim ? 42.0 : (isSiamese ? 41.0 : 51.5))
+        let waistCtrlY: CGFloat = isChubby ? -46.0 : (isSiamese ? -50.0 : -48.0)
+        let botOuterW: CGFloat = isChubby ? 53.5 : (isSlim ? 39.0 : (isSiamese ? 42.0 : 47.0))
+        let botInnerW: CGFloat = isChubby ? 41.0 : (isSlim ? 30.0 : (isSiamese ? 32.0 : 36.0))
+        let botHalfW: CGFloat = isChubby ? 28.0 : (isSlim ? 20.5 : (isSiamese ? 22.0 : 24.0))
         let leftCheekX: CGFloat = -cheekHalfW + cheekShift * 0.4
         let rightCheekX: CGFloat = cheekHalfW + cheekShift * 0.4
 
@@ -1290,9 +1359,22 @@ enum CatRenderer {
 
         ctx.saveGState()
         if coat != .siamese {
-            bodyRGBA(coat).setFill(in: ctx)
-            ctx.addPath(path)
-            ctx.fillPath()
+            if coat == .silverShaded, let grad = silverShadedBodyGradient {
+                ctx.saveGState()
+                ctx.addPath(path)
+                ctx.clip()
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: seatX, y: headCenter.y - 34),
+                    end: CGPoint(x: seatX, y: seatY + 18),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+                ctx.restoreGState()
+            } else {
+                bodyRGBA(coat).setFill(in: ctx)
+                ctx.addPath(path)
+                ctx.fillPath()
+            }
             if coat == .orangeWhite {
                 // Overlap the matching fur colors at the ear/crown join so the
                 // white torso underpaint cannot leave an antialiased seam.
@@ -1366,11 +1448,11 @@ enum CatRenderer {
         }
         ctx.restoreGState()
 
-        // Ultra-soft plush rim on Siamese cream body (never a harsh dark outline)
-        if coat == .siamese {
+        // Ultra-soft plush rim on Siamese & Silver Shaded light bodies so they read crisply on bright desktops
+        if coat == .siamese || coat == .silverShaded {
             ctx.saveGState()
-            siameseOutlineRGBA.setStroke(in: ctx)
-            ctx.setLineWidth(1.0)
+            (coat == .siamese ? siameseOutlineRGBA : RGBA.hex(0x888F98, 0.45)).setStroke(in: ctx)
+            ctx.setLineWidth(1.05)
             ctx.addPath(path)
             ctx.strokePath()
             ctx.restoreGState()
@@ -1381,11 +1463,11 @@ enum CatRenderer {
         ctx.translateBy(x: seatX, y: seatY)
         ctx.rotate(by: bTilt)
         ctx.scaleBy(x: sx, y: sy)
-        pawRGBA(coat).setFill(in: ctx)
+        (isSlim ? limbRGBA(coat) : pawRGBA(coat)).setFill(in: ctx)
 
-        let leftHindX: CGFloat = isSiamese ? -31.0 : -35.0
-        let hindW: CGFloat = isSiamese ? 15.5 : 17.0
-        let rightHindX: CGFloat = isSiamese ? 15.5 : 18.0
+        let leftHindX: CGFloat = isChubby ? -41.0 : (isSlim ? -31.5 : (isSiamese ? -31.0 : -35.0))
+        let hindW: CGFloat = isChubby ? 18.5 : (isSlim ? 14.0 : (isSiamese ? 15.5 : 17.0))
+        let rightHindX: CGFloat = isChubby ? 22.5 : (isSlim ? 17.5 : (isSiamese ? 15.5 : 18.0))
         let leftHindY: CGFloat = isSiamese ? 3.5 : 3.0
         let leftHindH: CGFloat = isSiamese ? 12.0 : 11.0
         let rightHindY: CGFloat = (coat == .classicBlack || isSiamese) ? 4.5 : 3.0
@@ -1592,7 +1674,7 @@ enum CatRenderer {
             ctx.restoreGState()
         }
 
-        if patterned(coat) { drawPatternedMuzzle(in: ctx, yawRad: yawRad, pitchRad: pitchRad) }
+        if patterned(coat) { drawPatternedMuzzle(in: ctx, yawRad: yawRad, pitchRad: pitchRad, coat: coat, yawn: physics.yawnAmount) }
         if physics.yawnAmount > 0.03 {
             drawYawnMouth(in: ctx, yawRad: yawRad, pitchRad: pitchRad, yawn: physics.yawnAmount, coat: coat)
         }
@@ -1722,7 +1804,7 @@ enum CatRenderer {
 
     // Small opaque nose and soft mouth on the existing white muzzle, below whiskers.
     // All control points share the head's yaw/pitch projection; the caller applies roll.
-    private static func drawPatternedMuzzle(in ctx: CGContext, yawRad: CGFloat, pitchRad: CGFloat) {
+    private static func drawPatternedMuzzle(in ctx: CGContext, yawRad: CGFloat, pitchRad: CGFloat, coat: CatCoatTheme, yawn: CGFloat) {
         let p = patternedMuzzleLocal.map { projectHead3D(x: $0.x, y: $0.y, z: 30, yawRad: yawRad, pitchRad: pitchRad).pt }
         ctx.saveGState()
         let nose = CGMutablePath()
@@ -1731,13 +1813,32 @@ enum CatRenderer {
         nose.addCurve(to: p[6], control1: p[4], control2: p[5])
         nose.addCurve(to: p[9], control1: p[7], control2: p[8])
         nose.closeSubpath()
-        RGBA.hex(0xD98F9B).setFill(in: ctx)
-        ctx.addPath(nose); ctx.fillPath()
-        RGBA.hex(0x8B8C86, 0.78).setStroke(in: ctx)
-        ctx.setLineWidth(1.15); ctx.setLineCap(.round); ctx.setLineJoin(.round)
-        ctx.move(to: p[17]); ctx.addLine(to: p[13])
-        ctx.move(to: p[10]); ctx.addCurve(to: p[13], control1: p[11], control2: p[12])
-        ctx.addCurve(to: p[16], control1: p[14], control2: p[15]); ctx.strokePath()
+        if coat == .silverShaded {
+            // Classic British Silver Shaded terracotta-rose nose with crisp dark charcoal nose liner!
+            RGBA.hex(0xCE7272).setFill(in: ctx)
+            ctx.addPath(nose); ctx.fillPath()
+            RGBA.hex(0x36393E, 0.85).setStroke(in: ctx)
+            ctx.setLineWidth(0.95); ctx.addPath(nose); ctx.strokePath()
+        } else if coat == .tabbyMittens {
+            // Dragon Li warm brick-terracotta nose with dark tabby nose rim!
+            RGBA.hex(0x885245).setFill(in: ctx)
+            ctx.addPath(nose); ctx.fillPath()
+            RGBA.hex(0x201E1C, 0.88).setStroke(in: ctx)
+            ctx.setLineWidth(0.95); ctx.addPath(nose); ctx.strokePath()
+        } else {
+            RGBA.hex(0xD98F9B).setFill(in: ctx)
+            ctx.addPath(nose); ctx.fillPath()
+        }
+        if yawn < 0.15 {
+            let mouthCol: RGBA = (coat == .tabbyMittens)
+                ? RGBA.hex(0x3D3732, 0.78)
+                : (coat == .silverShaded ? RGBA.hex(0x6D7278, 0.76) : RGBA.hex(0x8B8C86, 0.78))
+            mouthCol.setStroke(in: ctx)
+            ctx.setLineWidth(1.15); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+            ctx.move(to: p[17]); ctx.addLine(to: p[13])
+            ctx.move(to: p[10]); ctx.addCurve(to: p[13], control1: p[11], control2: p[12])
+            ctx.addCurve(to: p[16], control1: p[14], control2: p[15]); ctx.strokePath()
+        }
         ctx.restoreGState()
     }
 
@@ -1753,20 +1854,26 @@ enum CatRenderer {
     ) {
         let sign: CGFloat = isLeft ? -1.0 : 1.0
         let isSiamese = (coat == .siamese)
-        // Siamese (小豆泥 style): cute, compact, softly-rounded triangular cat ears
-        let foldAngle = sign * ((isSiamese ? 0.14 : 0.06) + fold * 0.34) + twitch
-        let earLen: CGFloat = isSiamese ? 29.5 : 32.0
+        let isChubby = (coat == .silverShaded)
+        let isSlim = (coat == .tabbyMittens)
+        // British Shorthair: compact wide-set rounded ears; Dragon Li Tabby: tall alert upright ears!
+        let baseTilt: CGFloat = isChubby ? 0.18 : (isSlim ? 0.03 : (isSiamese ? 0.14 : 0.06))
+        let foldAngle = sign * (baseTilt + fold * 0.34) + twitch
+        let earLen: CGFloat = isChubby ? 26.2 : (isSlim ? 34.8 : (isSiamese ? 29.5 : 32.0))
 
         let tipDx = sin(foldAngle) * earLen
         let tipDy = -cos(foldAngle) * earLen
 
         // Bases anchored comfortably inside the upper skull contour so they merge seamlessly at every yaw/pitch!
-        let innerBase3D = projectHead3D(x: sign * (isSiamese ? 10.0 : 9.0), y: isSiamese ? -16.5 : -16.0, z: 0.0, yawRad: yawRad, pitchRad: pitchRad).pt
-        let outerBase3D = projectHead3D(x: sign * (isSiamese ? 35.5 : 35.0), y: isSiamese ? -4.5 : -5.0, z: -2.0, yawRad: yawRad, pitchRad: pitchRad).pt
-        let tip3D       = projectHead3D(x: sign * (isSiamese ? 25.0 : 24.5) + tipDx, y: (isSiamese ? -18.5 : -20.0) + tipDy, z: -3.0, yawRad: yawRad, pitchRad: pitchRad).pt
+        let innerX: CGFloat = isChubby ? 12.5 : (isSlim ? 7.8 : (isSiamese ? 10.0 : 9.0))
+        let outerX: CGFloat = isChubby ? 39.5 : (isSlim ? 33.0 : (isSiamese ? 35.5 : 35.0))
+        let tipBaseX: CGFloat = isChubby ? 28.0 : (isSlim ? 22.5 : (isSiamese ? 25.0 : 24.5))
+        let innerBase3D = projectHead3D(x: sign * innerX, y: isSiamese ? -16.5 : -16.0, z: 0.0, yawRad: yawRad, pitchRad: pitchRad).pt
+        let outerBase3D = projectHead3D(x: sign * outerX, y: isChubby ? -3.5 : (isSiamese ? -4.5 : -5.0), z: -2.0, yawRad: yawRad, pitchRad: pitchRad).pt
+        let tip3D       = projectHead3D(x: sign * tipBaseX + tipDx, y: (isSiamese ? -18.5 : -20.0) + tipDy, z: -3.0, yawRad: yawRad, pitchRad: pitchRad).pt
 
         // Soft plush rounded-tip feline ear
-        let tipSpread: CGFloat = isSiamese ? 4.2 : 3.8
+        let tipSpread: CGFloat = isChubby ? 4.8 : (isSlim ? 3.2 : (isSiamese ? 4.2 : 3.8))
         let tipLeft  = CGPoint(x: tip3D.x - sign * tipSpread, y: tip3D.y + 2.8)
         let tipRight = CGPoint(x: tip3D.x + sign * tipSpread, y: tip3D.y + 3.2)
 
@@ -1797,9 +1904,21 @@ enum CatRenderer {
         earTailRGBA(coat).setFill(in: ctx)
         ctx.addPath(ear)
         ctx.fillPath()
+        if isSlim {
+            // Crisp dark charcoal ear rim on Dragon Li tabby ears
+            RGBA.hex(0x1E1C1A, 0.72).setStroke(in: ctx)
+            ctx.setLineWidth(1.25)
+            ctx.addPath(ear)
+            ctx.strokePath()
+        } else if isChubby {
+            RGBA.hex(0x838992, 0.48).setStroke(in: ctx)
+            ctx.setLineWidth(1.0)
+            ctx.addPath(ear)
+            ctx.strokePath()
+        }
 
-        // Cute warm dusty-cocoa inner ear hollow on Siamese so big ears look soft & unmistakably cat-like
-        if isSiamese {
+        // Inner ear hollow for Siamese, British Silver Shaded & Dragon Li Tabby
+        if isSiamese || isChubby || isSlim {
             let inI = CGPoint(x: innerBase3D.x + (tip3D.x - innerBase3D.x) * 0.24 + sign * 3.0,
                               y: innerBase3D.y + (tip3D.y - innerBase3D.y) * 0.16)
             let outI = CGPoint(x: outerBase3D.x + (tip3D.x - outerBase3D.x) * 0.20 - sign * 3.8,
@@ -1811,7 +1930,10 @@ enum CatRenderer {
             inner.addQuadCurve(to: tipI, control: CGPoint(x: (inI.x + tipI.x) * 0.5 - sign * 0.8, y: (inI.y + tipI.y) * 0.5))
             inner.addQuadCurve(to: outI, control: CGPoint(x: (outI.x + tipI.x) * 0.5 + sign * 1.2, y: (outI.y + tipI.y) * 0.5))
             inner.closeSubpath()
-            siameseInnerEarRGBA.setFill(in: ctx)
+            let innerCol: RGBA = isSiamese
+                ? siameseInnerEarRGBA
+                : (isChubby ? RGBA(0.92, 0.84, 0.85, 0.78) : RGBA(0.68, 0.58, 0.50, 0.62))
+            innerCol.setFill(in: ctx)
             ctx.addPath(inner)
             ctx.fillPath()
         }
@@ -1903,9 +2025,16 @@ enum CatRenderer {
 
         // Eyes grow rounder & slightly larger in full hunting focus!
         let isSiameseEye = (coat == .siamese && eyeTheme == .siameseBlue)
-        let rx: CGFloat = (isSiameseEye ? 11.4 + hunt * 1.3 : 12.0 + hunt * 1.1)
-        let ry: CGFloat = (isSiameseEye ? 9.8 + hunt * 2.0 : 10.8 + hunt * 1.8)
+        let isBritishRound = (coat == .silverShaded)
+        let rx: CGFloat = isBritishRound ? (12.2 + hunt * 1.1) : (isSiameseEye ? 11.4 + hunt * 1.3 : 12.0 + hunt * 1.1)
+        let ry: CGFloat = isBritishRound ? (11.5 + hunt * 1.6) : (isSiameseEye ? 9.8 + hunt * 2.0 : 10.8 + hunt * 1.8)
         let eyeRect = CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2)
+
+        // Signature dark eyeliner rim on British Silver Shaded & Dragon Li Tabby so eyes pop like real photos!
+        if (coat == .silverShaded || coat == .tabbyMittens) && physics.effectiveEyeClosure < 0.92 {
+            (coat == .silverShaded ? RGBA.hex(0x2B2E33, 0.86) : RGBA.hex(0x161514, 0.90)).setFill(in: ctx)
+            ctx.fillEllipse(in: eyeRect.insetBy(dx: -1.45, dy: -1.35))
+        }
 
         // Clip to the visible opening before painting any iris/pupil pixels.
         // Painting a lid over an antialiased oval leaves a colored fringe.
@@ -1924,10 +2053,17 @@ enum CatRenderer {
                                 width: 2 * rx + 4, height: 2 * ry * (1 - closure)))
         }
 
-        // Luminous iris (flat-art translucent pale crystal ice-blue top-to-bottom wash for Siamese!)
+        // Luminous iris
         eyeRGBA.setFill(in: ctx)
         ctx.fill(eyeRect)
         if eyeTheme == .siameseBlue, let irisGrad = siameseIrisGradient {
+            ctx.drawLinearGradient(
+                irisGrad,
+                start: CGPoint(x: 0, y: -ry),
+                end: CGPoint(x: 0, y: ry),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        } else if eyeTheme == .emeraldSilver, let irisGrad = emeraldIrisGradient {
             ctx.drawLinearGradient(
                 irisGrad,
                 start: CGPoint(x: 0, y: -ry),
@@ -1977,7 +2113,7 @@ enum CatRenderer {
                 width: glintR * 2,
                 height: glintR * 2
             ))
-        } else if eyeTheme == .siameseBlue {
+        } else if eyeTheme == .siameseBlue || coat == .silverShaded || coat == .tabbyMittens {
             ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.86)
             let glintR: CGFloat = 1.65
             ctx.fillEllipse(in: CGRect(
@@ -2020,9 +2156,20 @@ enum CatRenderer {
     ) {
         let wiggle = sin(physics.time * 4.5) * (max(physics.petHeadIntensity, physics.petBodyIntensity) * 1.2)
         ctx.saveGState()
-        let wRGBA = (coat == .siamese) ? siameseWhiskerRGBA : (patterned(coat) ? RGBA.hex(0x8D8170, 0.68) : whiskerRGBA.withAlpha(0.68))
+        let wRGBA: RGBA
+        if coat == .siamese {
+            wRGBA = siameseWhiskerRGBA
+        } else if coat == .tabbyMittens {
+            wRGBA = RGBA(0.98, 0.98, 0.96, 0.90) // Crisp bright white whiskers over dark tabby cheeks!
+        } else if coat == .silverShaded {
+            wRGBA = RGBA.hex(0x787E86, 0.58)
+        } else if patterned(coat) {
+            wRGBA = RGBA.hex(0x8D8170, 0.68)
+        } else {
+            wRGBA = whiskerRGBA.withAlpha(0.68)
+        }
         wRGBA.setStroke(in: ctx)
-        ctx.setLineWidth(1.0)
+        ctx.setLineWidth(coat == .tabbyMittens ? 1.15 : 1.0)
         ctx.setLineCap(.round)
 
         // 3D cheek whiskers — when turning left, left whiskers naturally poke past silhouette
@@ -2063,15 +2210,19 @@ enum CatRenderer {
 
         // Attach to the transformed chest, below the moving face rather than its white blaze.
         let isSiamese = (coat == .siamese)
+        let isChubby = (coat == .silverShaded)
+        let isSlim = (coat == .tabbyMittens)
         let siameseLift: CGFloat = isSiamese ? -3.0 : 0.0
         let lie = max(0, min(1, physics.lieIntensity.value))
         let lieS = lie * lie * (3.0 - 2.0 * lie)
         // When curling into a cozy sleeping ball, tuck front legs neatly inward underneath the chin (揣手手)!
         let idleTopY: CGFloat = (isSiamese ? seatY - 31 : seatY - 30) + lieS * 24.0
-        let idleTopX: CGFloat = (isSiamese ? 16.5 : 18.0) - lieS * 5.0
-        let idleBotX: CGFloat = (isSiamese ? 15.0 : 16.0) - lieS * 4.5
+        let idleTopX: CGFloat = (isChubby ? 20.5 : (isSlim ? 15.2 : (isSiamese ? 16.5 : 18.0))) - lieS * 5.0
+        let idleBotX: CGFloat = (isChubby ? 18.5 : (isSlim ? 14.0 : (isSiamese ? 15.0 : 16.0))) - lieS * 4.5
         let idleBotY: CGFloat = seatY + 12.0 - lieS * 4.0
-        let shX: CGFloat = isSiamese ? 18.5 : 20.0
+        let shX: CGFloat = isChubby ? 23.0 : (isSlim ? 16.8 : (isSiamese ? 18.5 : 20.0))
+        let limbStartW: CGFloat = isChubby ? 22.0 : (isSlim ? 16.2 : (isSiamese ? 17.0 : 19.0))
+        let limbEndW: CGFloat = isChubby ? 15.2 : (isSlim ? 12.2 : (isSiamese ? 12.5 : 13.5))
         func shoulder(_ x: CGFloat) -> CGPoint {
             let sy = physics.bodySquash.value * (1.0 - lieS * 0.42)
             let sx = (1.0 + (1.0 - physics.bodySquash.value) * 0.55) * (1.0 + lieS * 0.03)
@@ -2098,8 +2249,8 @@ enum CatRenderer {
                 start: leftShoulder,
                 control: mid,
                 end: lPos,
-                startWidth: isSiamese ? 17.0 : 19.0,
-                endWidth: isSiamese ? 12.5 : 13.5,
+                startWidth: limbStartW,
+                endWidth: limbEndW,
                 outlineOnLeftSide: false,
                 outlineAlpha: 0.78,
                 coat: coat
@@ -2121,8 +2272,8 @@ enum CatRenderer {
                 start: rightShoulder,
                 control: mid,
                 end: rPos,
-                startWidth: isSiamese ? 17.0 : 19.0,
-                endWidth: isSiamese ? 12.5 : 13.5,
+                startWidth: limbStartW,
+                endWidth: limbEndW,
                 outlineOnLeftSide: true,
                 outlineAlpha: 0.78,
                 coat: coat
@@ -2153,9 +2304,28 @@ enum CatRenderer {
             ctx.restoreGState()
         }
 
+        if coat == .tabbyMittens {
+            // Dark striped tabby upper leg + crisp snow-white mitten socks resting on the keyboard!
+            let legRect = CGRect(x: bottom.x - 6.8, y: top.y + 3.0, width: 13.6, height: bottom.y - top.y)
+            let legPath = CGPath(roundedRect: legRect, cornerWidth: 6.0, cornerHeight: 6.0, transform: nil)
+            limbRGBA(coat).setFill(in: ctx)
+            ctx.addPath(legPath)
+            ctx.fillPath()
+            // Dark tabby arm bands
+            RGBA.hex(0x1B1A18, 0.85).setStroke(in: ctx)
+            ctx.setLineWidth(2.6)
+            for ry: CGFloat in [top.y + 13.0, top.y + 21.0] {
+                ctx.move(to: CGPoint(x: bottom.x - 6.0, y: ry))
+                ctx.addLine(to: CGPoint(x: bottom.x + 6.0, y: ry))
+            }
+            ctx.strokePath()
+        }
+
         if patterned(coat) || coat == .classicBlack {
-            let cuff = CGRect(x: bottom.x - 7.5, y: bottom.y - 13, width: 15, height: 18)
-            let cuffPath = CGPath(roundedRect: cuff, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)
+            let cuffW: CGFloat = coat == .silverShaded ? 17.5 : (coat == .tabbyMittens ? 14.6 : 15.0)
+            let cuffH: CGFloat = coat == .tabbyMittens ? 19.5 : 18.0
+            let cuff = CGRect(x: bottom.x - cuffW * 0.5, y: bottom.y - (cuffH - 5.0), width: cuffW, height: cuffH)
+            let cuffPath = CGPath(roundedRect: cuff, cornerWidth: cuffW * 0.44, cornerHeight: cuffW * 0.44, transform: nil)
             if coat == .classicBlack {
                 ctx.saveGState()
                 blackOutlineRGBA.setStroke(in: ctx)
@@ -2254,13 +2424,28 @@ enum CatRenderer {
             ctx.strokeEllipse(in: pawRect)
         }
         if coat != .siamese {
-            (patterned(coat) ? pawRGBA(coat) : limbRGBA(coat)).setFill(in: ctx)
+            let useDarkArmSleeve = (coat == .tabbyMittens || coat == .silverShaded || !patterned(coat))
+            (useDarkArmSleeve ? limbRGBA(coat) : pawRGBA(coat)).setFill(in: ctx)
             ctx.addPath(limbPath)
             ctx.fillPath()
+            if coat == .tabbyMittens {
+                // Tabby arm stripes along the dark sleeve before the white mitten cuff!
+                ctx.saveGState()
+                ctx.addPath(limbPath)
+                ctx.clip()
+                RGBA.hex(0x191816, 0.86).setStroke(in: ctx)
+                ctx.setLineWidth(3.1)
+                for idx in [5, 8] where idx < leftEdge.count {
+                    ctx.move(to: leftEdge[idx])
+                    ctx.addLine(to: rightEdge[idx])
+                }
+                ctx.strokePath()
+                ctx.restoreGState()
+            }
             if !patterned(coat) { ctx.fillEllipse(in: pawRect) }
             if patterned(coat) {
                 let cuff = CGMutablePath()
-                let first = Int(CGFloat(steps) * 0.72)
+                let first = Int(CGFloat(steps) * (coat == .tabbyMittens ? 0.65 : 0.72))
                 cuff.move(to: leftEdge[first])
                 for pt in leftEdge.dropFirst(first + 1) { cuff.addLine(to: pt) }
                 for pt in rightEdge.dropFirst(first).reversed() { cuff.addLine(to: pt) }
