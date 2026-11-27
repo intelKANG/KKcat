@@ -651,8 +651,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if en {
                 switch coat {
                 case .silverWuhua: coatTitle = "Silver Shaded - Wuhua"
-                case .silverShaded: coatTitle = "British Silver Shaded (Chubby)"
-                case .tabbyMittens: coatTitle = "Dragon Li Tabby w/ Mittens (Slim)"
+                case .silverShaded: coatTitle = "Silver Shaded - Milkee"
+                case .tabbyMittens: coatTitle = "Tabby w/ Mittens - Matcha"
                 case .classicBlack: coatTitle = "Classic Black Cat"
                 case .siamese: coatTitle = "Siamese Cat"
                 case .shorthair: coatTitle = "Silver Tabby Shorthair"
@@ -701,8 +701,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if en {
                 switch eye {
                 case .wuhuaEmerald: eyeTitle = "Wuhua Boba Sea-Emerald"
-                case .emeraldSilver: eyeTitle = "British Emerald Green"
-                case .oliveMeadow: eyeTitle = "Tabby Olive Green"
+                case .emeraldSilver: eyeTitle = "Milkee Sage-Olive Green"
+                case .oliveMeadow: eyeTitle = "Matcha Olive Green"
                 case .neonChartreuse: eyeTitle = "Neon Chartreuse"
                 case .siameseBlue: eyeTitle = "Siamese Ice Blue"
                 case .warmAmber: eyeTitle = "Warm Amber"

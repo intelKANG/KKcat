@@ -12,18 +12,26 @@ enum KeyboardTheme: String, CaseIterable {
 
 enum CatCoatTheme: String, CaseIterable {
     case silverWuhua = "银渐层-五花"
-    case silverShaded = "英短银渐层（胖墩墩）"
-    case tabbyMittens = "白手套狸花猫（瘦精精）"
+    case silverShaded = "银渐层-Milkee"
+    case tabbyMittens = "狸花猫-抹茶"
     case classicBlack = "经典小黑猫 (原版)"
     case siamese = "挖煤暹罗猫"
     case shorthair = "美短（银虎斑加白）"
     case orangeWhite = "橘白猫"
+
+    static func saved(_ raw: String) -> Self {
+        switch raw {
+        case "英短银渐层（胖墩墩）": return .silverShaded
+        case "白手套狸花猫（瘦精精）": return .tabbyMittens
+        default: return Self(rawValue: raw) ?? .classicBlack
+        }
+    }
 }
 
 enum EyeColorTheme: String, CaseIterable {
     case wuhuaEmerald = "五花湖水黑曜圆瞳 (五花标配)"
-    case emeraldSilver = "英短祖母绿 (银渐层标配)"
-    case oliveMeadow = "狸花橄榄绿 (狸花标配)"
+    case emeraldSilver = "Milkee 雾灰豆青瞳 (Milkee 标配)"
+    case oliveMeadow = "抹茶橄榄绿瞳 (抹茶标配)"
     case neonChartreuse = "经典荧光黄绿 (原版)"
     case siameseBlue = "暹罗宝石蓝 (暹罗标配)"
     case warmAmber = "琥珀金瞳"
@@ -32,7 +40,12 @@ enum EyeColorTheme: String, CaseIterable {
     case referenceHazel = "淡金青绿"
 
     static func saved(_ raw: String) -> Self {
-        raw == "淡金青绿（参考图）" ? .referenceHazel : (Self(rawValue: raw) ?? .neonChartreuse)
+        switch raw {
+        case "淡金青绿（参考图）": return .referenceHazel
+        case "英短祖母绿 (银渐层标配)": return .emeraldSilver
+        case "狸花橄榄绿 (狸花标配)": return .oliveMeadow
+        default: return Self(rawValue: raw) ?? .neonChartreuse
+        }
     }
 
     var primaryColor: NSColor {
@@ -173,7 +186,7 @@ final class CatSettings {
         fullScreenOverlay = Self.readBool(d, "FullScreenOverlay", default: true)
         let savedScale = Self.readDouble(d, "Scale") ?? 0
         scale = savedScale > 0.3 ? CGFloat(savedScale) : 1.0
-        coatTheme = CatCoatTheme(rawValue: Self.readString(d, "CoatTheme") ?? "") ?? .classicBlack
+        coatTheme = CatCoatTheme.saved(Self.readString(d, "CoatTheme") ?? "")
         keyboardTheme = KeyboardTheme(rawValue: Self.readString(d, "KeyboardTheme") ?? "") ?? .classicMilk
         let savedEye = Self.readString(d, "EyeTheme") ?? ""
         eyeTheme = EyeColorTheme.saved(savedEye)

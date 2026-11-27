@@ -165,7 +165,21 @@ fi
 
 if [ -n "$SIGN_IDENTITY" ]; then
     echo "==> Signing with stable certificate: $SIGN_IDENTITY"
-    codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
+    if [[ "$SIGN_IDENTITY" == Developer\ ID\ Application:* ]] || [ "${KKCAT_CODESIGN_TIMESTAMP:-0}" = "1" ]; then
+        if [ -z "${https_proxy:-}" ] && [ -z "${HTTPS_PROXY:-}" ] && command -v scutil >/dev/null 2>&1; then
+            PROXY_HOST="$(scutil --proxy | awk '/HTTPSProxy/ {print $3}')"
+            PROXY_PORT="$(scutil --proxy | awk '/HTTPSPort/ {print $3}')"
+            PROXY_EN="$(scutil --proxy | awk '/HTTPSEnable/ {print $3}')"
+            if [ "$PROXY_EN" = "1" ] && [ -n "$PROXY_HOST" ] && [ -n "$PROXY_PORT" ]; then
+                export https_proxy="http://${PROXY_HOST}:${PROXY_PORT}"
+                export http_proxy="http://${PROXY_HOST}:${PROXY_PORT}"
+            fi
+        fi
+        codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
+    else
+        codesign --force --options runtime --timestamp=none --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
+    fi
+    codesign --verify --deep --strict "$APP_BUNDLE"
 else
     echo "==> Signing ad-hoc (no Developer ID / code-signing certificate found)." >&2
     if [ -n "${KKCAT_REQUIRE_STABLE_SIGNATURE:-${KUROCAT_REQUIRE_STABLE_SIGNATURE:-}}" ]; then

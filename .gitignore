@@ -1,6 +1,7 @@
 .DS_Store
 KKcat.app/
 KuroCat.app/
+dist/
 LiveDemos/
 windows/*.exe
 windows/build/
