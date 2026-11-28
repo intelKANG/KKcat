@@ -28,10 +28,12 @@ enum InputEngineStatus: String {
 final class InputEngine {
     static let shared = InputEngine()
 
-    private static let statsDayKey = "KKcat.StatsDay"
-    private static let todayKeysKey = "KKcat.TodayKeys"
-    private static let legacyStatsDayKey = "KuroCat.StatsDay"
-    private static let legacyTodayKeysKey = "KuroCat.TodayKeys"
+    private static let statsDayKey = "kkPaw.StatsDay"
+    private static let todayKeysKey = "kkPaw.TodayKeys"
+    private static let legacyKKcatStatsDayKey = "KKcat.StatsDay"
+    private static let legacyKKcatTodayKeysKey = "KKcat.TodayKeys"
+    private static let legacyKuroStatsDayKey = "KuroCat.StatsDay"
+    private static let legacyKuroTodayKeysKey = "KuroCat.TodayKeys"
 
     // Unified active state
     private var hidPressedKeys = Set<PhysicalKey>()
@@ -100,22 +102,30 @@ final class InputEngine {
     // Cached permission flags refreshed at startup and in the watchdog timer.
     private var inputMonitoringAllowed = false
     private var keyboardMonitoringAllowed = false
+    private var liveKeyboardTapVerified = false
     private var fastPollDeadline: CFTimeInterval = CACurrentMediaTime() + 90.0
     private(set) var permissionRequestCount: Int = 0
     var isPermissionGuideVisible: Bool = false
 
     var status: InputEngineStatus {
-        guard keyboardMonitoringAllowed || isHIDActive || isTapActive else { return .needsPermission }
-        if isHIDActive && isTapActive { return .fullHardware }
-        if isHIDActive { return .hidOnly }
-        if isTapActive { return .eventTapOnly }
+        let hasVerifiedHID = isHIDActive && inputMonitoringAllowed
+        let hasVerifiedTap = isTapActive && keyboardMonitoringAllowed
+        guard keyboardMonitoringAllowed else { return .needsPermission }
+        if hasVerifiedHID && hasVerifiedTap { return .fullHardware }
+        if hasVerifiedHID { return .hidOnly }
+        if hasVerifiedTap { return .eventTapOnly }
         return .needsRestart
     }
 
     private func refreshPermissions() {
-        inputMonitoringAllowed = CGPreflightListenEventAccess()
+        let preflightInput = CGPreflightListenEventAccess()
             || IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
-        keyboardMonitoringAllowed = inputMonitoringAllowed || AXIsProcessTrusted()
+        let axTrusted = AXIsProcessTrusted()
+        inputMonitoringAllowed = preflightInput
+        if preflightInput || axTrusted {
+            liveKeyboardTapVerified = false
+        }
+        keyboardMonitoringAllowed = preflightInput || axTrusted || (liveKeyboardTapVerified && isTapActive)
     }
 
     var currentKPM: Int {
@@ -234,16 +244,22 @@ final class InputEngine {
         let wasInputAllowed = inputMonitoringAllowed
         let wasKeyboardAllowed = keyboardMonitoringAllowed
         refreshPermissions()
-        // Only tear down an already-opened HID/EventTap handle if TCC transitioned from allowed -> revoked
-        // (avoids killing a newly-working handle when SkyLight caches an older preflight false in this PID).
-        if wasInputAllowed && !inputMonitoringAllowed && isHIDActive {
+
+        // Never allow HID to remain active without genuine Input Monitoring authorization.
+        if !inputMonitoringAllowed && isHIDActive {
             stopHID()
         }
-        if wasKeyboardAllowed && !keyboardMonitoringAllowed && isTapActive {
-            stopEventTap()
+        // Tear down EventTap if TCC transitioned from allowed -> revoked.
+        if (wasInputAllowed && !inputMonitoringAllowed) || (wasKeyboardAllowed && !keyboardMonitoringAllowed) {
+            liveKeyboardTapVerified = false
+            if isTapActive {
+                stopEventTap()
+            }
         }
         if let tap = eventTap, !CFMachPortIsValid(tap) {
+            liveKeyboardTapVerified = false
             stopEventTap()
+            refreshPermissions()
         }
         if !isHIDActive && inputMonitoringAllowed {
             tryStartHID()
@@ -253,20 +269,25 @@ final class InputEngine {
         } else if isTapActive, let tap = eventTap, !CGEvent.tapIsEnabled(tap: tap) {
             CGEvent.tapEnable(tap: tap, enable: true)
             if !CGEvent.tapIsEnabled(tap: tap) {
+                liveKeyboardTapVerified = false
                 stopEventTap()
+                refreshPermissions()
             }
         }
         let now = CACurrentMediaTime()
         let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         let inSystemSettings = (frontID == "com.apple.systempreferences" || frontID == "com.apple.Settings")
-        if inSystemSettings || isPermissionGuideVisible {
-            // Live-probe HID & listen-only EventTap (neither prompts TCC) so dragging KKcat.app into
-            // System Settings activates keyboard capture immediately without needing a manual restart!
-            if !isHIDActive {
-                tryStartHID(allowUnpreflightedProbe: true)
-            }
-            if !isTapActive {
-                tryStartEventTap(allowUnpreflightedProbe: true)
+        if (inSystemSettings || isPermissionGuideVisible) && !isTapActive && !keyboardMonitoringAllowed {
+            // Live-probe ONLY a keyboard-only (.keyDown/.keyUp) listen-only EventTap (does not prompt TCC)
+            // to detect if macOS just granted keyboard access in this PID even when SkyLight caches preflight=false.
+            if probeKeyboardOnlyEventTap() {
+                liveKeyboardTapVerified = true
+                keyboardMonitoringAllowed = true
+                tryStartEventTap()
+                if !isTapActive {
+                    liveKeyboardTapVerified = false
+                    refreshPermissions()
+                }
             }
         }
         let current = status
@@ -319,6 +340,7 @@ final class InputEngine {
     @discardableResult
     func resetStaleTCCPermission() -> Bool {
         guard let bundleID = Bundle.main.bundleIdentifier else { return false }
+        liveKeyboardTapVerified = false
         var ok = true
         for service in ["ListenEvent", "Accessibility"] {
             let proc = Process()
@@ -437,9 +459,9 @@ final class InputEngine {
 
     // MARK: - Layer 1: IOHIDManager (Raw Kernel HID — Best for Games + IME)
 
-    private func tryStartHID(allowUnpreflightedProbe: Bool = false) {
+    private func tryStartHID() {
         guard !isHIDActive else { return }
-        guard inputMonitoringAllowed || allowUnpreflightedProbe else { return }
+        guard inputMonitoringAllowed else { return }
 
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
 
@@ -525,9 +547,33 @@ final class InputEngine {
 
     // MARK: - Layer 2: CGEventTap (Listen-Only Companion for Trackpad, Virtual Keys & Scroll)
 
-    private func tryStartEventTap(allowUnpreflightedProbe: Bool = false) {
+    /// Probes ONLY keyboard events (.keyDown / .keyUp) with a listen-only EventTap.
+    /// Unlike mouse masks or IOHIDManagerOpen, a keyboard-only tap only succeeds and stays enabled
+    /// when macOS has genuinely granted keyboard monitoring access to this process.
+    private func probeKeyboardOnlyEventTap() -> Bool {
+        let keyboardMask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
+        guard let probeTap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .listenOnly,
+            eventsOfInterest: keyboardMask,
+            callback: { _, _, event, _ in
+                Unmanaged.passUnretained(event)
+            },
+            userInfo: nil
+        ) else {
+            return false
+        }
+        CGEvent.tapEnable(tap: probeTap, enable: true)
+        let enabled = CFMachPortIsValid(probeTap) && CGEvent.tapIsEnabled(tap: probeTap)
+        CGEvent.tapEnable(tap: probeTap, enable: false)
+        CFMachPortInvalidate(probeTap)
+        return enabled
+    }
+
+    private func tryStartEventTap() {
         guard !isTapActive else { return }
-        guard keyboardMonitoringAllowed || allowUnpreflightedProbe else { return }
+        guard keyboardMonitoringAllowed else { return }
 
         var mask: CGEventMask = 0
         let types: [CGEventType] = [
@@ -562,6 +608,14 @@ final class InputEngine {
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+
+        guard CFMachPortIsValid(tap), CGEvent.tapIsEnabled(tap: tap) else {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            CFMachPortInvalidate(tap)
+            isTapActive = false
+            return
+        }
 
         self.eventTap = tap
         self.eventTapRunLoopSource = source
@@ -854,9 +908,13 @@ final class InputEngine {
     }
 
     private func notifyStatus() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.onStatusChanged?(self.status)
+        if Thread.isMainThread {
+            onStatusChanged?(status)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.onStatusChanged?(self.status)
+            }
         }
     }
 
@@ -896,12 +954,15 @@ final class InputEngine {
 
         let savedDay: String
         let savedKeys: Int
-        if let kkDay = d.string(forKey: Self.statsDayKey) {
-            savedDay = kkDay
+        if let day = d.string(forKey: Self.statsDayKey) {
+            savedDay = day
             savedKeys = d.integer(forKey: Self.todayKeysKey)
-        } else if let legacyDay = d.string(forKey: Self.legacyStatsDayKey) {
+        } else if let kkDay = d.string(forKey: Self.legacyKKcatStatsDayKey) {
+            savedDay = kkDay
+            savedKeys = d.integer(forKey: Self.legacyKKcatTodayKeysKey)
+        } else if let legacyDay = d.string(forKey: Self.legacyKuroStatsDayKey) {
             savedDay = legacyDay
-            savedKeys = d.integer(forKey: Self.legacyTodayKeysKey)
+            savedKeys = d.integer(forKey: Self.legacyKuroTodayKeysKey)
         } else {
             savedDay = ""
             savedKeys = 0

@@ -15,8 +15,8 @@ for arg in "$@"; do
 done
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-APP_NAME="KKcat"
-BUNDLE_ID="com.kang.kkcat"
+APP_NAME="kkPaw"
+BUNDLE_ID="com.kang.kkpaw"
 APP_BUNDLE="$ROOT/${APP_NAME}.app"
 CONTENTS="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
@@ -149,12 +149,14 @@ fi
 lipo -info "$MACOS_DIR/$APP_NAME"
 
 # Keep a consistent signing identity across builds so macOS preserves Input Monitoring privacy grants.
-SIGN_IDENTITY="${KKCAT_SIGN_IDENTITY:-${KUROCAT_SIGN_IDENTITY:-}}"
+SIGN_IDENTITY="${KKPAW_SIGN_IDENTITY:-${KKCAT_SIGN_IDENTITY:-${KUROCAT_SIGN_IDENTITY:-}}}"
 if [ -z "$SIGN_IDENTITY" ]; then
     SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/{print $2; exit}')"
 fi
 if [ -z "$SIGN_IDENTITY" ]; then
-    if security find-identity -p codesigning 2>/dev/null | grep -q '"KKcat Code Signing"'; then
+    if security find-identity -p codesigning 2>/dev/null | grep -q '"kkPaw Code Signing"'; then
+        SIGN_IDENTITY="kkPaw Code Signing"
+    elif security find-identity -p codesigning 2>/dev/null | grep -q '"KKcat Code Signing"'; then
         SIGN_IDENTITY="KKcat Code Signing"
     elif security find-identity -p codesigning 2>/dev/null | grep -q '"KuroCat Code Signing"'; then
         SIGN_IDENTITY="KuroCat Code Signing"
@@ -164,9 +166,12 @@ if [ -z "$SIGN_IDENTITY" ]; then
     SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/{print $2; exit}')"
 fi
 
+CODESIGN_TIMESTAMP="${KKPAW_CODESIGN_TIMESTAMP:-${KKCAT_CODESIGN_TIMESTAMP:-0}}"
+REQUIRE_STABLE_SIG="${KKPAW_REQUIRE_STABLE_SIGNATURE:-${KKCAT_REQUIRE_STABLE_SIGNATURE:-${KUROCAT_REQUIRE_STABLE_SIGNATURE:-}}}"
+
 if [ -n "$SIGN_IDENTITY" ]; then
     echo "==> Signing with stable certificate: $SIGN_IDENTITY"
-    if [ "${KKCAT_CODESIGN_TIMESTAMP:-0}" = "1" ]; then
+    if [ "$CODESIGN_TIMESTAMP" = "1" ]; then
         # Apple's HTTP timestamp server (timestamp.apple.com) works fastest direct without http_proxy
         env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
             codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE" \
@@ -177,8 +182,8 @@ if [ -n "$SIGN_IDENTITY" ]; then
     codesign --verify --deep --strict "$APP_BUNDLE"
 else
     echo "==> Signing ad-hoc (no Developer ID / code-signing certificate found)." >&2
-    if [ -n "${KKCAT_REQUIRE_STABLE_SIGNATURE:-${KUROCAT_REQUIRE_STABLE_SIGNATURE:-}}" ]; then
-        echo "[ERROR] KKCAT_REQUIRE_STABLE_SIGNATURE is set: refusing to ship an ad-hoc build." >&2
+    if [ -n "$REQUIRE_STABLE_SIG" ]; then
+        echo "[ERROR] KKPAW_REQUIRE_STABLE_SIGNATURE is set: refusing to ship an ad-hoc build." >&2
         exit 1
     fi
     codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$APP_BUNDLE"

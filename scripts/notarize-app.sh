@@ -24,7 +24,7 @@ if [[ -z "${https_proxy:-}" && -z "${HTTPS_PROXY:-}" ]] && command -v scutil >/d
 fi
 
 # 1. Verify Developer ID Application certificate in Keychain
-DEV_IDENTITY="${KKCAT_SIGN_IDENTITY:-}"
+DEV_IDENTITY="${KKPAW_SIGN_IDENTITY:-${KKCAT_SIGN_IDENTITY:-}}"
 if [[ -z "$DEV_IDENTITY" ]]; then
     DEV_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/ {print $2; exit}')"
 fi
@@ -43,7 +43,7 @@ elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_APP_PASSWORD:-}" ]]; then
     NOTARY_AUTH_ARGS=(--apple-id "$APPLE_ID" --team-id "$TEAM_ID" --password "$APPLE_APP_PASSWORD")
 else
     PROFILE=""
-    for candidate in "${NOTARY_PROFILE:-}" "AppleNotary" "KKcatNotary" "KKvoiceNotary"; do
+    for candidate in "${NOTARY_PROFILE:-}" "AppleNotary" "kkPawNotary" "KKcatNotary" "KKvoiceNotary"; do
         [[ -z "$candidate" ]] && continue
         if xcrun notarytool history --keychain-profile "$candidate" >/dev/null 2>&1; then
             PROFILE="$candidate"
@@ -66,26 +66,26 @@ else
     fi
 fi
 
-# 3. Build Universal (arm64 + x86_64) Hardened Runtime + Timestamped KKcat.app
-if [[ "$SKIP_BUILD" -eq 1 && -d "$ROOT/KKcat.app" ]]; then
+# 3. Build Universal (arm64 + x86_64) Hardened Runtime + Timestamped kkPaw.app
+if [[ "$SKIP_BUILD" -eq 1 && -d "$ROOT/kkPaw.app" ]]; then
     print "==> Reusing existing Universal bundle and applying official Apple timestamp..."
     env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
-        codesign --force --options runtime --timestamp --sign "$DEV_IDENTITY" --identifier "com.kang.kkcat" "$ROOT/KKcat.app" \
-        || codesign --force --options runtime --timestamp --sign "$DEV_IDENTITY" --identifier "com.kang.kkcat" "$ROOT/KKcat.app"
-    codesign --verify --deep --strict "$ROOT/KKcat.app"
+        codesign --force --options runtime --timestamp --sign "$DEV_IDENTITY" --identifier "com.kang.kkpaw" "$ROOT/kkPaw.app" \
+        || codesign --force --options runtime --timestamp --sign "$DEV_IDENTITY" --identifier "com.kang.kkpaw" "$ROOT/kkPaw.app"
+    codesign --verify --deep --strict "$ROOT/kkPaw.app"
 else
-    KKCAT_SIGN_IDENTITY="$DEV_IDENTITY" KKCAT_CODESIGN_TIMESTAMP=1 "$ROOT/build.sh" --universal
+    KKPAW_SIGN_IDENTITY="$DEV_IDENTITY" KKPAW_CODESIGN_TIMESTAMP=1 "$ROOT/build.sh" --universal
 fi
 
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/KKcat.app/Contents/Info.plist")"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/kkPaw.app/Contents/Info.plist")"
 DIST_DIR="$ROOT/dist"
 mkdir -p "$DIST_DIR"
 
-STAGE_APP="$DIST_DIR/KKcat.app"
+STAGE_APP="$DIST_DIR/kkPaw.app"
 rm -rf "$STAGE_APP"
-ditto "$ROOT/KKcat.app" "$STAGE_APP"
+ditto "$ROOT/kkPaw.app" "$STAGE_APP"
 
-SUBMIT_ZIP="$DIST_DIR/KKcat-notarize-upload.zip"
+SUBMIT_ZIP="$DIST_DIR/kkPaw-notarize-upload.zip"
 rm -f "$SUBMIT_ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$STAGE_APP" "$SUBMIT_ZIP"
 
@@ -93,33 +93,33 @@ print "==> Submitting $SUBMIT_ZIP to Apple Notarization Service..."
 xcrun notarytool submit "$SUBMIT_ZIP" "${NOTARY_AUTH_ARGS[@]}" --wait
 rm -f "$SUBMIT_ZIP"
 
-print "==> Stapling notarization ticket to KKcat.app..."
+print "==> Stapling notarization ticket to kkPaw.app..."
 xcrun stapler staple "$STAGE_APP"
 xcrun stapler validate "$STAGE_APP"
 spctl -a -vvv -t exec "$STAGE_APP"
 
-# 4. Sync stapled bundle back to repo root KKcat.app (and /Applications if installed)
-rm -rf "$ROOT/KKcat.app"
-ditto "$STAGE_APP" "$ROOT/KKcat.app"
-if [[ -d "/Applications/KKcat.app" ]]; then
-    rm -rf "/Applications/KKcat.app"
-    ditto "$STAGE_APP" "/Applications/KKcat.app"
-    print "==> Updated /Applications/KKcat.app with stapled notarized build."
+# 4. Sync stapled bundle back to repo root kkPaw.app (and /Applications if installed)
+rm -rf "$ROOT/kkPaw.app"
+ditto "$STAGE_APP" "$ROOT/kkPaw.app"
+if [[ -d "/Applications/kkPaw.app" ]]; then
+    rm -rf "/Applications/kkPaw.app"
+    ditto "$STAGE_APP" "/Applications/kkPaw.app"
+    print "==> Updated /Applications/kkPaw.app with stapled notarized build."
 fi
 
 # 5. Package friend-ready ZIP and drag-to-Applications DMG (also signed + notarized + stapled)
-FINAL_ZIP="$DIST_DIR/KKcat-v${VERSION}-macOS-Universal.zip"
+FINAL_ZIP="$DIST_DIR/kkPaw-v${VERSION}-macOS-Universal.zip"
 rm -f "$FINAL_ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$STAGE_APP" "$FINAL_ZIP"
 
 DMG_STAGE="$(mktemp -d)"
 trap 'rm -rf "$DMG_STAGE"' EXIT
-ditto "$STAGE_APP" "$DMG_STAGE/KKcat.app"
+ditto "$STAGE_APP" "$DMG_STAGE/kkPaw.app"
 ln -s /Applications "$DMG_STAGE/Applications"
 
-FINAL_DMG="$DIST_DIR/KKcat-v${VERSION}-macOS-Universal.dmg"
+FINAL_DMG="$DIST_DIR/kkPaw-v${VERSION}-macOS-Universal.dmg"
 rm -f "$FINAL_DMG"
-hdiutil create -volname "KKcat" -srcfolder "$DMG_STAGE" -ov -format UDZO "$FINAL_DMG"
+hdiutil create -volname "kkPaw" -srcfolder "$DMG_STAGE" -ov -format UDZO "$FINAL_DMG"
 env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
     codesign --force --timestamp --sign "$DEV_IDENTITY" "$FINAL_DMG" \
     || codesign --force --timestamp --sign "$DEV_IDENTITY" "$FINAL_DMG"

@@ -3,12 +3,12 @@ import AppKit
 import CoreGraphics
 
 /// Draggable app-bundle card that writes `Bundle.main.bundleURL` (`public.file-url`)
-/// onto the dragging pasteboard so the user can drag `KKcat.app` directly into
+/// onto the dragging pasteboard so the user can drag `kkPaw.app` directly into
 /// macOS System Settings -> Privacy & Security -> Input Monitoring.
 private final class DraggableAppWellView: NSView, NSDraggingSource {
     private let iconView = NSImageView()
-    private let nameLabel = NSTextField(labelWithString: "KKcat.app")
-    private let hintBadge = NSTextField(labelWithString: "按住拖入上方列表 ↗")
+    private let nameLabel = NSTextField(labelWithString: "kkPaw.app")
+    private let hintBadge = NSTextField(labelWithString: "按住拖入上方 ↗")
     private var mouseDownEvent: NSEvent?
     private var mouseDownPoint: CGPoint = .zero
     private var isHovered = false { didSet { needsDisplay = true } }
@@ -32,12 +32,12 @@ private final class DraggableAppWellView: NSView, NSDraggingSource {
     }
 
     func updateLanguage(isEnglish: Bool) {
-        hintBadge.stringValue = isEnglish ? "Drag into list above ↗" : "按住拖入上方列表 ↗"
+        hintBadge.stringValue = isEnglish ? "Drag above ↗" : "按住拖入上方 ↗"
     }
 
     private func setupSubviews() {
         let appIcon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
-        appIcon.size = NSSize(width: 52, height: 52)
+        appIcon.size = NSSize(width: 44, height: 44)
         iconView.image = appIcon
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.translatesAutoresizingMaskIntoConstraints = false
@@ -55,20 +55,20 @@ private final class DraggableAppWellView: NSView, NSDraggingSource {
         let textStack = NSStackView(views: [nameLabel, hintBadge])
         textStack.orientation = .vertical
         textStack.alignment = .leading
-        textStack.spacing = 3
+        textStack.spacing = 2
         textStack.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(iconView)
         addSubview(textStack)
 
         NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 52),
-            iconView.heightAnchor.constraint(equalToConstant: 52),
+            iconView.widthAnchor.constraint(equalToConstant: 44),
+            iconView.heightAnchor.constraint(equalToConstant: 44),
 
-            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 9),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
             textStack.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
     }
@@ -183,21 +183,22 @@ private final class DraggableAppWellView: NSView, NSDraggingSource {
 }
 
 /// Compact floating companion panel positioned right below macOS System Settings
-/// so the user can drag `KKcat.app` directly into the Input Monitoring list.
+/// so the user can drag `kkPaw.app` directly into the Input Monitoring list.
 final class PermissionGuideWindow: NSPanel {
     var onResetStaleCache: (() -> Void)?
     var onRelaunchApp: (() -> Void)?
 
     private let dragWell = DraggableAppWellView(frame: .zero)
     private let titleLabel = NSTextField(labelWithString: "")
-    private let subtitleLabel = NSTextField(labelWithString: "")
     private let revealButton = NSButton(title: "", target: nil, action: nil)
     private let resetButton = NSButton(title: "", target: nil, action: nil)
     private let closeButton = NSButton(title: "✕", target: nil, action: nil)
+    private let buttonRow = NSStackView()
     private var isClosingWithSuccess = false
+    private var dismissGeneration: Int = 0
 
     init() {
-        let panelSize = NSSize(width: 470, height: 108)
+        let panelSize = NSSize(width: 444, height: 88)
         super.init(
             contentRect: NSRect(origin: .zero, size: panelSize),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -226,7 +227,7 @@ final class PermissionGuideWindow: NSPanel {
         effect.state = .active
         effect.appearance = NSAppearance(named: .vibrantDark)
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 16
+        effect.layer?.cornerRadius = 15
         effect.layer?.masksToBounds = true
         effect.layer?.borderWidth = 1
         effect.layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.16).cgColor
@@ -237,16 +238,11 @@ final class PermissionGuideWindow: NSPanel {
             self?.animateDragNudge()
         }
 
-        titleLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         titleLabel.textColor = .white
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        subtitleLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
-        subtitleLabel.textColor = NSColor(calibratedWhite: 0.82, alpha: 1.0)
-        subtitleLabel.maximumNumberOfLines = 2
-        subtitleLabel.cell?.wraps = true
-        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         styleSmallButton(revealButton, target: self, action: #selector(revealInFinder))
         styleSmallButton(resetButton, target: self, action: #selector(resetStaleTapped))
@@ -259,15 +255,15 @@ final class PermissionGuideWindow: NSPanel {
         closeButton.action = #selector(closeTapped)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
 
-        let buttonRow = NSStackView(views: [revealButton, resetButton])
+        buttonRow.setViews([revealButton, resetButton], in: .leading)
         buttonRow.orientation = .horizontal
         buttonRow.spacing = 8
         buttonRow.translatesAutoresizingMaskIntoConstraints = false
 
-        let rightStack = NSStackView(views: [titleLabel, subtitleLabel, buttonRow])
+        let rightStack = NSStackView(views: [titleLabel, buttonRow])
         rightStack.orientation = .vertical
         rightStack.alignment = .leading
-        rightStack.spacing = 5
+        rightStack.spacing = 8
         rightStack.translatesAutoresizingMaskIntoConstraints = false
 
         effect.addSubview(dragWell)
@@ -275,17 +271,17 @@ final class PermissionGuideWindow: NSPanel {
         effect.addSubview(closeButton)
 
         NSLayoutConstraint.activate([
-            dragWell.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 14),
+            dragWell.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 12),
             dragWell.centerYAnchor.constraint(equalTo: effect.centerYAnchor),
-            dragWell.widthAnchor.constraint(equalToConstant: 194),
-            dragWell.heightAnchor.constraint(equalToConstant: 78),
+            dragWell.widthAnchor.constraint(equalToConstant: 176),
+            dragWell.heightAnchor.constraint(equalToConstant: 64),
 
-            rightStack.leadingAnchor.constraint(equalTo: dragWell.trailingAnchor, constant: 14),
+            rightStack.leadingAnchor.constraint(equalTo: dragWell.trailingAnchor, constant: 12),
             rightStack.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
             rightStack.centerYAnchor.constraint(equalTo: effect.centerYAnchor),
 
-            closeButton.topAnchor.constraint(equalTo: effect.topAnchor, constant: 10),
-            closeButton.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -10),
+            closeButton.topAnchor.constraint(equalTo: effect.topAnchor, constant: 8),
+            closeButton.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -8),
             closeButton.widthAnchor.constraint(equalToConstant: 22),
             closeButton.heightAnchor.constraint(equalToConstant: 22)
         ])
@@ -305,17 +301,17 @@ final class PermissionGuideWindow: NSPanel {
         let en = CatSettings.shared.isEnglish
         dragWell.updateLanguage(isEnglish: en)
         titleLabel.stringValue = en
-            ? "Drag KKcat into Input Monitoring"
-            : "把左侧图标拖进「输入监控」列表"
-        subtitleLabel.stringValue = en
-            ? "Drop onto the System Settings list above and make sure the switch is ON."
-            : "直接拖入上方系统设置列表并确认开关打开即可生效。"
+            ? "Drag kkPaw.app into Input Monitoring"
+            : "拖左侧图标到上方「输入监控」列表"
         revealButton.title = en ? "Show in Finder" : "在访达显示"
-        resetButton.title = en ? "Reset Old Grant" : "已开启仍无效？重置"
+        resetButton.title = en ? "Reset Cache" : "重置旧缓存"
     }
 
     func presentNearSystemSettings() {
+        dismissGeneration += 1
         isClosingWithSuccess = false
+        buttonRow.isHidden = false
+        InputEngine.shared.isPermissionGuideVisible = true
         refreshCopy()
         positionBelowSystemSettingsOrBottomCenter()
         alphaValue = 0.0
@@ -324,27 +320,33 @@ final class PermissionGuideWindow: NSPanel {
             ctx.duration = 0.18
             animator().alphaValue = 1.0
         }
-        // Re-snap once System Settings finishes opening/animating its window
+        // Re-snap and keep visible above System Settings once it finishes opening/animating
+        let gen = dismissGeneration
         for delay in [0.35, 0.85] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, self.isVisible, !self.isClosingWithSuccess else { return }
+                guard let self, self.dismissGeneration == gen, self.isVisible, !self.isClosingWithSuccess else { return }
                 self.positionBelowSystemSettingsOrBottomCenter(animated: true)
+                self.orderFrontRegardless()
             }
         }
     }
 
     func dismissOnAuthorized() {
         guard isVisible, !isClosingWithSuccess else { return }
+        guard !InputEngine.shared.status.needsAttention else { return }
         isClosingWithSuccess = true
+        let gen = dismissGeneration
         let en = CatSettings.shared.isEnglish
-        titleLabel.stringValue = en ? "✅ Input Monitoring Active!" : "✅ 键盘监听已成功开启！"
-        subtitleLabel.stringValue = en ? "All set — closing helper..." : "已实时生效，小猫可以正常打字啦！"
+        titleLabel.stringValue = en ? "✅ Input Monitoring Active" : "✅ 键盘监听已开启"
+        buttonRow.isHidden = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
-            guard let self else { return }
+            guard let self, self.dismissGeneration == gen, self.isClosingWithSuccess else { return }
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.20
                 self.animator().alphaValue = 0.0
-            }, completionHandler: {
+            }, completionHandler: { [weak self] in
+                guard let self, self.dismissGeneration == gen, self.isClosingWithSuccess else { return }
+                InputEngine.shared.isPermissionGuideVisible = false
                 self.orderOut(nil)
                 self.isClosingWithSuccess = false
             })
@@ -422,6 +424,8 @@ final class PermissionGuideWindow: NSPanel {
     }
 
     @objc private func closeTapped() {
+        dismissGeneration += 1
+        isClosingWithSuccess = false
         InputEngine.shared.isPermissionGuideVisible = false
         orderOut(nil)
     }

@@ -403,10 +403,12 @@ final class CatCanvasView: NSView {
 }
 
 final class OverlayWindow: NSPanel {
-    fileprivate static let posXKey = "KKcat.PosX"
-    fileprivate static let posYKey = "KKcat.PosY"
-    fileprivate static let legacyPosXKey = "KuroCat.PosX"
-    fileprivate static let legacyPosYKey = "KuroCat.PosY"
+    fileprivate static let posXKey = "kkPaw.PosX"
+    fileprivate static let posYKey = "kkPaw.PosY"
+    fileprivate static let legacyKKcatPosXKey = "KKcat.PosX"
+    fileprivate static let legacyKKcatPosYKey = "KKcat.PosY"
+    fileprivate static let legacyKuroPosXKey = "KuroCat.PosX"
+    fileprivate static let legacyKuroPosYKey = "KuroCat.PosY"
 
     let catView = CatCanvasView()
 
@@ -447,7 +449,7 @@ final class OverlayWindow: NSPanel {
     func applyOBSMode() {
         let mode = CatSettings.shared.obsCaptureMode
         let hideDesktop = (mode > 0 && CatSettings.shared.obsHideDesktop)
-        title = "KKcat"
+        title = "kkPaw"
         sharingType = .readOnly
         if mode == 2 {
             isOpaque = true
@@ -512,9 +514,20 @@ final class OverlayWindow: NSPanel {
         if d.object(forKey: posXKey) != nil && d.object(forKey: posYKey) != nil {
             savedOrigin = CGPoint(x: CGFloat(d.double(forKey: posXKey)),
                                   y: CGFloat(d.double(forKey: posYKey)))
-        } else if d.object(forKey: legacyPosXKey) != nil && d.object(forKey: legacyPosYKey) != nil {
-            let migrated = CGPoint(x: CGFloat(d.double(forKey: legacyPosXKey)),
-                                   y: CGFloat(d.double(forKey: legacyPosYKey)))
+        } else if d.object(forKey: legacyKKcatPosXKey) != nil && d.object(forKey: legacyKKcatPosYKey) != nil {
+            let migrated = CGPoint(x: CGFloat(d.double(forKey: legacyKKcatPosXKey)),
+                                   y: CGFloat(d.double(forKey: legacyKKcatPosYKey)))
+            saveWindowOrigin(migrated)
+            savedOrigin = migrated
+        } else if d.object(forKey: legacyKuroPosXKey) != nil && d.object(forKey: legacyKuroPosYKey) != nil {
+            let migrated = CGPoint(x: CGFloat(d.double(forKey: legacyKuroPosXKey)),
+                                   y: CGFloat(d.double(forKey: legacyKuroPosYKey)))
+            saveWindowOrigin(migrated)
+            savedOrigin = migrated
+        } else if let legacy = d.persistentDomain(forName: "com.kang.kkcat"),
+                  let x = (legacy[legacyKKcatPosXKey] as? NSNumber)?.doubleValue ?? (legacy[legacyKuroPosXKey] as? NSNumber)?.doubleValue,
+                  let y = (legacy[legacyKKcatPosYKey] as? NSNumber)?.doubleValue ?? (legacy[legacyKuroPosYKey] as? NSNumber)?.doubleValue {
+            let migrated = CGPoint(x: CGFloat(x), y: CGFloat(y))
             saveWindowOrigin(migrated)
             savedOrigin = migrated
         } else {

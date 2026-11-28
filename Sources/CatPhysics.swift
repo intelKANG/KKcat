@@ -80,91 +80,103 @@ enum EyeColorTheme: String, CaseIterable {
 final class CatSettings {
     static let shared = CatSettings()
 
+    private static let legacyKKcatDomain = UserDefaults.standard.persistentDomain(forName: "com.kang.kkcat")
+
+    private static func readObject(_ d: UserDefaults, _ key: String) -> Any? {
+        if let v = d.object(forKey: "kkPaw.\(key)") { return v }
+        if let v = d.object(forKey: "KKcat.\(key)") { return v }
+        if let v = d.object(forKey: "KuroCat.\(key)") { return v }
+        if let legacy = legacyKKcatDomain {
+            if let v = legacy["KKcat.\(key)"] { return v }
+            if let v = legacy["KuroCat.\(key)"] { return v }
+        }
+        return nil
+    }
+
     private static func readBool(_ d: UserDefaults, _ key: String, default defaultValue: Bool) -> Bool {
-        if let v = d.object(forKey: "KKcat.\(key)") as? Bool { return v }
-        if let v = d.object(forKey: "KuroCat.\(key)") as? Bool { return v }
+        if let v = readObject(d, key) as? Bool { return v }
         return defaultValue
     }
 
     private static func readInt(_ d: UserDefaults, _ key: String, default defaultValue: Int) -> Int {
-        if let v = d.object(forKey: "KKcat.\(key)") as? Int { return v }
-        if let v = d.object(forKey: "KuroCat.\(key)") as? Int { return v }
+        if let v = readObject(d, key) as? Int { return v }
+        if let v = readObject(d, key) as? NSNumber { return v.intValue }
         return defaultValue
     }
 
     private static func readDouble(_ d: UserDefaults, _ key: String) -> Double? {
-        if d.object(forKey: "KKcat.\(key)") != nil { return d.double(forKey: "KKcat.\(key)") }
-        if d.object(forKey: "KuroCat.\(key)") != nil { return d.double(forKey: "KuroCat.\(key)") }
+        if let v = readObject(d, key) as? Double { return v }
+        if let v = readObject(d, key) as? NSNumber { return v.doubleValue }
         return nil
     }
 
     private static func readString(_ d: UserDefaults, _ key: String) -> String? {
-        d.string(forKey: "KKcat.\(key)") ?? d.string(forKey: "KuroCat.\(key)")
+        readObject(d, key) as? String
     }
 
     var showKeyBadges: Bool {
-        didSet { UserDefaults.standard.set(showKeyBadges, forKey: "KKcat.ShowKeyBadges") }
+        didSet { UserDefaults.standard.set(showKeyBadges, forKey: "kkPaw.ShowKeyBadges") }
     }
     var showMouseBadges: Bool {
-        didSet { UserDefaults.standard.set(showMouseBadges, forKey: "KKcat.ShowMouseBadges") }
+        didSet { UserDefaults.standard.set(showMouseBadges, forKey: "kkPaw.ShowMouseBadges") }
     }
     var showKeyLegends: Bool {
-        didSet { UserDefaults.standard.set(showKeyLegends, forKey: "KKcat.ShowKeyLegends") }
+        didSet { UserDefaults.standard.set(showKeyLegends, forKey: "kkPaw.ShowKeyLegends") }
     }
     var footEasterEgg: Bool {
-        didSet { UserDefaults.standard.set(footEasterEgg, forKey: "KKcat.FootEasterEgg") }
+        didSet { UserDefaults.standard.set(footEasterEgg, forKey: "kkPaw.FootEasterEgg") }
     }
     var tailEasterEgg: Bool {
-        didSet { UserDefaults.standard.set(tailEasterEgg, forKey: "KKcat.TailEasterEgg") }
+        didSet { UserDefaults.standard.set(tailEasterEgg, forKey: "kkPaw.TailEasterEgg") }
     }
     var keyboardMarquee: Bool {
-        didSet { UserDefaults.standard.set(keyboardMarquee, forKey: "KKcat.KeyboardMarquee") }
+        didSet { UserDefaults.standard.set(keyboardMarquee, forKey: "kkPaw.KeyboardMarquee") }
     }
     var highFrameRate: Bool {
-        didSet { UserDefaults.standard.set(highFrameRate, forKey: "KKcat.HighFPS") }
+        didSet { UserDefaults.standard.set(highFrameRate, forKey: "kkPaw.HighFPS") }
     }
     /// 0 = normal desktop overlay, 1 = OBS transparent window capture, 2 = OBS green screen (#00FF00)
     var obsCaptureMode: Int {
-        didSet { UserDefaults.standard.set(obsCaptureMode, forKey: "KKcat.OBSCaptureMode") }
+        didSet { UserDefaults.standard.set(obsCaptureMode, forKey: "kkPaw.OBSCaptureMode") }
     }
     /// When true in OBS mode, hide cat behind desktop/offscreen while OBS still captures live frames
     var obsHideDesktop: Bool {
-        didSet { UserDefaults.standard.set(obsHideDesktop, forKey: "KKcat.OBSHideDesktop") }
+        didSet { UserDefaults.standard.set(obsHideDesktop, forKey: "kkPaw.OBSHideDesktop") }
     }
     /// Automatically hide the pet when another app enters fullscreen
     var autoHideFullscreen: Bool {
-        didSet { UserDefaults.standard.set(autoHideFullscreen, forKey: "KKcat.AutoHideFullscreen") }
+        didSet { UserDefaults.standard.set(autoHideFullscreen, forKey: "kkPaw.AutoHideFullscreen") }
     }
     var flipHorizontal: Bool {
-        didSet { UserDefaults.standard.set(flipHorizontal, forKey: "KKcat.FlipHorizontal") }
+        didSet { UserDefaults.standard.set(flipHorizontal, forKey: "kkPaw.FlipHorizontal") }
     }
     /// "zh" or "en"
     var language: String {
-        didSet { UserDefaults.standard.set(language, forKey: "KKcat.Language") }
+        didSet { UserDefaults.standard.set(language, forKey: "kkPaw.Language") }
     }
     var isEnglish: Bool { language == "en" }
     /// Runtime-only interactive resize & flip bounding box (toggled via double-click or menu)
     var isEditMode: Bool = false
     var petInteraction: Bool {
-        didSet { UserDefaults.standard.set(petInteraction, forKey: "KKcat.PetInteraction") }
+        didSet { UserDefaults.standard.set(petInteraction, forKey: "kkPaw.PetInteraction") }
     }
     var fullClickThrough: Bool {
-        didSet { UserDefaults.standard.set(fullClickThrough, forKey: "KKcat.FullClickThrough") }
+        didSet { UserDefaults.standard.set(fullClickThrough, forKey: "kkPaw.FullClickThrough") }
     }
     var fullScreenOverlay: Bool {
-        didSet { UserDefaults.standard.set(fullScreenOverlay, forKey: "KKcat.FullScreenOverlay") }
+        didSet { UserDefaults.standard.set(fullScreenOverlay, forKey: "kkPaw.FullScreenOverlay") }
     }
     var scale: CGFloat {
-        didSet { UserDefaults.standard.set(Double(scale), forKey: "KKcat.Scale") }
+        didSet { UserDefaults.standard.set(Double(scale), forKey: "kkPaw.Scale") }
     }
     var coatTheme: CatCoatTheme {
-        didSet { UserDefaults.standard.set(coatTheme.rawValue, forKey: "KKcat.CoatTheme") }
+        didSet { UserDefaults.standard.set(coatTheme.rawValue, forKey: "kkPaw.CoatTheme") }
     }
     var keyboardTheme: KeyboardTheme {
-        didSet { UserDefaults.standard.set(keyboardTheme.rawValue, forKey: "KKcat.KeyboardTheme") }
+        didSet { UserDefaults.standard.set(keyboardTheme.rawValue, forKey: "kkPaw.KeyboardTheme") }
     }
     var eyeTheme: EyeColorTheme {
-        didSet { UserDefaults.standard.set(eyeTheme.rawValue, forKey: "KKcat.EyeTheme") }
+        didSet { UserDefaults.standard.set(eyeTheme.rawValue, forKey: "kkPaw.EyeTheme") }
     }
 
     private init() {
@@ -358,8 +370,14 @@ final class CatPhysics {
     private(set) var petBodyIntensity: CGFloat = 0  // 0..1 -> blissful half-squint
     private(set) var totalPetSessions: Int = {
         let d = UserDefaults.standard
+        if let v = d.object(forKey: "kkPaw.PetCount") as? Int { return v }
         if let v = d.object(forKey: "KKcat.PetCount") as? Int { return v }
-        return d.integer(forKey: "KuroCat.PetCount")
+        if let v = d.object(forKey: "KuroCat.PetCount") as? Int { return v }
+        if let legacy = d.persistentDomain(forName: "com.kang.kkcat") {
+            if let v = (legacy["KKcat.PetCount"] as? NSNumber)?.intValue { return v }
+            if let v = (legacy["KuroCat.PetCount"] as? NSNumber)?.intValue { return v }
+        }
+        return 0
     }()
     private var petStrokeAccumulator: CGFloat = 0
     private var lastPetTime: CFTimeInterval = 0
@@ -584,7 +602,7 @@ final class CatPhysics {
         if !isCurrentlyPetting && petStrokeAccumulator > 45 {
             isCurrentlyPetting = true
             totalPetSessions += 1
-            UserDefaults.standard.set(totalPetSessions, forKey: "KKcat.PetCount")
+            UserDefaults.standard.set(totalPetSessions, forKey: "kkPaw.PetCount")
         }
 
         // Gentle nuzzle toward cursor
