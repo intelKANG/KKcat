@@ -68,7 +68,10 @@ fi
 
 # 3. Build Universal (arm64 + x86_64) Hardened Runtime + Timestamped KKcat.app
 if [[ "$SKIP_BUILD" -eq 1 && -d "$ROOT/KKcat.app" ]]; then
-    print "==> Reusing existing signed Universal bundle: $ROOT/KKcat.app"
+    print "==> Reusing existing Universal bundle and applying official Apple timestamp..."
+    env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+        codesign --force --options runtime --timestamp --sign "$DEV_IDENTITY" --identifier "com.kang.kkcat" "$ROOT/KKcat.app" \
+        || codesign --force --options runtime --timestamp --sign "$DEV_IDENTITY" --identifier "com.kang.kkcat" "$ROOT/KKcat.app"
     codesign --verify --deep --strict "$ROOT/KKcat.app"
 else
     KKCAT_SIGN_IDENTITY="$DEV_IDENTITY" KKCAT_CODESIGN_TIMESTAMP=1 "$ROOT/build.sh" --universal
@@ -117,7 +120,9 @@ ln -s /Applications "$DMG_STAGE/Applications"
 FINAL_DMG="$DIST_DIR/KKcat-v${VERSION}-macOS-Universal.dmg"
 rm -f "$FINAL_DMG"
 hdiutil create -volname "KKcat" -srcfolder "$DMG_STAGE" -ov -format UDZO "$FINAL_DMG"
-codesign --force --timestamp --sign "$DEV_IDENTITY" "$FINAL_DMG"
+env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+    codesign --force --timestamp --sign "$DEV_IDENTITY" "$FINAL_DMG" \
+    || codesign --force --timestamp --sign "$DEV_IDENTITY" "$FINAL_DMG"
 
 print "==> Notarizing & stapling DMG ($FINAL_DMG)..."
 xcrun notarytool submit "$FINAL_DMG" "${NOTARY_AUTH_ARGS[@]}" --wait

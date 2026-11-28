@@ -102,6 +102,7 @@ final class InputEngine {
     private var keyboardMonitoringAllowed = false
     private var fastPollDeadline: CFTimeInterval = CACurrentMediaTime() + 90.0
     private(set) var permissionRequestCount: Int = 0
+    var isPermissionGuideVisible: Bool = false
 
     var status: InputEngineStatus {
         guard keyboardMonitoringAllowed || isHIDActive || isTapActive else { return .needsPermission }
@@ -230,11 +231,15 @@ final class InputEngine {
 
     private func checkPermissionsTick() {
         let prevStatus = status
+        let wasInputAllowed = inputMonitoringAllowed
+        let wasKeyboardAllowed = keyboardMonitoringAllowed
         refreshPermissions()
-        if !inputMonitoringAllowed && isHIDActive {
+        // Only tear down an already-opened HID/EventTap handle if TCC transitioned from allowed -> revoked
+        // (avoids killing a newly-working handle when SkyLight caches an older preflight false in this PID).
+        if wasInputAllowed && !inputMonitoringAllowed && isHIDActive {
             stopHID()
         }
-        if !keyboardMonitoringAllowed && isTapActive {
+        if wasKeyboardAllowed && !keyboardMonitoringAllowed && isTapActive {
             stopEventTap()
         }
         if let tap = eventTap, !CFMachPortIsValid(tap) {
@@ -254,12 +259,19 @@ final class InputEngine {
         let now = CACurrentMediaTime()
         let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         let inSystemSettings = (frontID == "com.apple.systempreferences" || frontID == "com.apple.Settings")
-        if inSystemSettings && !isTapActive {
-            // Probe listen-only EventTap in case SkyLight cached an earlier preflight false in this PID
-            tryStartEventTap(allowUnpreflightedProbe: true)
+        if inSystemSettings || isPermissionGuideVisible {
+            // Live-probe HID & listen-only EventTap (neither prompts TCC) so dragging KKcat.app into
+            // System Settings activates keyboard capture immediately without needing a manual restart!
+            if !isHIDActive {
+                tryStartHID(allowUnpreflightedProbe: true)
+            }
+            if !isTapActive {
+                tryStartEventTap(allowUnpreflightedProbe: true)
+            }
         }
         let current = status
-        let wantFast = current.needsAttention && (now < fastPollDeadline || inSystemSettings)
+        let wantFast = (current.needsAttention || isPermissionGuideVisible)
+            && (now < fastPollDeadline || inSystemSettings || isPermissionGuideVisible)
         schedulePermissionCheckTimer(fast: wantFast)
         if current != prevStatus {
             notifyStatus()
@@ -282,6 +294,14 @@ final class InputEngine {
         }
     }
 
+    func boostPermissionPolling() {
+        fastPollDeadline = CACurrentMediaTime() + 120.0
+        schedulePermissionCheckTimer(fast: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.checkPermissionsTick()
+        }
+    }
+
     /// Request macOS Input Monitoring permission and open System Settings directly.
     func requestPermissionsAndOpenSettings() {
         permissionRequestCount += 1
@@ -299,16 +319,20 @@ final class InputEngine {
     @discardableResult
     func resetStaleTCCPermission() -> Bool {
         guard let bundleID = Bundle.main.bundleIdentifier else { return false }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-        proc.arguments = ["reset", "ListenEvent", bundleID]
-        do {
-            try proc.run()
-            proc.waitUntilExit()
-            return proc.terminationStatus == 0
-        } catch {
-            return false
+        var ok = true
+        for service in ["ListenEvent", "Accessibility"] {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            proc.arguments = ["reset", service, bundleID]
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+                if proc.terminationStatus != 0 { ok = false }
+            } catch {
+                ok = false
+            }
         }
+        return ok
     }
 
     func openAccessibilitySettings() {
@@ -413,9 +437,9 @@ final class InputEngine {
 
     // MARK: - Layer 1: IOHIDManager (Raw Kernel HID — Best for Games + IME)
 
-    private func tryStartHID() {
+    private func tryStartHID(allowUnpreflightedProbe: Bool = false) {
         guard !isHIDActive else { return }
-        guard inputMonitoringAllowed else { return }
+        guard inputMonitoringAllowed || allowUnpreflightedProbe else { return }
 
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
 
