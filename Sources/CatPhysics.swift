@@ -48,7 +48,6 @@ enum EyeColorTheme: String, CaseIterable {
     case siameseBlue = "暹罗宝石蓝 (暹罗标配)"
     case warmAmber = "琥珀金瞳"
     case iceCyan = "冰晶浅蓝"
-    case softAmber = "柔和琥珀"
     case referenceHazel = "淡金青绿"
 
     static func saved(_ raw: String) -> Self {
@@ -56,6 +55,7 @@ enum EyeColorTheme: String, CaseIterable {
         case "淡金青绿（参考图）": return .referenceHazel
         case "英短祖母绿 (银渐层标配)": return .emeraldSilver
         case "狸花橄榄绿 (狸花标配)": return .oliveMeadow
+        case "柔和琥珀": return .warmAmber
         default: return Self(rawValue: raw) ?? .neonChartreuse
         }
     }
@@ -70,7 +70,6 @@ enum EyeColorTheme: String, CaseIterable {
         case .warmAmber:      return NSColor(calibratedRed: 0.98, green: 0.76, blue: 0.22, alpha: 1.0)
         case .iceCyan:        return NSColor(calibratedRed: 0.45, green: 0.92, blue: 0.96, alpha: 1.0)
         case .referenceHazel: return NSColor(calibratedRed: 218.0/255, green: 178.0/255, blue: 87.0/255, alpha: 1)
-        case .softAmber: return NSColor(calibratedRed: 217.0/255, green: 173.0/255, blue: 85.0/255, alpha: 1)
         }
     }
 
@@ -84,9 +83,14 @@ enum EyeColorTheme: String, CaseIterable {
         case .warmAmber:      return NSColor(calibratedRed: 0.98, green: 0.74, blue: 0.20, alpha: 0.85)
         case .iceCyan:        return NSColor(calibratedRed: 0.42, green: 0.90, blue: 0.98, alpha: 0.85)
         case .referenceHazel: return NSColor(calibratedRed: 218.0/255, green: 178.0/255, blue: 87.0/255, alpha: 0.85)
-        case .softAmber: return NSColor(calibratedRed: 217.0/255, green: 173.0/255, blue: 85.0/255, alpha: 0.85)
         }
     }
+}
+
+enum DuoActivityFrequency: String, CaseIterable {
+    case quiet = "quiet"
+    case normal = "normal"
+    case lively = "lively"
 }
 
 final class CatSettings {
@@ -129,33 +133,22 @@ final class CatSettings {
     var showKeyBadges: Bool {
         didSet { UserDefaults.standard.set(showKeyBadges, forKey: "kkPaw.ShowKeyBadges") }
     }
-    var showMouseBadges: Bool {
-        didSet { UserDefaults.standard.set(showMouseBadges, forKey: "kkPaw.ShowMouseBadges") }
-    }
     var showKeyLegends: Bool {
         didSet { UserDefaults.standard.set(showKeyLegends, forKey: "kkPaw.ShowKeyLegends") }
     }
-    var footEasterEgg: Bool {
-        didSet { UserDefaults.standard.set(footEasterEgg, forKey: "kkPaw.FootEasterEgg") }
-    }
-    var tailEasterEgg: Bool {
-        didSet { UserDefaults.standard.set(tailEasterEgg, forKey: "kkPaw.TailEasterEgg") }
-    }
+    let footEasterEgg: Bool = true
+    let tailEasterEgg: Bool = true
+    let petInteraction: Bool = true
     var keyboardMarquee: Bool {
         didSet { UserDefaults.standard.set(keyboardMarquee, forKey: "kkPaw.KeyboardMarquee") }
     }
     var highFrameRate: Bool {
         didSet { UserDefaults.standard.set(highFrameRate, forKey: "kkPaw.HighFPS") }
     }
-    /// 0 = normal desktop overlay, 1 = OBS transparent window capture, 2 = OBS green screen (#00FF00)
-    var obsCaptureMode: Int {
-        didSet { UserDefaults.standard.set(obsCaptureMode, forKey: "kkPaw.OBSCaptureMode") }
-    }
-    /// When true in OBS mode, hide cat behind desktop/offscreen while OBS still captures live frames
-    var obsHideDesktop: Bool {
-        didSet { UserDefaults.standard.set(obsHideDesktop, forKey: "kkPaw.OBSHideDesktop") }
-    }
-    /// Automatically hide the pet when another app enters fullscreen
+    /// Fixed 0 (desktop overlay); kept read-only for renderer/test compatibility.
+    let obsCaptureMode: Int = 0
+    let obsHideDesktop: Bool = false
+    /// Automatically hide the companion when another app enters fullscreen on the same screen
     var autoHideFullscreen: Bool {
         didSet { UserDefaults.standard.set(autoHideFullscreen, forKey: "kkPaw.AutoHideFullscreen") }
     }
@@ -169,8 +162,17 @@ final class CatSettings {
     var isEnglish: Bool { language == "en" }
     /// Runtime-only interactive resize & flip bounding box (toggled via double-click or menu)
     var isEditMode: Bool = false
-    var petInteraction: Bool {
-        didSet { UserDefaults.standard.set(petInteraction, forKey: "kkPaw.PetInteraction") }
+    var lockPosition: Bool {
+        didSet { UserDefaults.standard.set(lockPosition, forKey: "kkPaw.LockPosition") }
+    }
+    var windowOpacity: Double {
+        didSet {
+            let clamped = min(1.0, max(0.3, windowOpacity))
+            if windowOpacity != clamped {
+                windowOpacity = clamped
+            }
+            UserDefaults.standard.set(windowOpacity, forKey: "kkPaw.WindowOpacity")
+        }
     }
     var fullClickThrough: Bool {
         didSet { UserDefaults.standard.set(fullClickThrough, forKey: "kkPaw.FullClickThrough") }
@@ -199,22 +201,37 @@ final class CatSettings {
     var partnerEyeTheme: EyeColorTheme {
         didSet { UserDefaults.standard.set(partnerEyeTheme.rawValue, forKey: "kkPaw.PartnerEyeTheme") }
     }
+    var duoFrequency: DuoActivityFrequency {
+        didSet { UserDefaults.standard.set(duoFrequency.rawValue, forKey: "kkPaw.DuoFrequency") }
+    }
+    var totalPetCount: Int {
+        didSet { UserDefaults.standard.set(totalPetCount, forKey: "kkPaw.PetCount") }
+    }
+
+    func swapDuoBuddies() {
+        let oldLeftCoat = coatTheme
+        let oldLeftEye = eyeTheme
+        coatTheme = partnerCoatTheme
+        eyeTheme = partnerEyeTheme
+        partnerCoatTheme = oldLeftCoat
+        partnerEyeTheme = oldLeftEye
+    }
 
     private init() {
         let d = UserDefaults.standard
         showKeyBadges = Self.readBool(d, "ShowKeyBadges", default: true)
-        showMouseBadges = Self.readBool(d, "ShowMouseBadges", default: true)
         showKeyLegends = Self.readBool(d, "ShowKeyLegends", default: true)
-        footEasterEgg = Self.readBool(d, "FootEasterEgg", default: true)
-        tailEasterEgg = Self.readBool(d, "TailEasterEgg", default: true)
         keyboardMarquee = Self.readBool(d, "KeyboardMarquee", default: false)
         highFrameRate = Self.readBool(d, "HighFPS", default: true)
-        obsCaptureMode = Self.readInt(d, "OBSCaptureMode", default: 0)
-        obsHideDesktop = Self.readBool(d, "OBSHideDesktop", default: false)
         autoHideFullscreen = Self.readBool(d, "AutoHideFullscreen", default: false)
         flipHorizontal = Self.readBool(d, "FlipHorizontal", default: false)
         language = Self.readString(d, "Language") ?? "zh"
-        petInteraction = Self.readBool(d, "PetInteraction", default: true)
+        lockPosition = Self.readBool(d, "LockPosition", default: false)
+        if let savedOpacity = Self.readDouble(d, "WindowOpacity") {
+            windowOpacity = min(1.0, max(0.3, savedOpacity))
+        } else {
+            windowOpacity = 1.0
+        }
         fullClickThrough = Self.readBool(d, "FullClickThrough", default: false)
         fullScreenOverlay = Self.readBool(d, "FullScreenOverlay", default: true)
         let savedScale = Self.readDouble(d, "Scale") ?? 0
@@ -234,6 +251,13 @@ final class CatSettings {
         } else {
             partnerEyeTheme = .oliveMeadow
         }
+        if let rawFreq = Self.readString(d, "DuoFrequency"),
+           let freq = DuoActivityFrequency(rawValue: rawFreq) {
+            duoFrequency = freq
+        } else {
+            duoFrequency = .normal
+        }
+        totalPetCount = max(0, Self.readInt(d, "PetCount", default: 0))
     }
 }
 
@@ -453,17 +477,7 @@ final class CatPhysics {
     // Petting state
     private(set) var petHeadIntensity: CGFloat = 0  // 0..1 -> happy closed lime lines
     private(set) var petBodyIntensity: CGFloat = 0  // 0..1 -> blissful half-squint
-    private(set) var totalPetSessions: Int = {
-        let d = UserDefaults.standard
-        if let v = d.object(forKey: "kkPaw.PetCount") as? Int { return v }
-        if let v = d.object(forKey: "KKcat.PetCount") as? Int { return v }
-        if let v = d.object(forKey: "KuroCat.PetCount") as? Int { return v }
-        if let legacy = d.persistentDomain(forName: "com.kang.kkcat") {
-            if let v = (legacy["KKcat.PetCount"] as? NSNumber)?.intValue { return v }
-            if let v = (legacy["KuroCat.PetCount"] as? NSNumber)?.intValue { return v }
-        }
-        return 0
-    }()
+    var totalPetSessions: Int { CatSettings.shared.totalPetCount }
     private var petStrokeAccumulator: CGFloat = 0
     private var lastPetTime: CFTimeInterval = 0
     private var isCurrentlyPetting = false
@@ -729,11 +743,10 @@ final class CatPhysics {
         petStrokeAccumulator += delta
         if !isCurrentlyPetting && petStrokeAccumulator > 45 {
             isCurrentlyPetting = true
-            totalPetSessions += 1
-            UserDefaults.standard.set(totalPetSessions, forKey: "kkPaw.PetCount")
+            CatSettings.shared.totalPetCount += 1
         }
 
-        // Gentle nuzzle toward cursor
+        // Gentle nuzzle toward cursor (OverlayWindow already un-flips canvasPoint into local canvas space)
         let dx = (canvasPoint.x - CatPhysics.seatAnchor.x) / 60.0
         headTilt.target = max(-0.18, min(0.18, dx * 0.16))
         headOffsetY.velocity += 18
@@ -769,12 +782,17 @@ final class CatPhysics {
 
     // MARK: - 60 FPS Simulation Step
 
-    func step(dt rawDt: CGFloat, windowFrameInScreen: CGRect, scripted: ScriptedFrameInput? = nil) {
+    func step(
+        dt rawDt: CGFloat,
+        windowFrameInScreen: CGRect,
+        scripted: ScriptedFrameInput? = nil,
+        pollGlobalMouse: Bool = true
+    ) {
         let dt = min(rawDt, 1.0 / 25.0)
         time += dt
 
         let engine = InputEngine.shared
-        if scripted == nil {
+        if scripted == nil && pollGlobalMouse {
             engine.pollMouse(dt: dt)
         }
 
@@ -1026,7 +1044,8 @@ final class CatPhysics {
 
         // Subtle mini-mouse movement driven by global cursor velocity
         if allowMouse {
-            let targetMouseDx = max(-5.5, min(5.5, curMouseVel.dx * 0.0045))
+            let mouseFlipSign: CGFloat = CatSettings.shared.flipHorizontal ? -1.0 : 1.0
+            let targetMouseDx = max(-5.5, min(5.5, curMouseVel.dx * mouseFlipSign * 0.0045))
             let targetMouseDy = max(-4.5, min(4.5, -curMouseVel.dy * 0.0045))
             mouseOffset.target = CGPoint(x: targetMouseDx, y: targetMouseDy)
             mouseOffset.step(dt: dt, stiffness: 120, damping: 16)
@@ -1175,10 +1194,14 @@ final class CatPhysics {
         // Compute normalized vector from cat head to real macOS screen cursor
         let activeCanvasWidth = (duoRole == .solo) ? CatPhysics.soloCanvasSize.width : CatPhysics.duoCanvasSize.width
         let scale = max(0.2, windowFrameInScreen.width / activeCanvasWidth)
-        let headScreenX = windowFrameInScreen.minX + (eyeOriginCanvas.x + worldOffsetX) * scale
+        let isFlipped = CatSettings.shared.flipHorizontal
+        let rawCanvasHeadX = eyeOriginCanvas.x + worldOffsetX
+        let displayedCanvasHeadX = isFlipped ? (activeCanvasWidth - rawCanvasHeadX) : rawCanvasHeadX
+        let headScreenX = windowFrameInScreen.minX + displayedCanvasHeadX * scale
         let headScreenY = windowFrameInScreen.maxY - eyeOriginCanvas.y * scale
         let cursor = curMouseLoc
-        let curDx = (cursor.x - headScreenX) / 290.0
+        let rawCurDx = (cursor.x - headScreenX) / 290.0
+        let curDx = isFlipped ? -rawCurDx : rawCurDx
         let curDy = -(cursor.y - headScreenY) / 260.0
         let curMag = hypot(curDx, curDy)
         let clampedCur = min(1.0, curMag)

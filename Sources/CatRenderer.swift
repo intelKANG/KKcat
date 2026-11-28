@@ -130,7 +130,6 @@ enum CatRenderer {
         case .warmAmber:      return RGBA(0.98, 0.76, 0.22, 1.0)
         case .iceCyan:        return RGBA(0.45, 0.92, 0.96, 1.0)
         case .referenceHazel: return RGBA(218.0 / 255.0, 178.0 / 255.0, 87.0 / 255.0, 1.0)
-        case .softAmber:      return RGBA(217.0 / 255.0, 173.0 / 255.0, 85.0 / 255.0, 1.0)
         }
     }
 
@@ -144,7 +143,6 @@ enum CatRenderer {
         case .warmAmber:      return RGBA(0.98, 0.74, 0.20, 0.85)
         case .iceCyan:        return RGBA(0.42, 0.90, 0.98, 0.85)
         case .referenceHazel: return RGBA(218.0 / 255.0, 178.0 / 255.0, 87.0 / 255.0, 0.85)
-        case .softAmber:      return RGBA(217.0 / 255.0, 173.0 / 255.0, 85.0 / 255.0, 0.85)
         }
     }
 
@@ -435,11 +433,21 @@ enum CatRenderer {
         ]
     }
 
+    static func editScalePillRect(scale: CGFloat) -> CGRect {
+        let size = CatPhysics.activeCanvasSize
+        let scaleStr = String(format: "%.0f%%", scale * 100)
+        let stl = cachedTextLine(scaleStr, styleID: 3)
+        let pillW = max(40, stl.width + 14)
+        let pillH = stl.height + 6
+        return CGRect(x: size.width * 0.5 - pillW * 0.5, y: 298 - pillH * 0.5, width: pillW, height: pillH)
+    }
+
     /// Edit-mode hit test in unflipped active canvas coordinates (360x320 solo, 448x320 duo):
-    /// 0..3 = corner resize handles, 10 = flip button, 11 = done button, 12 = inside edit box, -1 = outside.
+    /// 0..3 = corner resize handles, 10 = flip button, 11 = done button, 13 = scale reset badge, 12 = inside edit box, -1 = outside.
     static func hitTestEditOverlay(point p: CGPoint) -> Int {
         if editFlipButtonRect.insetBy(dx: -2, dy: -2).contains(p) { return 10 }
         if editDoneButtonRect.insetBy(dx: -2, dy: -2).contains(p) { return 11 }
+        if editScalePillRect(scale: CatSettings.shared.scale).insetBy(dx: -4, dy: -4).contains(p) { return 13 }
         for (idx, c) in editCorners.enumerated() {
             if hypot(p.x - c.x, p.y - c.y) <= 18.0 { return idx }
         }
@@ -549,10 +557,6 @@ enum CatRenderer {
         let isDuo = settings.duoMode && partnerPhysics != nil
         let canvasSize = isDuo ? CatPhysics.duoCanvasSize : CatPhysics.soloCanvasSize
 
-        if settings.obsCaptureMode == 2 {
-            ctx.setFillColor(red: 0.0, green: 1.0, blue: 0.0, alpha: 1.0)
-            ctx.fill(CGRect(origin: .zero, size: canvasSize))
-        }
         let flipped = settings.flipHorizontal
         if flipped {
             ctx.saveGState()
@@ -897,12 +901,15 @@ enum CatRenderer {
 
         let scaleStr = String(format: "%.0f%%", scale * 100)
         let stl = cachedTextLine(scaleStr, styleID: 3)
-        let pillW = stl.width + 12
-        let pillH = stl.height + 4
-        let pill = CGRect(x: size.width * 0.5 - pillW * 0.5, y: 298 - pillH * 0.5, width: pillW, height: pillH)
-        ctx.setFillColor(red: 0.12, green: 0.13, blue: 0.16, alpha: 0.82)
-        ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        let pill = editScalePillRect(scale: scale)
+        let pillPath = CGPath(roundedRect: pill, cornerWidth: pill.height * 0.5, cornerHeight: pill.height * 0.5, transform: nil)
+        ctx.setFillColor(red: 0.14, green: 0.15, blue: 0.19, alpha: 0.88)
+        ctx.addPath(pillPath)
         ctx.fillPath()
+        ctx.setStrokeColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.28)
+        ctx.setLineWidth(0.9)
+        ctx.addPath(pillPath)
+        ctx.strokePath()
         drawCenteredTextLine(stl, in: ctx, centerX: pill.midX, centerY: pill.midY)
 
         ctx.restoreGState()

@@ -97,8 +97,6 @@ final class InputEngine {
     var onStatusChanged: ((InputEngineStatus) -> Void)?
     var onActivityWake: (() -> Void)?
 
-    private var lastModifierFlags: CGEventFlags = []
-
     // Cached permission flags refreshed at startup and in the watchdog timer.
     private var inputMonitoringAllowed = false
     private var keyboardMonitoringAllowed = false
@@ -355,12 +353,6 @@ final class InputEngine {
             }
         }
         return ok
-    }
-
-    func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
     }
 
     /// Called from the active render loop to sample global cursor motion (requires zero permissions).
@@ -694,7 +686,6 @@ final class InputEngine {
                 if tapPressedKeys.contains(.leftCommand) { setKeyState(.leftCommand, isDown: false, fromHID: false) }
                 if tapPressedKeys.contains(.rightCommand) { setKeyState(.rightCommand, isDown: false, fromHID: false) }
             }
-            lastModifierFlags = flags
         case .leftMouseDown:
             updateMouseButton(0, isDown: true)
         case .leftMouseUp:

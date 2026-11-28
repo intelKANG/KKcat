@@ -46,7 +46,8 @@ final class DuoEngine {
     private var interactionDuration: CGFloat = 0
     private var instigatorIsLeft: Bool = true
     private var lastInteractionKind: DuoInteractionKind = .none
-    private var nextAutoInteractionTimer: CGFloat = CGFloat.random(in: 18...34)
+    private var lastObservedFrequency: DuoActivityFrequency
+    private var nextAutoInteractionTimer: CGFloat
     private var sparkCooldown: CGFloat = 0
     private var boopHeartSpawned: Bool = false
     private var boopTwitchCount: Int = 0
@@ -57,7 +58,19 @@ final class DuoEngine {
     private var lastKeyDownTime: CFTimeInterval = 0
     private var rapidKeyBurstCount: Int = 0
 
+    private static func randomCooldown(for frequency: DuoActivityFrequency) -> CGFloat {
+        switch frequency {
+        case .quiet:  return CGFloat.random(in: 95.0...150.0)
+        case .normal: return CGFloat.random(in: 35.0...60.0)
+        case .lively: return CGFloat.random(in: 14.0...26.0)
+        }
+    }
+
     init() {
+        let freq = CatSettings.shared.duoFrequency
+        self.lastObservedFrequency = freq
+        self.nextAutoInteractionTimer = Self.randomCooldown(for: freq)
+
         let left = CatPhysics()
         left.duoRole = CatSettings.shared.duoMode ? .left : .solo
         left.phaseOffset = 0
@@ -140,9 +153,24 @@ final class DuoEngine {
     // MARK: - Social Interactions
 
     func triggerRandomInteraction() {
+        triggerInteraction(automatic: false)
+    }
+
+    private func triggerInteraction(automatic: Bool) {
         guard CatSettings.shared.duoMode else { return }
 
-        let allKinds: [DuoInteractionKind] = [.snuggle, .playFight, .boopPlay]
+        let freq = CatSettings.shared.duoFrequency
+        let allKinds: [DuoInteractionKind]
+        if freq == .quiet {
+            // Keep quiet coding peaceful: prefer .snuggle / .boopPlay over .playFight
+            if automatic || Double.random(in: 0..<1) < 0.80 {
+                allKinds = [.snuggle, .boopPlay]
+            } else {
+                allKinds = [.snuggle, .boopPlay, .playFight]
+            }
+        } else {
+            allKinds = [.snuggle, .playFight, .boopPlay]
+        }
         let candidates = allKinds.filter { $0 != lastInteractionKind }
         let chosen = candidates.randomElement() ?? .snuggle
         startInteraction(chosen)
@@ -157,7 +185,9 @@ final class DuoEngine {
         boopHeartSpawned = false
         boopTwitchCount = 0
         instigatorIsLeft = Bool.random()
-        nextAutoInteractionTimer = CGFloat.random(in: 18...34)
+        let freq = CatSettings.shared.duoFrequency
+        lastObservedFrequency = freq
+        nextAutoInteractionTimer = Self.randomCooldown(for: freq)
 
         switch kind {
         case .snuggle:   interactionDuration = 3.8
@@ -204,12 +234,18 @@ final class DuoEngine {
             }
             leftPhysics.duoRole = .solo
             clearDuoOverrides(on: leftPhysics)
-            leftPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen)
+            leftPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen, pollGlobalMouse: true)
             return
         }
 
         leftPhysics.duoRole = .left
         rightPhysics.duoRole = .right
+
+        let currentFreq = CatSettings.shared.duoFrequency
+        if currentFreq != lastObservedFrequency {
+            lastObservedFrequency = currentFreq
+            nextAutoInteractionTimer = Self.randomCooldown(for: currentFreq)
+        }
 
         let engine = InputEngine.shared
         let now = CACurrentMediaTime()
@@ -235,7 +271,7 @@ final class DuoEngine {
                 && rightPhysics.sleepiness < 0.45 {
                 nextAutoInteractionTimer -= dt
                 if nextAutoInteractionTimer <= 0 {
-                    triggerRandomInteraction()
+                    triggerInteraction(automatic: true)
                 }
             }
         }
@@ -264,9 +300,9 @@ final class DuoEngine {
             }
         }
 
-        // Step both buddies' physics
-        leftPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen)
-        rightPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen)
+        // Step both buddies' physics (poll global mouse once on leftPhysics to avoid double velocity decay!)
+        leftPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen, pollGlobalMouse: true)
+        rightPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen, pollGlobalMouse: false)
 
         // Update floating duo hearts & impact starbursts
         for i in duoSparks.indices.reversed() {

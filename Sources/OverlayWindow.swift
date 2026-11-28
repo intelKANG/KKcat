@@ -11,8 +11,8 @@ private struct RenderedPose {
         let partnerEyes: EyeColorTheme
         let showsLegends: Bool
         let size: CGSize
+        let scale: CGFloat
         let flipped: Bool
-        let captureMode: Int
         let showEditControls: Bool
         let englishLabels: Bool
         let showPermissionPill: Bool
@@ -65,8 +65,8 @@ private struct RenderedPose {
             partnerEyes: settings.partnerEyeTheme,
             showsLegends: settings.showKeyLegends,
             size: size,
+            scale: settings.scale,
             flipped: settings.flipHorizontal,
-            captureMode: settings.obsCaptureMode,
             showEditControls: settings.isEditMode,
             englishLabels: settings.isEnglish,
             showPermissionPill: status.needsAttention,
@@ -188,7 +188,7 @@ final class CatCanvasView: NSView {
     private var resizeStartFrame: CGRect = .zero
     private var dragStartScreenPt: CGPoint = .zero
     private var dragStartWindowOrigin: CGPoint = .zero
-    private var isShowingOpenHand = false
+    private var hasCustomCursor = false
     private var lastDrawnPose: RenderedPose?
 
     var isDraggingOrResizing: Bool { isDragging || activeResizeCorner >= 0 }
@@ -276,6 +276,18 @@ final class CatCanvasView: NSView {
         return CGPoint(x: localX, y: localY)
     }
 
+    private func setCustomCursor(_ cursor: NSCursor) {
+        cursor.set()
+        hasCustomCursor = true
+    }
+
+    private func resetCursorIfNeeded() {
+        if hasCustomCursor {
+            NSCursor.arrow.set()
+            hasCustomCursor = false
+        }
+    }
+
     /// Smart click-through & petting stroke check with O(1) early-exit when cursor is outside window.
     func updateHoverAndClickThrough() {
         guard let win = window else { return }
@@ -287,7 +299,7 @@ final class CatCanvasView: NSView {
         let screenPt = NSEvent.mouseLocation
         let winFrame = win.frame
         if !winFrame.contains(screenPt) {
-            if !wasCursorInsideWindow && win.ignoresMouseEvents && !isShowingOpenHand {
+            if !wasCursorInsideWindow && win.ignoresMouseEvents && !hasCustomCursor {
                 return
             }
             wasCursorInsideWindow = false
@@ -313,17 +325,12 @@ final class CatCanvasView: NSView {
         if settings.isEditMode {
             let editHit = CatRenderer.hitTestEditOverlay(point: pt)
             win.ignoresMouseEvents = (editHit < 0)
-            if editHit == 10 || editHit == 11 {
-                NSCursor.pointingHand.set()
-                isShowingOpenHand = false
+            if editHit == 10 || editHit == 11 || editHit == 13 {
+                setCustomCursor(.pointingHand)
             } else if editHit >= 0 && editHit <= 3 {
-                NSCursor.crosshair.set()
-                isShowingOpenHand = false
+                setCustomCursor(.crosshair)
             } else if editHit == 12 {
-                if !isShowingOpenHand {
-                    NSCursor.openHand.set()
-                    isShowingOpenHand = true
-                }
+                setCustomCursor(.openHand)
             } else {
                 resetCursorIfNeeded()
             }
@@ -372,35 +379,29 @@ final class CatCanvasView: NSView {
             lastHoverWasPartner = false
         }
 
-        // Smart Click-Through logic (hold Option ⌥ to temporarily unlock Full Click-Through!)
+        // Smart Click-Through & Lock Position logic (hold Option ⌥ to temporarily unlock!)
         let optionHeld = NSEvent.modifierFlags.contains(.option)
         if settings.fullClickThrough && !optionHeld {
             // Keep permission pill clickable only if permission isn't granted yet
             win.ignoresMouseEvents = (zone != .permissionPill)
-            resetCursorIfNeeded()
+            if zone == .permissionPill {
+                setCustomCursor(.pointingHand)
+            } else {
+                resetCursorIfNeeded()
+            }
         } else {
             let shouldCapture = (zone != .none)
             if win.ignoresMouseEvents == shouldCapture {
                 win.ignoresMouseEvents = !shouldCapture
             }
-            if zone == .head || zone == .body {
-                if !isShowingOpenHand {
-                    NSCursor.openHand.set()
-                    isShowingOpenHand = true
-                }
+            let locked = settings.lockPosition && !optionHeld
+            if zone == .head || (zone == .body && !locked) {
+                setCustomCursor(.openHand)
             } else if zone == .permissionPill {
-                NSCursor.pointingHand.set()
-                isShowingOpenHand = false
+                setCustomCursor(.pointingHand)
             } else {
                 resetCursorIfNeeded()
             }
-        }
-    }
-
-    private func resetCursorIfNeeded() {
-        if isShowingOpenHand {
-            NSCursor.arrow.set()
-            isShowingOpenHand = false
         }
     }
 
@@ -421,6 +422,12 @@ final class CatCanvasView: NSView {
                 }
                 if hit == 11 {
                     settings.isEditMode = false
+                    needsDisplay = true
+                    updateHoverAndClickThrough()
+                    return
+                }
+                if hit == 13 {
+                    (win as? OverlayWindow)?.applyScale(1.0)
                     needsDisplay = true
                     return
                 }
@@ -457,8 +464,14 @@ final class CatCanvasView: NSView {
             if event.clickCount == 2 && (zone == .head || zone == .body || settings.isEditMode) {
                 settings.isEditMode.toggle()
                 needsDisplay = true
+                updateHoverAndClickThrough()
                 return
             }
+        }
+
+        let optionHeld = event.modifierFlags.contains(.option) || NSEvent.modifierFlags.contains(.option)
+        if settings.lockPosition && !settings.isEditMode && !optionHeld {
+            return
         }
 
         isDragging = true
@@ -468,7 +481,7 @@ final class CatCanvasView: NSView {
         if settings.duoMode {
             duoEngine.rightPhysics.setDragging(true, dragDx: 0)
         }
-        NSCursor.closedHand.set()
+        setCustomCursor(.closedHand)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -514,13 +527,14 @@ final class CatCanvasView: NSView {
         if activeResizeCorner >= 0 {
             activeResizeCorner = -1
             OverlayWindow.saveWindowOrigin(win.frame.origin)
+            updateHoverAndClickThrough()
             return
         }
         guard isDragging else { return }
         isDragging = false
         duoEngine.leftPhysics.setDragging(false)
         duoEngine.rightPhysics.setDragging(false)
-        NSCursor.openHand.set()
+        setCustomCursor(.openHand)
         OverlayWindow.saveWindowOrigin(win.frame.origin)
     }
 
@@ -555,6 +569,8 @@ final class OverlayWindow: NSPanel {
             defer: false
         )
 
+        title = "kkPaw"
+        sharingType = .readOnly
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
@@ -565,7 +581,7 @@ final class OverlayWindow: NSPanel {
         ignoresMouseEvents = true
 
         applyWindowLevelAndBehavior()
-        applyOBSMode()
+        applyEffectiveOpacity(hiddenByFullscreen: false)
 
         catView.frame = CGRect(origin: .zero, size: size)
         catView.autoresizingMask = [.width, .height]
@@ -574,27 +590,9 @@ final class OverlayWindow: NSPanel {
         contentView = catView
     }
 
-    func applyOBSMode() {
-        let mode = CatSettings.shared.obsCaptureMode
-        let hideDesktop = (mode > 0 && CatSettings.shared.obsHideDesktop)
-        title = "kkPaw"
-        sharingType = .readOnly
-        if mode == 2 {
-            isOpaque = true
-            backgroundColor = NSColor(calibratedRed: 0.0, green: 1.0, blue: 0.0, alpha: 1.0)
-        } else {
-            isOpaque = false
-            backgroundColor = .clear
-        }
-        if hideDesktop {
-            // Tuck behind desktop/all apps while staying rendered so OBS Window Capture stays live!
-            level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) - 1)
-            collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-            ignoresMouseEvents = true
-        } else {
-            applyWindowLevelAndBehavior()
-        }
-        catView.needsDisplay = true
+    func applyEffectiveOpacity(hiddenByFullscreen: Bool = false) {
+        let clamped = max(0.3, min(1.0, CatSettings.shared.windowOpacity))
+        alphaValue = hiddenByFullscreen ? 0.0 : CGFloat(clamped)
     }
 
     func applyWindowLevelAndBehavior() {
@@ -608,25 +606,30 @@ final class OverlayWindow: NSPanel {
     }
 
     func applyScale(_ newScale: CGFloat) {
-        CatSettings.shared.scale = newScale
+        let clampedScale = max(0.45, min(2.50, newScale))
+        CatSettings.shared.scale = clampedScale
         let oldFrame = frame
         let canvasSize = CatPhysics.activeCanvasSize
         let newSize = CGSize(
-            width: canvasSize.width * newScale,
-            height: canvasSize.height * newScale
+            width: canvasSize.width * clampedScale,
+            height: canvasSize.height * clampedScale
         )
-        // Anchor bottom-center so scaling feels grounded
-        let newOrigin = CGPoint(
+        // Anchor bottom-center so scaling feels grounded, clamped inside active screen
+        var newOrigin = CGPoint(
             x: oldFrame.midX - newSize.width * 0.5,
             y: oldFrame.minY
         )
+        if let vis = (screen ?? Self.screenContainingMouse() ?? NSScreen.main)?.visibleFrame {
+            newOrigin.x = max(vis.minX, min(vis.maxX - newSize.width, newOrigin.x))
+            newOrigin.y = max(vis.minY, min(vis.maxY - newSize.height, newOrigin.y))
+        }
         setFrame(CGRect(origin: newOrigin, size: newSize), display: true)
         catView.needsDisplay = true
         Self.saveWindowOrigin(newOrigin)
     }
 
-    /// Resizes window width around horizontal center (`midX`) when toggling Duo Mode,
-    /// preserving `CatSettings.shared.scale` and clamping cleanly inside the active screen.
+    /// Resizes window width when toggling Duo Mode while preserving right/left margin near screen edges
+    /// (or resizing around `midX` in the middle) and clamping strictly within `screen.visibleFrame`.
     func syncCanvasSizeForDuoMode() {
         let scale = CatSettings.shared.scale
         let canvasSize = CatPhysics.activeCanvasSize
@@ -639,20 +642,47 @@ final class OverlayWindow: NSPanel {
             x: oldFrame.midX - newSize.width * 0.5,
             y: oldFrame.minY
         )
-        if let visible = (screen ?? NSScreen.main)?.visibleFrame {
-            let maxX = max(visible.minX, visible.maxX - newSize.width)
-            let maxY = max(visible.minY, visible.maxY - newSize.height)
-            newOrigin.x = min(max(newOrigin.x, visible.minX), maxX)
-            newOrigin.y = min(max(newOrigin.y, visible.minY), maxY)
+        if let vis = (screen ?? Self.screenContainingMouse() ?? NSScreen.main)?.visibleFrame {
+            let rightMargin = vis.maxX - oldFrame.maxX
+            let leftMargin = oldFrame.minX - vis.minX
+            if rightMargin >= -4 && rightMargin <= 64 && rightMargin <= leftMargin {
+                newOrigin.x = vis.maxX - newSize.width - max(0, rightMargin)
+            } else if leftMargin >= -4 && leftMargin <= 64 {
+                newOrigin.x = vis.minX + max(0, leftMargin)
+            }
+            newOrigin.x = max(vis.minX, min(vis.maxX - newSize.width, newOrigin.x))
+            newOrigin.y = max(vis.minY, min(vis.maxY - newSize.height, newOrigin.y))
         }
         setFrame(CGRect(origin: newOrigin, size: newSize), display: true)
         catView.needsDisplay = true
         Self.saveWindowOrigin(newOrigin)
     }
 
+    /// Ensures at least 60% of the window lies within some connected `NSScreen.visibleFrame`;
+    /// if not (e.g. external monitor unplugged or resolution changed), clamps onto mouse/main screen and saves.
+    func clampToVisibleScreens() {
+        let current = frame
+        if Self.isSufficientlyVisibleOnAnyScreen(current) {
+            return
+        }
+        guard let targetScreen = Self.screenContainingMouse() ?? screen ?? NSScreen.main ?? NSScreen.screens.first else {
+            return
+        }
+        let vis = targetScreen.visibleFrame
+        let clampedOrigin = CGPoint(
+            x: max(vis.minX, min(vis.maxX - current.width, current.origin.x)),
+            y: max(vis.minY, min(vis.maxY - current.height, current.origin.y))
+        )
+        setFrameOrigin(clampedOrigin)
+        catView.needsDisplay = true
+        Self.saveWindowOrigin(clampedOrigin)
+    }
+
     func resetPosition() {
-        let origin = OverlayWindow.defaultOrigin(for: frame.size)
+        let targetScreen = Self.screenContainingMouse() ?? screen ?? NSScreen.main ?? NSScreen.screens.first
+        let origin = Self.defaultOrigin(for: frame.size, on: targetScreen)
         setFrameOrigin(origin)
+        catView.needsDisplay = true
         Self.saveWindowOrigin(origin)
     }
 
@@ -660,6 +690,26 @@ final class OverlayWindow: NSPanel {
         let d = UserDefaults.standard
         d.set(Double(origin.x), forKey: posXKey)
         d.set(Double(origin.y), forKey: posYKey)
+    }
+
+    private static func screenContainingMouse() -> NSScreen? {
+        let mouseLoc = NSEvent.mouseLocation
+        if let exact = NSScreen.screens.first(where: { $0.frame.contains(mouseLoc) }) {
+            return exact
+        }
+        return NSScreen.screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(mouseLoc) })
+    }
+
+    private static func isSufficientlyVisibleOnAnyScreen(_ rect: CGRect) -> Bool {
+        for s in NSScreen.screens {
+            let vis = s.visibleFrame
+            let maxPossibleArea = max(1.0, min(rect.width, vis.width) * min(rect.height, vis.height))
+            let inter = rect.intersection(vis)
+            if !inter.isNull && (inter.width * inter.height) >= maxPossibleArea * 0.60 {
+                return true
+            }
+        }
+        return false
     }
 
     private static func initialOrigin(for size: CGSize) -> CGPoint {
@@ -689,20 +739,22 @@ final class OverlayWindow: NSPanel {
         }
 
         if let saved = savedOrigin {
-            // Ensure saved origin is still on a connected display
             let rect = CGRect(origin: saved, size: size)
-            if NSScreen.screens.contains(where: { $0.frame.intersects(rect) }) {
+            if isSufficientlyVisibleOnAnyScreen(rect) {
                 return saved
             }
         }
         return defaultOrigin(for: size)
     }
 
-    private static func defaultOrigin(for size: CGSize) -> CGPoint {
-        let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+    private static func defaultOrigin(for size: CGSize, on targetScreen: NSScreen? = nil) -> CGPoint {
+        let vis = (targetScreen ?? screenContainingMouse() ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let rawX = vis.maxX - size.width - 28
+        let rawY = vis.minY + 18
         return CGPoint(
-            x: screen.maxX - size.width - 28,
-            y: screen.minY + 18
+            x: max(vis.minX, min(vis.maxX - size.width, rawX)),
+            y: max(vis.minY, min(vis.maxY - size.height, rawY))
         )
     }
 }
