@@ -577,10 +577,10 @@ final class CatPhysics {
 
         if useLeftPaw {
             recentLeftKey = (vk, now)
-            leftPaw.y.velocity -= 180
+            leftPaw.y.velocity -= 58
         } else {
             recentRightKey = (vk, now)
-            rightPaw.y.velocity -= 180
+            rightPaw.y.velocity -= 58
         }
 
         // Expressive micro-reactions

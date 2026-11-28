@@ -69,6 +69,9 @@ enum CatRenderer {
     private static func patterned(_ coat: CatCoatTheme) -> Bool {
         coat == .shorthair || coat == .orangeWhite || coat == .silverShaded || coat == .silverWuhua || coat == .tabbyMittens
     }
+    private static func isCustomHomeCat(_ coat: CatCoatTheme) -> Bool {
+        coat == .silverWuhua || coat == .silverShaded || coat == .tabbyMittens
+    }
     private static func bodyRGBA(_ coat: CatCoatTheme) -> RGBA {
         switch coat {
         case .silverWuhua:  return .hex(0xEBECED)
@@ -253,6 +256,33 @@ enum CatRenderer {
             RGBA.hex(0xF9F8F4).cgColor  // Pure fluffy cream-white lower chest
         ] as CFArray,
         locations: [0.0, 0.42, 1.0]
+    )
+    private static let silverWuhuaLimbGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA.hex(0xF3F2EE, 0.0).cgColor,
+            RGBA.hex(0xF3F2EE, 1.0).cgColor,
+            RGBA.hex(0xFBFBF8, 1.0).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.32, 0.72]
+    )
+    private static let silverShadedLimbGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA.hex(0xD8DCE0, 0.0).cgColor,
+            RGBA.hex(0xD8DCE0, 1.0).cgColor,
+            RGBA.hex(0xD8DCE0, 1.0).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.32, 1.0]
+    )
+    private static let tabbyMittensLimbGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA.hex(0x4E473E, 0.0).cgColor,
+            RGBA.hex(0x4E473E, 1.0).cgColor,
+            RGBA.hex(0x4E473E, 1.0).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.32, 1.0]
     )
     private static let wuhuaIrisGradient: CGGradient? = CGGradient(
         colorsSpace: sharedRGBSpace,
@@ -2600,14 +2630,87 @@ enum CatRenderer {
         let isSiamese = (coat == .siamese)
         let isChubby = (coat == .silverShaded)
         let isSlim = (coat == .tabbyMittens)
+        let isCustomCat = isCustomHomeCat(coat)
         let siameseLift: CGFloat = isSiamese ? -3.0 : 0.0
         let lie = max(0, min(1, physics.lieIntensity.value))
         let lieS = lie * lie * (3.0 - 2.0 * lie)
         // When curling into a cozy sleeping ball, tuck front legs neatly inward underneath the chin (揣手手)!
-        let idleTopY: CGFloat = (isSiamese ? seatY - 31 : seatY - 30) + lieS * 24.0
+        let idleTopY: CGFloat = (isSiamese || isCustomCat ? seatY - 31 : seatY - 30) + lieS * 24.0
         let idleTopX: CGFloat = (isChubby ? 20.5 : (isSlim ? 15.2 : (isSiamese ? 16.5 : 18.0))) - lieS * 5.0
         let idleBotX: CGFloat = (isChubby ? 18.5 : (isSlim ? 14.0 : (isSiamese ? 15.0 : 16.0))) - lieS * 4.5
         let idleBotY: CGFloat = seatY + 12.0 - lieS * 4.0
+
+        if isCustomCat {
+            // Unified continuous arm rendering for custom home cats (.silverWuhua, .silverShaded, .tabbyMittens):
+            // Shoulder stays at natural chest height (seatY - 31) with smooth width & zero idle/typing mode pop!
+            let customStartW: CGFloat = isChubby ? 18.0 : (isSlim ? 15.0 : 16.5)
+            let customEndW: CGFloat = isChubby ? 15.0 : (isSlim ? 12.6 : 14.0)
+            func customShoulder(_ x: CGFloat) -> CGPoint {
+                let sy = physics.bodySquash.value * (1.0 - lieS * 0.42)
+                let sx = (1.0 + (1.0 - physics.bodySquash.value) * 0.55) * (1.0 + lieS * 0.03)
+                let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
+                let baseUp: CGFloat = 31.0 - lieS * 24.0
+                let faceBottom = 126 + physics.headOffsetY.value + physics.headPitch.value * 4.8 + breath * 1.1 + 42
+                return CGPoint(
+                    x: seatX + x * sx * c + baseUp * sy * s,
+                    y: max(seatY + x * sx * s - baseUp * sy * c, faceBottom)
+                )
+            }
+            let leftShoulder = customShoulder(-idleTopX)
+            let rightShoulder = customShoulder(idleTopX)
+
+            let leftActive = lDist >= 6.0 || physics.leftPawOnMouse || physics.leftPawTyping || physics.duoPawOverride.left != nil
+            if lieS < 0.78 || leftActive {
+                let lReach = min(1.0, max(0.0, (lDist - 1.0) / 10.0))
+                let lIdleEnd = CGPoint(x: seatX - idleBotX, y: idleBotY)
+                let lEnd = CGPoint(
+                    x: lIdleEnd.x + (lPos.x - lIdleEnd.x) * lReach,
+                    y: lIdleEnd.y + (lPos.y - lIdleEnd.y) * lReach
+                )
+                let lMid = CGPoint(
+                    x: (leftShoulder.x + lEnd.x) * 0.5 - (physics.leftPawOnMouse ? 8.0 : 4.0) * lReach,
+                    y: (leftShoulder.y + lEnd.y) * 0.5 - 6.0 * lReach
+                )
+                drawLimb(
+                    in: ctx,
+                    start: leftShoulder,
+                    control: lMid,
+                    end: lEnd,
+                    startWidth: customStartW,
+                    endWidth: customEndW,
+                    outlineOnLeftSide: false,
+                    outlineAlpha: 0.78,
+                    coat: coat
+                )
+            }
+
+            let rightActive = rDist >= 6.0 || physics.rightPawTyping || physics.duoPawOverride.right != nil
+            if lieS < 0.78 || rightActive {
+                let rReach = min(1.0, max(0.0, (rDist - 1.0) / 10.0))
+                let rIdleEnd = CGPoint(x: seatX + idleBotX, y: idleBotY)
+                let rEnd = CGPoint(
+                    x: rIdleEnd.x + (rPos.x - rIdleEnd.x) * rReach,
+                    y: rIdleEnd.y + (rPos.y - rIdleEnd.y) * rReach
+                )
+                let rMid = CGPoint(
+                    x: (rightShoulder.x + rEnd.x) * 0.5 + 4.0 * rReach,
+                    y: (rightShoulder.y + rEnd.y) * 0.5 - 6.0 * rReach
+                )
+                drawLimb(
+                    in: ctx,
+                    start: rightShoulder,
+                    control: rMid,
+                    end: rEnd,
+                    startWidth: customStartW,
+                    endWidth: customEndW,
+                    outlineOnLeftSide: true,
+                    outlineAlpha: 0.78,
+                    coat: coat
+                )
+            }
+            return
+        }
+
         let shX: CGFloat = isChubby ? 23.0 : (isSlim ? 16.8 : (isSiamese ? 18.5 : 20.0))
         let limbStartW: CGFloat = isChubby ? 22.0 : (isSlim ? 16.2 : (isSiamese ? 17.0 : 19.0))
         let limbEndW: CGFloat = isChubby ? 15.2 : (isSlim ? 12.2 : (isSiamese ? 12.5 : 13.5))
@@ -2822,16 +2925,20 @@ enum CatRenderer {
             }
             ctx.strokeEllipse(in: pawRect)
         }
-        if coat != .siamese {
-            let useDarkArmSleeve = (coat == .tabbyMittens || coat == .silverShaded || !patterned(coat))
-            (useDarkArmSleeve ? limbRGBA(coat) : pawRGBA(coat)).setFill(in: ctx)
+        if isCustomHomeCat(coat) {
+            // Custom home cats (.silverWuhua, .silverShaded, .tabbyMittens):
+            // Upper arm melts seamlessly from alpha=0 at shoulder into chest fur, keeping stripes & white cuffs crisp below.
+            let customGrad: CGGradient? = (coat == .silverWuhua)
+                ? silverWuhuaLimbGradient
+                : (coat == .silverShaded ? silverShadedLimbGradient : tabbyMittensLimbGradient)
+            ctx.saveGState()
             ctx.addPath(limbPath)
-            ctx.fillPath()
+            ctx.clip()
+            if let grad = customGrad {
+                ctx.drawLinearGradient(grad, start: start, end: end, options: [.drawsAfterEndLocation])
+            }
             if coat == .tabbyMittens {
-                // Tabby arm stripes along the dark sleeve before the white mitten cuff!
-                ctx.saveGState()
-                ctx.addPath(limbPath)
-                ctx.clip()
+                // Tabby arm stripes along the opaque lower-mid sleeve before the white mitten cuff
                 RGBA.hex(0x191816, 0.86).setStroke(in: ctx)
                 ctx.setLineWidth(3.1)
                 for idx in [5, 8] where idx < leftEdge.count {
@@ -2839,31 +2946,56 @@ enum CatRenderer {
                     ctx.addLine(to: rightEdge[idx])
                 }
                 ctx.strokePath()
-                ctx.restoreGState()
             }
+            ctx.restoreGState()
+
+            let cuff = CGMutablePath()
+            let first = Int(CGFloat(steps) * (coat == .tabbyMittens ? 0.65 : 0.72))
+            cuff.move(to: leftEdge[first])
+            for pt in leftEdge.dropFirst(first + 1) { cuff.addLine(to: pt) }
+            for pt in rightEdge.dropFirst(first).reversed() { cuff.addLine(to: pt) }
+            cuff.closeSubpath()
+            pawRGBA(coat).setFill(in: ctx); ctx.addPath(cuff); ctx.fillPath()
+            ctx.fillEllipse(in: pawRect)
+
+            if coat == .silverWuhua {
+                // Subtle soft silver-grey contour around Wuhua's snow-white arm (starting below shoulder fade) & paw
+                RGBA.hex(0x9EA4AE, 0.55).setStroke(in: ctx)
+                ctx.setLineWidth(1.1)
+                ctx.setLineCap(.round)
+                let outerEdge = outlineOnLeftSide ? rightEdge : leftEdge
+                if outerEdge.count > 5 {
+                    ctx.move(to: outerEdge[4])
+                    for idx in 5..<outerEdge.count { ctx.addLine(to: outerEdge[idx]) }
+                    ctx.strokePath()
+                }
+                ctx.strokeEllipse(in: pawRect)
+
+                // Preserve Wuhua's cute mangosteen toe-clefts at all paw positions!
+                RGBA.hex(0x9DA3AC, 0.48).setStroke(in: ctx)
+                ctx.setLineWidth(1.0)
+                ctx.setLineCap(.round)
+                for dx: CGFloat in [-2.3, 2.3] {
+                    ctx.move(to: CGPoint(x: end.x + dx, y: end.y + 0.5))
+                    ctx.addLine(to: CGPoint(x: end.x + dx, y: end.y + 4.5))
+                }
+                ctx.strokePath()
+            }
+        } else if coat != .siamese {
+            let useDarkArmSleeve = (coat == .tabbyMittens || coat == .silverShaded || !patterned(coat))
+            (useDarkArmSleeve ? limbRGBA(coat) : pawRGBA(coat)).setFill(in: ctx)
+            ctx.addPath(limbPath)
+            ctx.fillPath()
             if !patterned(coat) { ctx.fillEllipse(in: pawRect) }
             if patterned(coat) {
                 let cuff = CGMutablePath()
-                let first = Int(CGFloat(steps) * (coat == .tabbyMittens ? 0.65 : 0.72))
+                let first = Int(CGFloat(steps) * 0.72)
                 cuff.move(to: leftEdge[first])
                 for pt in leftEdge.dropFirst(first + 1) { cuff.addLine(to: pt) }
                 for pt in rightEdge.dropFirst(first).reversed() { cuff.addLine(to: pt) }
                 cuff.closeSubpath()
                 pawRGBA(coat).setFill(in: ctx); ctx.addPath(cuff); ctx.fillPath()
                 ctx.fillEllipse(in: pawRect)
-                if coat == .silverWuhua {
-                    // Subtle soft silver-grey contour around Wuhua's snow-white reaching arm & mangosteen paw so it stands out crisply against white keycaps!
-                    RGBA.hex(0x9EA4AE, 0.55).setStroke(in: ctx)
-                    ctx.setLineWidth(1.1)
-                    ctx.setLineCap(.round)
-                    let outerEdge = outlineOnLeftSide ? rightEdge : leftEdge
-                    if outerEdge.count > 4 {
-                        ctx.move(to: outerEdge[3])
-                        for idx in 4..<outerEdge.count { ctx.addLine(to: outerEdge[idx]) }
-                        ctx.strokePath()
-                    }
-                    ctx.strokeEllipse(in: pawRect)
-                }
             }
         } else {
             // Siamese chocolate-dipped socks gradient along the limb!
@@ -2907,7 +3039,7 @@ enum CatRenderer {
             ctx.setLineWidth(1.35)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
-            let startIdx = 2
+            let startIdx = isCustomHomeCat(coat) ? 4 : 2
             let endIdx = Int(CGFloat(highlightEdge.count - 1) * 0.68)
             ctx.move(to: highlightEdge[startIdx])
             for idx in (startIdx + 1)...endIdx {
