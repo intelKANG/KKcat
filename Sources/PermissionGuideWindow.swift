@@ -16,6 +16,7 @@ private final class DraggableAppWellView: NSView, NSDraggingSource {
     private var trackingAreaRef: NSTrackingArea?
 
     var onNudgeBounce: (() -> Void)?
+    var onDropAccepted: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -106,6 +107,8 @@ private final class DraggableAppWellView: NSView, NSDraggingSource {
         frame.contains(point) ? self : nil
     }
 
+    override var mouseDownCanMoveWindow: Bool { false }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
     }
@@ -121,7 +124,7 @@ private final class DraggableAppWellView: NSView, NSDraggingSource {
     override func mouseDragged(with event: NSEvent) {
         guard let startEvent = mouseDownEvent else { return }
         let pt = convert(event.locationInWindow, from: nil)
-        guard hypot(pt.x - mouseDownPoint.x, pt.y - mouseDownPoint.y) >= 2.5 else { return }
+        guard hypot(pt.x - mouseDownPoint.x, pt.y - mouseDownPoint.y) >= 2.0 else { return }
         mouseDownEvent = nil
 
         let bundleURL = Bundle.main.bundleURL.standardizedFileURL as NSURL
@@ -157,6 +160,9 @@ private final class DraggableAppWellView: NSView, NSDraggingSource {
         isPressed = false
         window?.invalidateCursorRects(for: self)
         InputEngine.shared.boostPermissionPolling()
+        if operation != [] {
+            onDropAccepted?()
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -198,7 +204,7 @@ final class PermissionGuideWindow: NSPanel {
     private var dismissGeneration: Int = 0
 
     init() {
-        let panelSize = NSSize(width: 444, height: 88)
+        let panelSize = NSSize(width: 416, height: 82)
         super.init(
             contentRect: NSRect(origin: .zero, size: panelSize),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -211,14 +217,16 @@ final class PermissionGuideWindow: NSPanel {
         hasShadow = true
         isMovableByWindowBackground = true
         hidesOnDeactivate = false
-        level = .statusBar
+        becomesKeyOnlyIfNeeded = true
+        level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
 
         buildUI(size: panelSize)
         refreshCopy()
     }
 
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
 
     private func buildUI(size: NSSize) {
         let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
@@ -236,6 +244,9 @@ final class PermissionGuideWindow: NSPanel {
         dragWell.translatesAutoresizingMaskIntoConstraints = false
         dragWell.onNudgeBounce = { [weak self] in
             self?.animateDragNudge()
+        }
+        dragWell.onDropAccepted = { [weak self] in
+            self?.hideForAuthenticationPrompt()
         }
 
         titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -271,12 +282,12 @@ final class PermissionGuideWindow: NSPanel {
         effect.addSubview(closeButton)
 
         NSLayoutConstraint.activate([
-            dragWell.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 12),
+            dragWell.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 10),
             dragWell.centerYAnchor.constraint(equalTo: effect.centerYAnchor),
-            dragWell.widthAnchor.constraint(equalToConstant: 176),
-            dragWell.heightAnchor.constraint(equalToConstant: 64),
+            dragWell.widthAnchor.constraint(equalToConstant: 166),
+            dragWell.heightAnchor.constraint(equalToConstant: 62),
 
-            rightStack.leadingAnchor.constraint(equalTo: dragWell.trailingAnchor, constant: 12),
+            rightStack.leadingAnchor.constraint(equalTo: dragWell.trailingAnchor, constant: 10),
             rightStack.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
             rightStack.centerYAnchor.constraint(equalTo: effect.centerYAnchor),
 
@@ -354,23 +365,24 @@ final class PermissionGuideWindow: NSPanel {
     }
 
     private func positionBelowSystemSettingsOrBottomCenter(animated: Bool = false) {
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let defaultScreen = NSScreen.main ?? NSScreen.screens.first
+        let defaultVisible = defaultScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = frame.size
         var targetOrigin = CGPoint(
-            x: visible.midX - size.width * 0.5,
-            y: visible.minY + 34
+            x: defaultVisible.midX - size.width * 0.5,
+            y: defaultVisible.minY + 34
         )
 
         if let settingsRect = Self.findSystemSettingsWindowAppKitRect() {
-            let centeredX = max(visible.minX + 16, min(visible.maxX - size.width - 16, settingsRect.midX - size.width * 0.5))
-            let belowY = settingsRect.minY - size.height - 12
-            if belowY >= visible.minY + 10 {
-                targetOrigin = CGPoint(x: centeredX, y: belowY)
-            } else {
-                // Overlap slightly below the bottom rim of System Settings without covering its list rows
-                targetOrigin = CGPoint(x: centeredX, y: max(visible.minY + 14, settingsRect.minY - 22))
-            }
+            let screen = NSScreen.screens.first(where: { $0.frame.intersects(settingsRect) }) ?? defaultScreen
+            let visible = screen?.visibleFrame ?? defaultVisible
+            let rightPaneMinX = settingsRect.minX + 224
+            let rightPaneWidth = max(size.width, settingsRect.width - 224)
+            let rawX = rightPaneMinX + (rightPaneWidth - size.width) * 0.5
+            let targetX = max(visible.minX + 12, min(visible.maxX - size.width - 12, rawX))
+            let rawY = settingsRect.minY + 26
+            let targetY = max(visible.minY + 12, min(visible.maxY - size.height - 12, rawY))
+            targetOrigin = CGPoint(x: targetX, y: targetY)
         }
 
         if animated {
@@ -421,6 +433,13 @@ final class PermissionGuideWindow: NSPanel {
 
     @objc private func resetStaleTapped() {
         onResetStaleCache?()
+    }
+
+    private func hideForAuthenticationPrompt() {
+        dismissGeneration += 1
+        isClosingWithSuccess = false
+        InputEngine.shared.isPermissionGuideVisible = false
+        orderOut(nil)
     }
 
     @objc private func closeTapped() {
