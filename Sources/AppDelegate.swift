@@ -84,12 +84,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         setupWorkspaceObservers()
 
-        // Wire dual-layer InputEngine -> CatPhysics & event-driven scheduler wakeup
+        // Wire dual-layer InputEngine -> DuoEngine & event-driven scheduler wakeup
         let engine = InputEngine.shared
         engine.onKeyDown = { [weak self] key in
             let work = { [weak self] in
                 guard let self else { return }
-                self.overlayWindow.catView.physics.triggerKeyDown(key)
+                self.overlayWindow.catView.duoEngine.routeKeyDown(key)
                 self.wakeRenderLoopIfNeeded(forceActive: true)
             }
             if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
@@ -97,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.onMouseClick = { [weak self] button, isDown in
             let work = { [weak self] in
                 guard let self else { return }
-                self.overlayWindow.catView.physics.triggerMouseClick(button: button, isDown: isDown)
+                self.overlayWindow.catView.duoEngine.routeMouseClick(button: button, isDown: isDown)
                 self.wakeRenderLoopIfNeeded(forceActive: true)
             }
             if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
@@ -405,20 +405,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastRenderStepTime = now
 
         let view = overlayWindow.catView
-        let physics = view.physics
+        let duo = view.duoEngine
+        let physics = duo.leftPhysics
+        let partner = duo.rightPhysics
+        let isDuo = CatSettings.shared.duoMode
         let windowFrame = overlayWindow.frame
-        let wasBlinking = physics.isBlinking
-        let wasYawning = physics.isYawning
+        let wasBlinking = physics.isBlinking || (isDuo && partner.isBlinking)
+        let wasYawning = physics.isYawning || (isDuo && partner.isYawning)
 
         // Sub-step in <= 40ms increments so .idleSlow (125ms) advances real-time sleep/breathing accurately
         let maxStep: CGFloat = 1.0 / 25.0
         if totalDt <= maxStep {
-            physics.step(dt: max(totalDt, 1.0 / 240.0), windowFrameInScreen: windowFrame)
+            duo.step(dt: max(totalDt, 1.0 / 240.0), windowFrameInScreen: windowFrame)
         } else {
             var remaining = totalDt
             while remaining > 0.0001 {
                 let chunk = min(remaining, maxStep)
-                physics.step(dt: chunk, windowFrameInScreen: windowFrame)
+                duo.step(dt: chunk, windowFrameInScreen: windowFrame)
                 remaining -= chunk
             }
         }
@@ -440,10 +443,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let view = overlayWindow.catView
-        let physics = view.physics
+        let duo = view.duoEngine
+        let physics = duo.leftPhysics
+        let partner = duo.rightPhysics
         let input = InputEngine.shared
 
-        if physics.isDeeplySettled && !settings.isEditMode && !view.isDraggingOrResizing && now >= activeHoldUntil {
+        if duo.isDeeplySettled && !settings.isEditMode && !view.isDraggingOrResizing && now >= activeHoldUntil {
             return .paused
         }
 
@@ -451,12 +456,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Promote to full 60 FPS whenever the cursor moves ANYWHERE on screen so 2.5D head/eye tracking is buttery smooth!
         let mouseMoving = (now - input.lastMouseMoveTime) < 0.55
 
+        let partnerActive = settings.duoMode && (
+            !partner.sparkles.isEmpty
+            || partner.petHeadIntensity > 0.02 || partner.petBodyIntensity > 0.02
+            || partner.huntIntensity.value > 0.02 || partner.scruffDrag.value > 0.02
+            || partner.angerIntensity.value > 0.02 || partner.dizzyIntensity.value > 0.02
+            || abs(partner.lieIntensity.value - partner.lieIntensity.target) > 0.04
+            || partner.isYawning
+            || (partner.sleepiness < 0.95 && partner.isBlinking)
+        )
+
         let isActive = now < activeHoldUntil
             || (now - lastDirectInput) < 1.15
             || mouseMoving
             || !input.activeKeys.isEmpty
             || input.leftMouseDown || input.rightMouseDown || input.otherMouseDown
             || view.isDraggingOrResizing
+            || duo.isInteractionActive
+            || partnerActive
             || physics.isMarqueeAnimating
             || !physics.keyGlow.isEmpty || !physics.floatingKeycaps.isEmpty || !physics.sparkles.isEmpty
             || physics.petHeadIntensity > 0.02 || physics.petBodyIntensity > 0.02
@@ -541,22 +558,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        for coat in featuredCoats {
-            let item = NSMenuItem(title: coatTitle(coat), action: #selector(selectCoatTheme(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = coat.rawValue
-            item.state = settings.coatTheme == coat ? .on : .off
-            coatMenu.addItem(item)
+        func populateCoatItems(into targetMenu: NSMenu, selected: CatCoatTheme, action: Selector) {
+            for coat in featuredCoats {
+                let item = NSMenuItem(title: coatTitle(coat), action: action, keyEquivalent: "")
+                item.target = self
+                item.representedObject = coat.rawValue
+                item.state = selected == coat ? .on : .off
+                targetMenu.addItem(item)
+            }
+            targetMenu.addItem(.separator())
+            for coat in classicCoats {
+                let item = NSMenuItem(title: coatTitle(coat), action: action, keyEquivalent: "")
+                item.target = self
+                item.representedObject = coat.rawValue
+                item.state = selected == coat ? .on : .off
+                targetMenu.addItem(item)
+            }
         }
+
+        let duoToggleItem = NSMenuItem(
+            title: tr("搭档模式（两位贴贴合拍）", "Duo Mode (Snuggle & Co-Type)"),
+            action: #selector(toggleDuoMode),
+            keyEquivalent: ""
+        )
+        duoToggleItem.target = self
+        duoToggleItem.state = settings.duoMode ? .on : .off
+        coatMenu.addItem(duoToggleItem)
         coatMenu.addItem(.separator())
-        for coat in classicCoats {
-            let item = NSMenuItem(title: coatTitle(coat), action: #selector(selectCoatTheme(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = coat.rawValue
-            item.state = settings.coatTheme == coat ? .on : .off
-            coatMenu.addItem(item)
+
+        if !settings.duoMode {
+            populateCoatItems(into: coatMenu, selected: settings.coatTheme, action: #selector(selectCoatTheme(_:)))
+        } else {
+            let leftMenu = NSMenu()
+            populateCoatItems(into: leftMenu, selected: settings.coatTheme, action: #selector(selectCoatTheme(_:)))
+            let leftParent = NSMenuItem(title: tr("左伙伴", "Left Buddy"), action: nil, keyEquivalent: "")
+            leftParent.submenu = leftMenu
+            coatMenu.addItem(leftParent)
+
+            let rightMenu = NSMenu()
+            populateCoatItems(into: rightMenu, selected: settings.partnerCoatTheme, action: #selector(selectPartnerCoatTheme(_:)))
+            let rightParent = NSMenuItem(title: tr("右伙伴", "Right Buddy"), action: nil, keyEquivalent: "")
+            rightParent.submenu = rightMenu
+            coatMenu.addItem(rightParent)
+
+            coatMenu.addItem(.separator())
+
+            let interactItem = NSMenuItem(
+                title: tr("逗它们玩耍 / 打闹 ✨", "Play / Tussle Now ✨"),
+                action: #selector(triggerDuoInteractionNow),
+                keyEquivalent: ""
+            )
+            interactItem.target = self
+            coatMenu.addItem(interactItem)
         }
-        let coatParent = NSMenuItem(title: tr("选择伙伴 🐾", "Choose Pet 🐾"), action: nil, keyEquivalent: "")
+
+        let coatParent = NSMenuItem(title: tr("选择伙伴 🐾", "Buddies 🐾"), action: nil, keyEquivalent: "")
         coatParent.submenu = coatMenu
         menu.addItem(coatParent)
 
@@ -1052,26 +1108,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wakeRenderLoopIfNeeded(forceActive: true)
     }
 
+    @objc private func toggleDuoMode() {
+        CatSettings.shared.duoMode.toggle()
+        overlayWindow.syncCanvasSizeForDuoMode()
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+        if CatSettings.shared.duoMode {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self, CatSettings.shared.duoMode else { return }
+                self.overlayWindow.catView.duoEngine.triggerRandomInteraction()
+                self.overlayWindow.catView.needsDisplay = true
+                self.wakeRenderLoopIfNeeded(forceActive: true)
+            }
+        }
+    }
+
+    @objc private func triggerDuoInteractionNow() {
+        guard CatSettings.shared.duoMode else { return }
+        overlayWindow.catView.duoEngine.triggerRandomInteraction()
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
     @objc private func selectCoatTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let coat = CatCoatTheme(rawValue: raw) else { return }
         CatSettings.shared.coatTheme = coat
-        switch coat {
-        case .silverWuhua:
-            CatSettings.shared.eyeTheme = .wuhuaEmerald
-        case .silverShaded:
-            CatSettings.shared.eyeTheme = .emeraldSilver
-        case .tabbyMittens:
-            CatSettings.shared.eyeTheme = .oliveMeadow
-        case .classicBlack:
-            CatSettings.shared.eyeTheme = .neonChartreuse
-        case .siamese:
-            CatSettings.shared.eyeTheme = .siameseBlue
-        case .shorthair:
-            CatSettings.shared.eyeTheme = .referenceHazel
-        case .orangeWhite:
-            CatSettings.shared.eyeTheme = .warmAmber
-        }
+        CatSettings.shared.eyeTheme = coat.defaultEyeTheme
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func selectPartnerCoatTheme(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let coat = CatCoatTheme(rawValue: raw) else { return }
+        CatSettings.shared.partnerCoatTheme = coat
+        CatSettings.shared.partnerEyeTheme = coat.defaultEyeTheme
         overlayWindow.catView.needsDisplay = true
         wakeRenderLoopIfNeeded(forceActive: true)
     }
@@ -1104,7 +1176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self else { return }
                 let now = CACurrentMediaTime()
                 self.lastDemoKeyTime = now
-                self.overlayWindow.catView.physics.triggerKeyDown(k, at: now)
+                self.overlayWindow.catView.duoEngine.routeKeyDown(k, at: now)
                 self.wakeRenderLoopIfNeeded(forceActive: true)
             }
         }

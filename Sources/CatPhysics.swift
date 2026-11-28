@@ -26,6 +26,18 @@ enum CatCoatTheme: String, CaseIterable {
         default: return Self(rawValue: raw) ?? .classicBlack
         }
     }
+
+    var defaultEyeTheme: EyeColorTheme {
+        switch self {
+        case .silverWuhua:  return .wuhuaEmerald
+        case .silverShaded: return .emeraldSilver
+        case .tabbyMittens: return .oliveMeadow
+        case .classicBlack: return .neonChartreuse
+        case .siamese:      return .siameseBlue
+        case .shorthair:    return .referenceHazel
+        case .orangeWhite:  return .warmAmber
+        }
+    }
 }
 
 enum EyeColorTheme: String, CaseIterable {
@@ -178,6 +190,15 @@ final class CatSettings {
     var eyeTheme: EyeColorTheme {
         didSet { UserDefaults.standard.set(eyeTheme.rawValue, forKey: "kkPaw.EyeTheme") }
     }
+    var duoMode: Bool {
+        didSet { UserDefaults.standard.set(duoMode, forKey: "kkPaw.DuoMode") }
+    }
+    var partnerCoatTheme: CatCoatTheme {
+        didSet { UserDefaults.standard.set(partnerCoatTheme.rawValue, forKey: "kkPaw.PartnerCoatTheme") }
+    }
+    var partnerEyeTheme: EyeColorTheme {
+        didSet { UserDefaults.standard.set(partnerEyeTheme.rawValue, forKey: "kkPaw.PartnerEyeTheme") }
+    }
 
     private init() {
         let d = UserDefaults.standard
@@ -202,6 +223,17 @@ final class CatSettings {
         keyboardTheme = KeyboardTheme(rawValue: Self.readString(d, "KeyboardTheme") ?? "") ?? .classicMilk
         let savedEye = Self.readString(d, "EyeTheme") ?? ""
         eyeTheme = EyeColorTheme.saved(savedEye)
+        duoMode = Self.readBool(d, "DuoMode", default: false)
+        if let rawPartnerCoat = Self.readString(d, "PartnerCoatTheme"), !rawPartnerCoat.isEmpty {
+            partnerCoatTheme = CatCoatTheme.saved(rawPartnerCoat)
+        } else {
+            partnerCoatTheme = .tabbyMittens
+        }
+        if let rawPartnerEye = Self.readString(d, "PartnerEyeTheme"), !rawPartnerEye.isEmpty {
+            partnerEyeTheme = EyeColorTheme.saved(rawPartnerEye)
+        } else {
+            partnerEyeTheme = .oliveMeadow
+        }
     }
 }
 
@@ -293,6 +325,59 @@ struct ScriptedFrameInput {
 final class CatPhysics {
     // Logical canvas dimensions
     static let canvasSize = CGSize(width: 360, height: 320)
+    static let soloCanvasSize = CGSize(width: 360, height: 320)
+    static let duoCanvasSize = CGSize(width: 448, height: 320)
+    static var activeCanvasSize: CGSize { CatSettings.shared.duoMode ? duoCanvasSize : soloCanvasSize }
+
+    enum DuoRole {
+        case solo, left, right
+    }
+
+    var duoRole: DuoRole = .solo
+    var mirrorTail: Bool { duoRole == .left }
+    var phaseOffset: CGFloat = 0 {
+        didSet {
+            if abs(phaseOffset - oldValue) > 0.001 {
+                tailPhase += (phaseOffset - oldValue)
+                nextBlinkTime = max(0.8, 3.2 + phaseOffset * 0.7)
+            }
+        }
+    }
+
+    // Duo-mode social interaction overrides (driven by DuoEngine)
+    var duoPawOverride: (left: CGPoint?, right: CGPoint?) = (nil, nil)
+    var duoBodyShiftOffset: CGFloat = 0
+    var duoHeadYawOverride: CGFloat? = nil
+    var duoHeadTiltOverride: CGFloat? = nil
+    var duoEarFoldBoost: CGFloat = 0
+    var duoAngerBoost: CGFloat = 0
+    var duoHuntBoost: CGFloat = 0
+    var duoSnuggleSquint: CGFloat = 0
+    /// In duo mode, indicates whether `.space` is currently assigned to this buddy.
+    var duoAssignedSpace: Bool = false
+
+    /// Horizontal offset from this buddy's local coordinate frame to the shared keyboard/mouse frame.
+    var localKeyOffsetX: CGFloat {
+        switch duoRole {
+        case .solo:  return 0
+        case .left:  return 40.0
+        case .right: return -40.0
+        }
+    }
+
+    /// Horizontal offset of this buddy's local coordinate frame inside the world canvas.
+    var worldOffsetX: CGFloat {
+        switch duoRole {
+        case .solo:  return 0
+        case .left:  return 4.0
+        case .right: return 84.0
+        }
+    }
+
+    private func localKeyboardPoint(for key: PhysicalKey) -> CGPoint {
+        let pt = KeyboardLayout.canvasPoint(for: key)
+        return CGPoint(x: pt.x + localKeyOffsetX, y: pt.y)
+    }
 
     // Rest positions
     static let seatAnchor = CGPoint(x: 184, y: 226)
@@ -402,14 +487,15 @@ final class CatPhysics {
     // Computed eye closure (0 = wide open, 0.55 = half squint, 1 = fully closed)
     var effectiveEyeClosure: CGFloat {
         let petClose = max(petHeadIntensity * 1.0, petBodyIntensity * 0.62)
+        let snuggleClose = duoSnuggleSquint * 0.96
         let sleepClose = max(sleepiness * 0.92, yawnAmount * 0.96)
-        return min(1.0, max(blinkProgress, max(petClose, sleepClose)))
+        return min(1.0, max(blinkProgress, max(petClose, max(snuggleClose, sleepClose))))
     }
 
     var breathingOffset: CGFloat {
         if sleepiness >= 0.98 { return 0 }
         let damp = 1.0 - min(1.0, max(0.0, (sleepiness - 0.83) / 0.15))
-        return sin(time * 2.1) * 1.6 * damp
+        return sin(time * 2.1 + phaseOffset) * 1.6 * damp
     }
 
     /// Auto-pause keyboard marquee once sleepy/idle so it never burns CPU unattended.
@@ -424,39 +510,74 @@ final class CatPhysics {
             && !isBlinking && !isYawning && petHeadIntensity <= 0.01 && petBodyIntensity <= 0.01
             && huntIntensity.value <= 0.01 && scruffDrag.value <= 0.01
             && angerIntensity.value <= 0.01 && dizzyIntensity.value <= 0.01
+            && duoSnuggleSquint <= 0.01 && duoHuntBoost <= 0.01 && duoAngerBoost <= 0.01
+            && duoPawOverride.left == nil && duoPawOverride.right == nil
             && sleepiness >= 0.98 && lieIntensity.value >= 0.98
     }
 
     /// True when eyes should draw the signature glowing lime horizontal closed-eye lines
     var isHappyClosedEyes: Bool {
-        petHeadIntensity > 0.45
+        petHeadIntensity > 0.45 || duoSnuggleSquint > 0.55
     }
 
     var isBlissfulSquint: Bool {
-        petBodyIntensity > 0.35 && !isHappyClosedEyes
+        (petBodyIntensity > 0.35 || duoSnuggleSquint > 0.25) && !isHappyClosedEyes
     }
 
     // MARK: - Input Hooks
 
-    func triggerKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil) {
+    /// Gently wakes this buddy from sleep (used in duo mode when partner interacts or mouse clicks).
+    func wakeGently() {
+        if sleepiness > 0.15 {
+            earTwitch.velocity += (duoRole == .right ? 2.4 : -2.4)
+        }
+        sleepiness = 0
+        isYawning = false
+        hasYawnedThisIdle = false
+    }
+
+    /// Records keycap glow and floating keycap badge on the primary keyboard canvas without triggering this buddy's paws.
+    func recordExternalKeyGlowAndBadge(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
+        let vk = key.visualKey
+        keyGlow[vk] = 1.0
+        if CatSettings.shared.showKeyBadges {
+            let rawPt = KeyboardLayout.canvasPoint(for: vk)
+            spawnFloatingKeycap(label: key.badgeLabel, near: rawPt, now: now)
+        }
+    }
+
+    func triggerKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil, spawnBadge: Bool = true) {
         let now = timestamp ?? CACurrentMediaTime()
         let vk = key.visualKey
         keyGlow[vk] = 1.0
 
-        let pt = KeyboardLayout.canvasPoint(for: vk)
-        lastTypedPoint = pt
+        let rawPt = KeyboardLayout.canvasPoint(for: vk)
+        let localPt = localKeyboardPoint(for: vk)
+        lastTypedPoint = localPt
 
         // Snap memory to the appropriate paw with lively bounce velocity
-        let active = InputEngine.shared.activeKeys
-        let leftHeld = active.contains { $0.prefersLeftPaw }
-        let rightHeld = active.contains { !$0.prefersLeftPaw }
+        let useLeftPaw: Bool
+        if duoRole == .solo {
+            let active = InputEngine.shared.activeKeys
+            let leftHeld = active.contains { $0.prefersLeftPaw }
+            let rightHeld = active.contains { !$0.prefersLeftPaw }
+            if key.prefersLeftPaw {
+                useLeftPaw = true
+            } else if !rightHeld || !leftHeld {
+                useLeftPaw = false
+            } else {
+                useLeftPaw = false
+            }
+        } else if duoRole == .left {
+            useLeftPaw = !leftPawOnMouse && localPt.x < CatPhysics.seatAnchor.x
+        } else {
+            useLeftPaw = localPt.x < CatPhysics.seatAnchor.x
+        }
 
-        if key.prefersLeftPaw {
+        if useLeftPaw {
             recentLeftKey = (vk, now)
             leftPaw.y.velocity -= 180
-        } else if !rightHeld || !leftHeld {
-            recentRightKey = (vk, now)
-            rightPaw.y.velocity -= 180
         } else {
             recentRightKey = (vk, now)
             rightPaw.y.velocity -= 180
@@ -464,16 +585,16 @@ final class CatPhysics {
 
         // Expressive micro-reactions
         bodySquash.velocity -= 1.3
-        earTwitch.velocity += (key.prefersLeftPaw ? -3.8 : 3.8)
-        headTilt.velocity += (key.prefersLeftPaw ? -1.4 : 1.4)
+        earTwitch.velocity += (useLeftPaw ? -3.8 : 3.8)
+        headTilt.velocity += (useLeftPaw ? -1.4 : 1.4)
         pupilScale.target = 1.16
 
         // Wake up immediately
         sleepiness = 0
 
-        // Spawn floating keycap badge
-        if CatSettings.shared.showKeyBadges {
-            spawnFloatingKeycap(label: key.badgeLabel, near: pt, now: now)
+        // Spawn floating keycap badge (in shared keyboard coordinates)
+        if spawnBadge && CatSettings.shared.showKeyBadges {
+            spawnFloatingKeycap(label: key.badgeLabel, near: rawPt, now: now)
         }
     }
 
@@ -534,10 +655,16 @@ final class CatPhysics {
         let fy = tailFlick.point.y
         let curl = tailCurl.value
 
-        let root = CGPoint(x: seatX + 34, y: seatY - 6)
-        let c1 = CGPoint(x: seatX + 64 + fx * 0.25, y: seatY + 2 + wag1 * 0.35 + huntDrop * 0.4 + fy * 0.22 + curl * 0.35)
-        let c2 = CGPoint(x: seatX + 66 + wag2 * 0.4 + fx * 0.65 - curl * 0.45, y: seatY - 26 + wag1 * 0.7 + huntDrop + fy * 0.60 - curl * 0.55)
-        let tip = CGPoint(x: seatX + 91 + wag2 * 0.5 + fx, y: seatY - 30 + wag1 * 0.85 + huntDrop + fy)
+        var root = CGPoint(x: seatX + 34, y: seatY - 6)
+        var c1 = CGPoint(x: seatX + 64 + fx * 0.25, y: seatY + 2 + wag1 * 0.35 + huntDrop * 0.4 + fy * 0.22 + curl * 0.35)
+        var c2 = CGPoint(x: seatX + 66 + wag2 * 0.4 + fx * 0.65 - curl * 0.45, y: seatY - 26 + wag1 * 0.7 + huntDrop + fy * 0.60 - curl * 0.55)
+        var tip = CGPoint(x: seatX + 91 + wag2 * 0.5 + fx, y: seatY - 30 + wag1 * 0.85 + huntDrop + fy)
+        if mirrorTail {
+            root.x = 2 * seatX - root.x
+            c1.x = 2 * seatX - c1.x
+            c2.x = 2 * seatX - c2.x
+            tip.x = 2 * seatX - tip.x
+        }
 
         var bestDist: CGFloat = .greatestFiniteMagnitude
         var bestPt = tip
@@ -565,12 +692,13 @@ final class CatPhysics {
                 ax /= len
                 ay /= len
             }
-            let targetX = max(-24.0, min(36.0, ax * 32.0 + (ax >= 0 ? 6.0 : -4.0)))
+            let flickSign: CGFloat = mirrorTail ? -1.0 : 1.0
+            let targetX = max(-24.0, min(36.0, (ax * flickSign) * 32.0 + ((ax * flickSign) >= 0 ? 6.0 : -4.0)))
             let targetY = max(-44.0, min(38.0, ay * 40.0 + (ay < 0 ? -8.0 : 6.0)))
             tailFlick.target = CGPoint(x: targetX, y: targetY)
             tailCurl.target = ay >= 0 ? -18.0 : 20.0
             if tailFlickCooldown <= 0 {
-                tailFlick.x.velocity += ax * 240.0
+                tailFlick.x.velocity += (ax * flickSign) * 240.0
                 tailFlick.y.velocity += ay * 280.0
                 tailCurl.velocity += (ay >= 0 ? -150.0 : 170.0)
                 earTwitch.velocity += 1.4
@@ -750,6 +878,9 @@ final class CatPhysics {
             // Calm down quickly once cursor stops darting
             huntIntensity.target = max(0.0, huntIntensity.target - dt * 1.15)
         }
+        if duoHuntBoost > 0 {
+            huntIntensity.target = max(huntIntensity.target, min(1.0, duoHuntBoost))
+        }
         huntIntensity.step(dt: dt, stiffness: 85, damping: 16)
         let hunt = max(0, min(1, huntIntensity.value))
 
@@ -793,50 +924,95 @@ final class CatPhysics {
         let lie = max(0, min(1, lieIntensity.value))
 
         let kpm = CGFloat(engine.currentKPM)
-        angerIntensity.target = (!isScruffDragging && dizzyTimer <= 0 && kpm >= 240)
+        let baseAnger: CGFloat = (!isScruffDragging && dizzyTimer <= 0 && kpm >= 240)
             ? min(1.0, (kpm - 240.0) / 140.0) : 0.0
+        angerIntensity.target = min(1.0, max(baseAnger, duoAngerBoost))
         angerIntensity.step(dt: dt, stiffness: 70, damping: 14)
         let anger = max(0, min(1, angerIntensity.value))
 
         // 3. Determine limb targets (Left Paw, Right Paw, 3rd-Key Hind Foot!)
         let tapHoldWindow: CFTimeInterval = 0.14
-        let mouseRecent = (now - curLastMouseMove < 2.2) || curLeftMouse || curRightMouse
-        let mouseActivelyUsed = (now - curLastMouseMove < 0.75) || curLeftMouse || curRightMouse
+        let allowMouse = (duoRole != .right)
+        let mouseRecent = allowMouse && ((now - curLastMouseMove < 2.2) || curLeftMouse || curRightMouse)
+        let mouseActivelyUsed = allowMouse && ((now - curLastMouseMove < 0.75) || curLeftMouse || curRightMouse)
 
-        // Partition active keys
-        var leftCandidates: [PhysicalKey] = []
-        var rightCandidates: [PhysicalKey] = []
-        for k in orderedKeys {
-            if k.prefersLeftPaw { leftCandidates.append(k) }
-            else { rightCandidates.append(k) }
-        }
-
-        var leftKey: PhysicalKey? = leftCandidates.last
-        var rightKey: PhysicalKey? = rightCandidates.last
+        var leftKey: PhysicalKey? = nil
+        var rightKey: PhysicalKey? = nil
         var footKey: PhysicalKey? = nil
+        let roleKeys: [PhysicalKey]
 
-        // If 2+ keys are pressed on the same side, let the free paw help —
-        // UNLESS viewer-left paw (cat's right hand) is actively driving the mouse!
-        if leftKey == nil && rightCandidates.count >= 2 && !mouseActivelyUsed {
-            let sorted = rightCandidates.sorted {
-                KeyboardLayout.canvasPoint(for: $0).x < KeyboardLayout.canvasPoint(for: $1).x
+        if duoRole == .solo {
+            roleKeys = orderedKeys
+            // Partition active keys
+            var leftCandidates: [PhysicalKey] = []
+            var rightCandidates: [PhysicalKey] = []
+            for k in orderedKeys {
+                if k.prefersLeftPaw { leftCandidates.append(k) }
+                else { rightCandidates.append(k) }
             }
-            leftKey = sorted.first
-            rightKey = sorted.last
-        } else if rightKey == nil && leftCandidates.count >= 2 {
-            let sorted = leftCandidates.sorted {
-                KeyboardLayout.canvasPoint(for: $0).x < KeyboardLayout.canvasPoint(for: $1).x
-            }
-            leftKey = sorted.first
-            rightKey = sorted.last
-        }
 
-        // 3+ simultaneous keys (or 2+ keys while other hand is busy on the mouse!) -> HIND FOOT EASTER EGG!!
-        if CatSettings.shared.footEasterEgg {
-            if orderedKeys.count >= 3 {
-                footKey = orderedKeys.first { $0 != leftKey && $0 != rightKey }
-            } else if mouseActivelyUsed && leftKey == nil && rightCandidates.count >= 2 {
-                footKey = rightCandidates.first { $0 != rightKey }
+            leftKey = leftCandidates.last
+            rightKey = rightCandidates.last
+
+            // If 2+ keys are pressed on the same side, let the free paw help —
+            // UNLESS viewer-left paw (cat's right hand) is actively driving the mouse!
+            if leftKey == nil && rightCandidates.count >= 2 && !mouseActivelyUsed {
+                let sorted = rightCandidates.sorted {
+                    KeyboardLayout.canvasPoint(for: $0).x < KeyboardLayout.canvasPoint(for: $1).x
+                }
+                leftKey = sorted.first
+                rightKey = sorted.last
+            } else if rightKey == nil && leftCandidates.count >= 2 {
+                let sorted = leftCandidates.sorted {
+                    KeyboardLayout.canvasPoint(for: $0).x < KeyboardLayout.canvasPoint(for: $1).x
+                }
+                leftKey = sorted.first
+                rightKey = sorted.last
+            }
+
+            // 3+ simultaneous keys (or 2+ keys while other hand is busy on the mouse!) -> HIND FOOT EASTER EGG!!
+            if CatSettings.shared.footEasterEgg {
+                if orderedKeys.count >= 3 {
+                    footKey = orderedKeys.first { $0 != leftKey && $0 != rightKey }
+                } else if mouseActivelyUsed && leftKey == nil && rightCandidates.count >= 2 {
+                    footKey = rightCandidates.first { $0 != rightKey }
+                }
+            }
+        } else {
+            // Duo mode: Left Buddy handles prefersLeftPaw (and assigned .space) + mouse;
+            // Right Buddy handles !prefersLeftPaw (and assigned .space), NEVER grabs mouse.
+            roleKeys = orderedKeys.filter { k in
+                if k.visualKey == .space {
+                    return duoAssignedSpace
+                }
+                return duoRole == .left ? k.prefersLeftPaw : !k.prefersLeftPaw
+            }
+
+            if roleKeys.count == 1, let only = roleKeys.first {
+                let pt = localKeyboardPoint(for: only)
+                if pt.x < CatPhysics.seatAnchor.x && !mouseActivelyUsed {
+                    leftKey = only
+                } else {
+                    rightKey = only
+                }
+            } else if roleKeys.count >= 2 {
+                let sorted = roleKeys.sorted {
+                    localKeyboardPoint(for: $0).x < localKeyboardPoint(for: $1).x
+                }
+                if mouseActivelyUsed {
+                    rightKey = sorted.last
+                } else {
+                    leftKey = sorted.first
+                    rightKey = sorted.last
+                }
+            }
+
+            if CatSettings.shared.footEasterEgg {
+                if roleKeys.count >= 3 {
+                    footKey = roleKeys.first { $0 != leftKey && $0 != rightKey }
+                } else if mouseActivelyUsed && leftKey == nil && roleKeys.count >= 2 {
+                    footKey = roleKeys.first { $0 != rightKey }
+                }
             }
         }
 
@@ -849,21 +1025,34 @@ final class CatPhysics {
         }
 
         // Subtle mini-mouse movement driven by global cursor velocity
-        let targetMouseDx = max(-5.5, min(5.5, curMouseVel.dx * 0.0045))
-        let targetMouseDy = max(-4.5, min(4.5, -curMouseVel.dy * 0.0045))
-        mouseOffset.target = CGPoint(x: targetMouseDx, y: targetMouseDy)
-        mouseOffset.step(dt: dt, stiffness: 120, damping: 16)
-        mousePressLeft.step(dt: dt, stiffness: 400, damping: 24)
-        mousePressRight.step(dt: dt, stiffness: 400, damping: 24)
+        if allowMouse {
+            let targetMouseDx = max(-5.5, min(5.5, curMouseVel.dx * 0.0045))
+            let targetMouseDy = max(-4.5, min(4.5, -curMouseVel.dy * 0.0045))
+            mouseOffset.target = CGPoint(x: targetMouseDx, y: targetMouseDy)
+            mouseOffset.step(dt: dt, stiffness: 120, damping: 16)
+            mousePressLeft.step(dt: dt, stiffness: 400, damping: 24)
+            mousePressRight.step(dt: dt, stiffness: 400, damping: 24)
+        } else {
+            mouseOffset.target = .zero
+            mousePressLeft.target = 0
+            mousePressRight.target = 0
+            mouseOffset.step(dt: dt, stiffness: 120, damping: 16)
+            mousePressLeft.step(dt: dt, stiffness: 400, damping: 24)
+            mousePressRight.step(dt: dt, stiffness: 400, damping: 24)
+        }
 
         let liveMouseCenter = CGPoint(
-            x: CatPhysics.mouseBaseCenter.x + mouseOffset.point.x,
+            x: CatPhysics.mouseBaseCenter.x + localKeyOffsetX + mouseOffset.point.x,
             y: CatPhysics.mouseBaseCenter.y + mouseOffset.point.y
         )
 
-        // Left paw target (dangles limply during scruff pickup / sprawls when dizzy / tucks when lying)
+        // Left paw target (dangles limply during scruff pickup / duo interaction override / sprawls when dizzy / tucks when lying)
         if scruff > 0.35 {
             leftPaw.target = CGPoint(x: CatPhysics.seatAnchor.x - 16 + scruffSwing.value * 26, y: CatPhysics.seatAnchor.y + 12)
+            leftPawTyping = true
+            leftPawOnMouse = false
+        } else if let overrideLeft = duoPawOverride.left {
+            leftPaw.target = overrideLeft
             leftPawTyping = true
             leftPawOnMouse = false
         } else if dizzy > 0.35 {
@@ -872,7 +1061,7 @@ final class CatPhysics {
             leftPawTyping = false
             leftPawOnMouse = false
         } else if let lk = leftKey {
-            leftPaw.target = KeyboardLayout.canvasPoint(for: lk)
+            leftPaw.target = localKeyboardPoint(for: lk)
             leftPawTyping = true
             leftPawOnMouse = false
         } else if mouseRecent && sleepiness < 0.3 {
@@ -890,11 +1079,14 @@ final class CatPhysics {
         if scruff > 0.35 {
             rightPaw.target = CGPoint(x: CatPhysics.seatAnchor.x + 16 + scruffSwing.value * 26, y: CatPhysics.seatAnchor.y + 12)
             rightPawTyping = true
+        } else if let overrideRight = duoPawOverride.right {
+            rightPaw.target = overrideRight
+            rightPawTyping = true
         } else if dizzy > 0.35 {
             rightPaw.target = CatPhysics.rightPawRest
             rightPawTyping = false
         } else if let rk = rightKey {
-            rightPaw.target = KeyboardLayout.canvasPoint(for: rk)
+            rightPaw.target = localKeyboardPoint(for: rk)
             rightPawTyping = true
         } else {
             rightPaw.target = CatPhysics.rightPawRest
@@ -903,7 +1095,7 @@ final class CatPhysics {
 
         // Hind foot target (3rd simultaneous key!)
         if let fk = footKey {
-            hindFoot.target = KeyboardLayout.canvasPoint(for: fk)
+            hindFoot.target = localKeyboardPoint(for: fk)
             hindFootActive.target = 1.0
         } else {
             hindFoot.target = CatPhysics.hindFootRest
@@ -911,7 +1103,8 @@ final class CatPhysics {
         }
 
         // Held physical keys determine the mode; repeats and mouse buttons do not count.
-        tailTyping.target = (CatSettings.shared.tailEasterEgg && activeKeys.count == 4) ? 1 : 0
+        let tailKeyCount = (duoRole == .solo) ? activeKeys.count : roleKeys.count
+        tailTyping.target = (CatSettings.shared.tailEasterEgg && tailKeyCount == 4) ? 1 : 0
         tailTyping.step(dt: dt, stiffness: 180, damping: 24)
         // Marquee chase across the keyboard deck: steady sweep, faster while many keys are held.
         if isMarqueeAnimating {
@@ -919,8 +1112,8 @@ final class CatPhysics {
             marqueeBoost.step(dt: dt, stiffness: 90, damping: 20)
             marqueePhase = (marqueePhase + dt * (0.42 + 0.40 * marqueeBoost.value)).truncatingRemainder(dividingBy: 1.0)
         }
-        let tailKey = orderedKeys.first { $0 != leftKey && $0 != rightKey && $0 != footKey }
-        var tip = tailTyping.target > 0 ? tailKey.map { KeyboardLayout.canvasPoint(for: $0) } ?? CGPoint(x: 275, y: 196) : CGPoint(x: 275, y: 196)
+        let tailKey = roleKeys.first { $0 != leftKey && $0 != rightKey && $0 != footKey }
+        var tip = tailTyping.target > 0 ? tailKey.map { localKeyboardPoint(for: $0) } ?? CGPoint(x: 275, y: 196) : CGPoint(x: 275, y: 196)
         tip.y -= tailTyping.target * (1 + sin(time * 18)) * 3
         tailTip.target = tip
         tailTip.step(dt: dt, stiffness: 280, damping: 26)
@@ -955,7 +1148,7 @@ final class CatPhysics {
             targetShiftX = (avgX - 184) * 0.14
             targetBodyTilt = (avgX - 184) * 0.0011
         }
-        bodyShiftX.target = max(-16, min(16, targetShiftX))
+        bodyShiftX.target = max(-16, min(16, targetShiftX)) + duoBodyShiftOffset
         bodyTilt.target = max(-0.12, min(0.12, targetBodyTilt)) + scruffSwing.value * scruff
         // Keep body sleek & natural during lie/dizzy (zero fat distortion; renderer handles smooth rigid fall & forward sprawl!)
         bodySquash.target = 1.0 - hunt * 0.11 + scruff * 0.16
@@ -963,7 +1156,7 @@ final class CatPhysics {
         headOffsetY.target = ((leftPawTyping || rightPawTyping) ? 3.5 : (sleepiness * 5.0 + hunt * 10.5))
             - scruff * 10.0
         earFold.target = max(petHeadIntensity * 0.7, petBodyIntensity * 0.45) + sleepiness * 0.25 - hunt * 0.18
-            + scruff * 0.35 + anger * 0.45 + dizzy * 0.35
+            + scruff * 0.35 + anger * 0.45 + dizzy * 0.35 + duoEarFoldBoost
         earTwitch.target = 0
 
         bodyShiftX.step(dt: dt, stiffness: 140, damping: 18)
@@ -980,8 +1173,9 @@ final class CatPhysics {
         let eyeOriginCanvas = CGPoint(x: CatPhysics.seatAnchor.x + bodyShiftX.value, y: 124 + headOffsetY.value)
 
         // Compute normalized vector from cat head to real macOS screen cursor
-        let scale = max(0.2, windowFrameInScreen.width / CatPhysics.canvasSize.width)
-        let headScreenX = windowFrameInScreen.minX + eyeOriginCanvas.x * scale
+        let activeCanvasWidth = (duoRole == .solo) ? CatPhysics.soloCanvasSize.width : CatPhysics.duoCanvasSize.width
+        let scale = max(0.2, windowFrameInScreen.width / activeCanvasWidth)
+        let headScreenX = windowFrameInScreen.minX + (eyeOriginCanvas.x + worldOffsetX) * scale
         let headScreenY = windowFrameInScreen.maxY - eyeOriginCanvas.y * scale
         let cursor = curMouseLoc
         let curDx = (cursor.x - headScreenX) / 290.0
@@ -1009,7 +1203,10 @@ final class CatPhysics {
         }
 
         // Head turns smoothly in 2.5D (yaw & pitch) — locks on faster during hunting mode!
-        if sleepiness > 0.45 {
+        if let yawOverride = duoHeadYawOverride {
+            headYaw.target = max(-1.0, min(1.0, yawOverride))
+            headPitch.target = 0.05
+        } else if sleepiness > 0.45 {
             headYaw.target = 0
             headPitch.target = 0.45 * sleepiness
         } else {
@@ -1022,13 +1219,19 @@ final class CatPhysics {
         headPitch.step(dt: dt, stiffness: headStiff, damping: headDamp)
 
         // Subtle natural head roll coupled to head turning (curious tilt / locked-on hunt!)
-        if now - lastPetTime > 0.28 {
+        if let tiltOverride = duoHeadTiltOverride {
+            headTilt.target = tiltOverride
+        } else if now - lastPetTime > 0.28 {
             headTilt.target = bodyTilt.target * 0.45 + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04 + lie * 0.12
         }
         headTilt.step(dt: dt, stiffness: 130, damping: 16)
 
         // Eyes lead slightly ahead of the 2.5D head turn
-        eyeGaze.target = CGPoint(x: lookTargetX * 0.88, y: lookTargetY * 0.85)
+        if let yawOverride = duoHeadYawOverride {
+            eyeGaze.target = CGPoint(x: max(-1.0, min(1.0, yawOverride * 0.92)), y: 0.05)
+        } else {
+            eyeGaze.target = CGPoint(x: lookTargetX * 0.88, y: lookTargetY * 0.85)
+        }
         eyeGaze.step(dt: dt, stiffness: 210 + hunt * 80, damping: 21)
 
         // Pupil dilation

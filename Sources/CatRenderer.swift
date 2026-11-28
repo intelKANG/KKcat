@@ -383,17 +383,29 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
-    static let permissionPillRect = CGRect(x: 92, y: 294, width: 176, height: 22)
-    static let editFlipButtonRect = CGRect(x: 94, y: 12, width: 82, height: 24)
-    static let editDoneButtonRect = CGRect(x: 184, y: 12, width: 82, height: 24)
-    static let editCorners: [CGPoint] = [
-        CGPoint(x: 10, y: 10),   // 0: top-left
-        CGPoint(x: 350, y: 10),  // 1: top-right
-        CGPoint(x: 10, y: 310),  // 2: bottom-left
-        CGPoint(x: 350, y: 310)  // 3: bottom-right
-    ]
+    static var permissionPillRect: CGRect {
+        let w = CatPhysics.activeCanvasSize.width
+        return CGRect(x: (w - 176) * 0.5, y: 294, width: 176, height: 22)
+    }
+    static var editFlipButtonRect: CGRect {
+        let w = CatPhysics.activeCanvasSize.width
+        return CGRect(x: w * 0.5 - 86, y: 12, width: 82, height: 24)
+    }
+    static var editDoneButtonRect: CGRect {
+        let w = CatPhysics.activeCanvasSize.width
+        return CGRect(x: w * 0.5 + 4, y: 12, width: 82, height: 24)
+    }
+    static var editCorners: [CGPoint] {
+        let size = CatPhysics.activeCanvasSize
+        return [
+            CGPoint(x: 10, y: 10),                   // 0: top-left
+            CGPoint(x: size.width - 10, y: 10),      // 1: top-right
+            CGPoint(x: 10, y: size.height - 10),     // 2: bottom-left
+            CGPoint(x: size.width - 10, y: size.height - 10) // 3: bottom-right
+        ]
+    }
 
-    /// Edit-mode hit test in unflipped 360x320 canvas coordinates:
+    /// Edit-mode hit test in unflipped active canvas coordinates (360x320 solo, 448x320 duo):
     /// 0..3 = corner resize handles, 10 = flip button, 11 = done button, 12 = inside edit box, -1 = outside.
     static func hitTestEditOverlay(point p: CGPoint) -> Int {
         if editFlipButtonRect.insetBy(dx: -2, dy: -2).contains(p) { return 10 }
@@ -401,8 +413,16 @@ enum CatRenderer {
         for (idx, c) in editCorners.enumerated() {
             if hypot(p.x - c.x, p.y - c.y) <= 18.0 { return idx }
         }
-        if CGRect(x: 6, y: 6, width: 348, height: 308).contains(p) { return 12 }
+        let size = CatPhysics.activeCanvasSize
+        if CGRect(x: 6, y: 6, width: size.width - 12, height: size.height - 12).contains(p) { return 12 }
         return -1
+    }
+
+    private static func headHitCenter(for physics: CatPhysics, coat: CatCoatTheme) -> CGPoint {
+        let cx = CatPhysics.seatAnchor.x + physics.bodyShiftX.value
+        let breath = physics.breathingOffset
+        let siameseLift: CGFloat = (coat == .siamese) ? -3.0 : 0.0
+        return CGPoint(x: cx + physics.bodyTilt.value * 42, y: 124 + siameseLift + physics.headOffsetY.value + breath)
     }
 
     /// Hit test in 360x320 logical canvas coordinates for smart click-through & petting.
@@ -412,9 +432,7 @@ enum CatRenderer {
         }
 
         let cx = CatPhysics.seatAnchor.x + physics.bodyShiftX.value
-        let breath = physics.breathingOffset
-        let siameseLift: CGFloat = (CatSettings.shared.coatTheme == .siamese) ? -3.0 : 0.0
-        let headCenter = CGPoint(x: cx + physics.bodyTilt.value * 42, y: 124 + siameseLift + physics.headOffsetY.value + breath)
+        let headCenter = headHitCenter(for: physics, coat: CatSettings.shared.coatTheme)
 
         // Head hit ellipse (strictly on the cat's head — never overlaps keyboard)
         let hdx = (p.x - headCenter.x) / 44.0
@@ -439,25 +457,161 @@ enum CatRenderer {
         return .none
     }
 
-    /// Main 60fps draw routine in flipped 360x320 logical coordinate space.
-    static func draw(in ctx: CGContext, physics: CatPhysics, showPermissionPill: Bool,
-                     permissionPillText: String = "点击开启全局/游戏键盘监听 🔑") {
+    /// Hit test in active canvas coordinates (360x320 solo, 448x320 duo) distinguishing Left vs Right Buddy.
+    static func hitTestDuo(
+        point p: CGPoint,
+        leftPhysics: CatPhysics,
+        rightPhysics: CatPhysics,
+        showPermissionPill: Bool
+    ) -> (zone: CatHitZone, isPartner: Bool) {
+        if showPermissionPill && permissionPillRect.insetBy(dx: -4, dy: -4).contains(p) {
+            return (.permissionPill, false)
+        }
+
+        let settings = CatSettings.shared
+        guard settings.duoMode else {
+            return (hitTest(point: p, physics: leftPhysics, showPermissionPill: false), false)
+        }
+
+        let leftPt = CGPoint(x: p.x - 4.0, y: p.y)
+        let rightPt = CGPoint(x: p.x - 84.0, y: p.y)
+
+        let leftHead = headHitCenter(for: leftPhysics, coat: settings.coatTheme)
+        let rightHead = headHitCenter(for: rightPhysics, coat: settings.partnerCoatTheme)
+
+        let lhd = pow((leftPt.x - leftHead.x) / 44.0, 2) + pow((leftPt.y - leftHead.y) / 38.0, 2)
+        let rhd = pow((rightPt.x - rightHead.x) / 44.0, 2) + pow((rightPt.y - rightHead.y) / 38.0, 2)
+        if lhd <= 1.0 || rhd <= 1.0 {
+            return (.head, rhd < lhd)
+        }
+
+        let lcx = CatPhysics.seatAnchor.x + leftPhysics.bodyShiftX.value
+        let rcx = CatPhysics.seatAnchor.x + rightPhysics.bodyShiftX.value
+        let lbd = pow((leftPt.x - lcx) / 58.0, 2) + pow((leftPt.y - 196.0) / 56.0, 2)
+        let rbd = pow((rightPt.x - rcx) / 58.0, 2) + pow((rightPt.y - 196.0) / 56.0, 2)
+        if lbd <= 1.0 || rbd <= 1.0 {
+            return (.body, rbd < lbd)
+        }
+
+        // Shared keyboard & mouse area (centered at +44 in 448-wide duo canvas)
+        let kbRect = CGRect(x: 58.0 + 44.0, y: 232.0, width: 236.0, height: 64.0)
+        if kbRect.contains(p) {
+            return (.body, false)
+        }
+
+        return (.none, false)
+    }
+
+    /// Main 60fps draw routine in flipped active logical coordinate space (360x320 solo, 448x320 duo).
+    static func draw(
+        in ctx: CGContext,
+        physics: CatPhysics,
+        showPermissionPill: Bool,
+        permissionPillText: String = "点击开启全局/游戏键盘监听 🔑",
+        partnerPhysics: CatPhysics? = nil,
+        duoSparks: [DuoSpark] = []
+    ) {
         ctx.saveGState()
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
 
         let settings = CatSettings.shared
+        let isDuo = settings.duoMode && partnerPhysics != nil
+        let canvasSize = isDuo ? CatPhysics.duoCanvasSize : CatPhysics.soloCanvasSize
+
         if settings.obsCaptureMode == 2 {
             ctx.setFillColor(red: 0.0, green: 1.0, blue: 0.0, alpha: 1.0)
-            ctx.fill(CGRect(origin: .zero, size: CatPhysics.canvasSize))
+            ctx.fill(CGRect(origin: .zero, size: canvasSize))
         }
         let flipped = settings.flipHorizontal
         if flipped {
             ctx.saveGState()
-            ctx.translateBy(x: CatPhysics.canvasSize.width, y: 0)
+            ctx.translateBy(x: canvasSize.width, y: 0)
             ctx.scaleBy(x: -1, y: 1)
         }
-        let coat = settings.coatTheme
+
+        let kbOffsetX: CGFloat = isDuo ? 44.0 : 0.0
+
+        // 1 & 2. Mini Mouse + Mini Angled 65% Mechanical Keyboard (centered at +44 in Duo Mode)
+        ctx.saveGState()
+        if kbOffsetX != 0 { ctx.translateBy(x: kbOffsetX, y: 0) }
+        drawMouse(in: ctx, physics: physics, theme: settings.keyboardTheme)
+        drawKeyboard(
+            in: ctx,
+            physics: physics,
+            theme: settings.keyboardTheme,
+            eyeTheme: settings.eyeTheme,
+            showLegends: settings.showKeyLegends,
+            flipped: flipped,
+            marquee: physics.isMarqueeAnimating
+        )
+        ctx.restoreGState()
+
+        if isDuo, let rightPhysics = partnerPhysics {
+            // Draw whichever buddy is currently throwing a playful bap/poke on top!
+            let leftBapping = (physics.duoPawOverride.left != nil || physics.duoPawOverride.right != nil)
+            let rightBapping = (rightPhysics.duoPawOverride.left != nil || rightPhysics.duoPawOverride.right != nil)
+
+            if leftBapping && !rightBapping {
+                ctx.saveGState()
+                ctx.translateBy(x: 84.0, y: 0)
+                drawBuddy(in: ctx, physics: rightPhysics, coat: settings.partnerCoatTheme, eyeTheme: settings.partnerEyeTheme)
+                ctx.restoreGState()
+
+                ctx.saveGState()
+                ctx.translateBy(x: 4.0, y: 0)
+                drawBuddy(in: ctx, physics: physics, coat: settings.coatTheme, eyeTheme: settings.eyeTheme)
+                ctx.restoreGState()
+            } else {
+                ctx.saveGState()
+                ctx.translateBy(x: 4.0, y: 0)
+                drawBuddy(in: ctx, physics: physics, coat: settings.coatTheme, eyeTheme: settings.eyeTheme)
+                ctx.restoreGState()
+
+                ctx.saveGState()
+                ctx.translateBy(x: 84.0, y: 0)
+                drawBuddy(in: ctx, physics: rightPhysics, coat: settings.partnerCoatTheme, eyeTheme: settings.partnerEyeTheme)
+                ctx.restoreGState()
+            }
+
+            if !duoSparks.isEmpty {
+                drawDuoSparks(in: ctx, sparks: duoSparks)
+            }
+        } else {
+            drawBuddy(in: ctx, physics: physics, coat: settings.coatTheme, eyeTheme: settings.eyeTheme)
+        }
+
+        // 8. Floating Mechanical Keycap Badges (shared keyboard space: +44 in Duo Mode)
+        if !physics.floatingKeycaps.isEmpty {
+            ctx.saveGState()
+            if kbOffsetX != 0 { ctx.translateBy(x: kbOffsetX, y: 0) }
+            drawFloatingKeycaps(in: ctx, physics: physics)
+            ctx.restoreGState()
+        }
+
+        if flipped {
+            ctx.restoreGState()
+        }
+
+        // 10. Interactive Resize & Flip Edit Box (drawn unflipped on top)
+        if settings.isEditMode {
+            drawEditOverlay(in: ctx, isEnglish: settings.isEnglish, scale: settings.scale)
+        }
+
+        // 11. Optional non-intrusive Permission Pill if global monitoring not yet granted
+        if showPermissionPill {
+            drawPermissionPill(in: ctx, text: permissionPillText)
+        }
+
+        ctx.restoreGState()
+    }
+
+    private static func drawBuddy(
+        in ctx: CGContext,
+        physics: CatPhysics,
+        coat: CatCoatTheme,
+        eyeTheme: EyeColorTheme
+    ) {
         let breath = physics.breathingOffset
         let scruff = max(0, min(1, physics.scruffDrag.value))
         let lie = max(0, min(1, physics.lieIntensity.value))
@@ -470,12 +624,6 @@ enum CatRenderer {
 
         let seatX = CatPhysics.seatAnchor.x + physics.bodyShiftX.value
         let seatY = CatPhysics.seatAnchor.y - scruff * 22.0 + lieS * 10.0
-
-        // 1. Mini White Mouse (left of keyboard)
-        drawMouse(in: ctx, physics: physics, theme: settings.keyboardTheme)
-
-        // 2. Mini Angled 65% Mechanical Keyboard + Dynamic Keycap Glow
-        drawKeyboard(in: ctx, physics: physics, theme: settings.keyboardTheme, eyeTheme: settings.eyeTheme, showLegends: settings.showKeyLegends, flipped: flipped, marquee: physics.isMarqueeAnimating)
 
         // Rigid-body wobble (pre-dizzy) -> natural sideways collapse onto the keyboard (dizzy >= 0.5)
         let fallAngle: CGFloat = -dizzyFall * 1.46 + sin(physics.time * 9.5) * 0.16 * preWobble
@@ -535,7 +683,7 @@ enum CatRenderer {
         }
 
         // 7. 2.5D Turning Head Features: Luminous Eyes & Whiskers
-        drawHeadFeatures(in: ctx, center: localHeadCenter, physics: physics, eyeTheme: settings.eyeTheme, coat: coat)
+        drawHeadFeatures(in: ctx, center: localHeadCenter, physics: physics, eyeTheme: eyeTheme, coat: coat)
 
         // 8. Front Arms / Paws (over torso & keyboard/mouse with crisp separation outlines / Siamese chocolate socks!)
         drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, coat: coat)
@@ -581,36 +729,98 @@ enum CatRenderer {
             ctx.restoreGState()
         }
 
-        // 8. Floating Mechanical Keycap Badges (keyboard + mouse clicks)
-        if !physics.floatingKeycaps.isEmpty {
-            drawFloatingKeycaps(in: ctx, physics: physics)
-        }
-
-        // 9. Subtle Petting Sparkles / Sleep Z
+        // 9. Subtle Petting Sparkles / Sleep Z (in buddy-local space)
         if !physics.sparkles.isEmpty {
-            drawSparkles(in: ctx, physics: physics, eyeTheme: settings.eyeTheme)
+            drawSparkles(in: ctx, physics: physics, eyeTheme: eyeTheme)
         }
+    }
 
-        if flipped {
+    private static func drawDuoSparks(in ctx: CGContext, sparks: [DuoSpark]) {
+        for sp in sparks {
+            let p = max(0, min(1, sp.age / max(0.001, sp.lifetime)))
+            ctx.saveGState()
+            ctx.translateBy(x: sp.position.x, y: sp.position.y)
+
+            if sp.isHeart {
+                let fadeIn = min(1.0, p / 0.18)
+                let fadeOut = p > 0.62 ? max(0, 1.0 - (p - 0.62) / 0.38) : 1.0
+                let alpha = fadeIn * fadeOut * 0.95
+                let popScale: CGFloat = p < 0.20 ? (0.55 + 0.52 * (p / 0.20)) : (1.07 - 0.14 * p)
+                let sway = sin(p * .pi * 2.2) * 0.14
+                ctx.setAlpha(alpha)
+                ctx.rotate(by: sway)
+                ctx.scaleBy(x: popScale, y: popScale)
+
+                let heart = CGMutablePath()
+                heart.move(to: CGPoint(x: 0, y: 6.2))
+                heart.addCurve(to: CGPoint(x: -7.5, y: -1.8), control1: CGPoint(x: -4.2, y: 3.4), control2: CGPoint(x: -7.8, y: 1.0))
+                heart.addCurve(to: CGPoint(x: 0, y: -3.6), control1: CGPoint(x: -7.5, y: -5.8), control2: CGPoint(x: -2.4, y: -6.4))
+                heart.addCurve(to: CGPoint(x: 7.5, y: -1.8), control1: CGPoint(x: 2.4, y: -6.4), control2: CGPoint(x: 7.5, y: -5.8))
+                heart.addCurve(to: CGPoint(x: 0, y: 6.2), control1: CGPoint(x: 7.8, y: 1.0), control2: CGPoint(x: 4.2, y: 3.4))
+                heart.closeSubpath()
+
+                ctx.setFillColor(red: 1.0, green: 0.43, blue: 0.61, alpha: 1.0)
+                ctx.addPath(heart)
+                ctx.fillPath()
+
+                ctx.setStrokeColor(red: 1.0, green: 0.86, blue: 0.91, alpha: 0.80)
+                ctx.setLineWidth(0.95)
+                ctx.addPath(heart)
+                ctx.strokePath()
+
+                // Soft glossy catchlight on upper-left lobe
+                ctx.setFillColor(red: 1.0, green: 0.96, blue: 0.98, alpha: 0.85)
+                ctx.fillEllipse(in: CGRect(x: -4.4, y: -3.6, width: 2.4, height: 1.8))
+            } else if sp.isImpact {
+                let alpha = max(0, 1.0 - p * p)
+                let popScale: CGFloat = p < 0.25 ? (0.55 + 0.65 * (p / 0.25)) : (1.20 - 0.35 * p)
+                ctx.setAlpha(alpha)
+                ctx.rotate(by: p * 1.1)
+                ctx.scaleBy(x: popScale, y: popScale)
+
+                let outerR: CGFloat = 8.4
+                let innerR: CGFloat = 3.2
+                let burst = CGMutablePath()
+                for k in 0..<16 {
+                    let r = (k % 2 == 0) ? outerR : innerR
+                    let a = CGFloat(k) * (.pi / 8.0)
+                    let pt = CGPoint(x: cos(a) * r, y: sin(a) * r)
+                    if k == 0 { burst.move(to: pt) } else { burst.addLine(to: pt) }
+                }
+                burst.closeSubpath()
+
+                ctx.setFillColor(red: 1.0, green: 0.85, blue: 0.24, alpha: 0.98)
+                ctx.addPath(burst)
+                ctx.fillPath()
+
+                ctx.setStrokeColor(red: 1.0, green: 0.48, blue: 0.16, alpha: 0.92)
+                ctx.setLineWidth(1.1)
+                ctx.setLineJoin(.round)
+                ctx.addPath(burst)
+                ctx.strokePath()
+
+                // Crisp white comic core + tiny radiating speed ticks
+                ctx.setFillColor(red: 1.0, green: 0.98, blue: 0.88, alpha: 0.95)
+                ctx.fillEllipse(in: CGRect(x: -2.0, y: -2.0, width: 4.0, height: 4.0))
+
+                ctx.setStrokeColor(red: 1.0, green: 0.88, blue: 0.34, alpha: 0.85)
+                ctx.setLineWidth(1.25)
+                ctx.setLineCap(.round)
+                for k in 0..<4 {
+                    let a = CGFloat(k) * (.pi * 0.5) + 0.42
+                    ctx.move(to: CGPoint(x: cos(a) * (outerR + 1.8), y: sin(a) * (outerR + 1.8)))
+                    ctx.addLine(to: CGPoint(x: cos(a) * (outerR + 4.8), y: sin(a) * (outerR + 4.8)))
+                }
+                ctx.strokePath()
+            }
             ctx.restoreGState()
         }
-
-        // 10. Interactive Resize & Flip Edit Box (drawn unflipped on top)
-        if settings.isEditMode {
-            drawEditOverlay(in: ctx, isEnglish: settings.isEnglish, scale: settings.scale)
-        }
-
-        // 11. Optional non-intrusive Permission Pill if global monitoring not yet granted
-        if showPermissionPill {
-            drawPermissionPill(in: ctx, text: permissionPillText)
-        }
-
-        ctx.restoreGState()
     }
 
     private static func drawEditOverlay(in ctx: CGContext, isEnglish: Bool, scale: CGFloat) {
         ctx.saveGState()
-        let boxRect = CGRect(x: 10, y: 10, width: 340, height: 300)
+        let size = CatPhysics.activeCanvasSize
+        let boxRect = CGRect(x: 10, y: 10, width: size.width - 20, height: size.height - 20)
         let boxPath = CGPath(roundedRect: boxRect, cornerWidth: 12, cornerHeight: 12, transform: nil)
 
         ctx.setFillColor(red: 0.16, green: 0.56, blue: 0.98, alpha: 0.07)
@@ -659,7 +869,7 @@ enum CatRenderer {
         let stl = cachedTextLine(scaleStr, styleID: 3)
         let pillW = stl.width + 12
         let pillH = stl.height + 4
-        let pill = CGRect(x: 180 - pillW * 0.5, y: 298 - pillH * 0.5, width: pillW, height: pillH)
+        let pill = CGRect(x: size.width * 0.5 - pillW * 0.5, y: 298 - pillH * 0.5, width: pillW, height: pillH)
         ctx.setFillColor(red: 0.12, green: 0.13, blue: 0.16, alpha: 0.82)
         ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 6, cornerHeight: 6, transform: nil))
         ctx.fillPath()
@@ -1213,6 +1423,11 @@ enum CatRenderer {
         let c1 = CGPoint(x: baseC1.x + (wrapC1.x - baseC1.x) * lieS, y: baseC1.y + (wrapC1.y - baseC1.y) * lieS)
         let c2 = CGPoint(x: baseC2.x + (wrapC2.x - baseC2.x) * lieS, y: baseC2.y + (wrapC2.y - baseC2.y) * lieS)
         let tip = CGPoint(x: baseTip.x + (wrapTip.x - baseTip.x) * lieS, y: baseTip.y + (wrapTip.y - baseTip.y) * lieS)
+
+        if physics.mirrorTail {
+            let mirrorX: (CGPoint) -> CGPoint = { CGPoint(x: 2.0 * seatX - $0.x, y: $0.y) }
+            return (mirrorX(root), mirrorX(c1), mirrorX(c2), mirrorX(tip))
+        }
         return (root, c1, c2, tip)
     }
 
@@ -1246,14 +1461,15 @@ enum CatRenderer {
         if lieS > 0.35 {
             let rAlpha = min(1.0, (lieS - 0.35) / 0.45) * 0.72
             let rimCol = (coat == .siamese) ? siameseCreaseRGBA : creaseRGBA(coat)
+            let dir: CGFloat = physics.mirrorTail ? -1.0 : 1.0
             ctx.saveGState()
             rimCol.withAlpha(rAlpha).setStroke(in: ctx)
             ctx.setLineWidth(1.45)
             ctx.setLineCap(.round)
-            ctx.move(to: CGPoint(x: root.x - 4, y: root.y - 3))
+            ctx.move(to: CGPoint(x: root.x - 4 * dir, y: root.y - 3))
             ctx.addCurve(
-                to: CGPoint(x: tip.x + 2, y: tip.y - 4.5),
-                control1: CGPoint(x: c1.x - 6, y: c1.y - 5.5),
+                to: CGPoint(x: tip.x + 2 * dir, y: tip.y - 4.5),
+                control1: CGPoint(x: c1.x - 6 * dir, y: c1.y - 5.5),
                 control2: CGPoint(x: c2.x, y: c2.y - 5.5)
             )
             ctx.strokePath()
@@ -2407,7 +2623,7 @@ enum CatRenderer {
         let rightShoulder = shoulder(shX)
 
         // Left arm
-        if lDist < 6.0 && !physics.leftPawOnMouse && !physics.leftPawTyping {
+        if lDist < 6.0 && !physics.leftPawOnMouse && !physics.leftPawTyping && physics.duoPawOverride.left == nil {
             if lieS < 0.78 {
                 drawIdleFrontLeg(in: ctx, top: CGPoint(x: seatX - idleTopX, y: idleTopY), bottom: CGPoint(x: seatX - idleBotX, y: idleBotY), isLeft: true, coat: coat)
             }
@@ -2430,7 +2646,7 @@ enum CatRenderer {
         }
 
         // Right arm
-        if rDist < 6.0 && !physics.rightPawTyping {
+        if rDist < 6.0 && !physics.rightPawTyping && physics.duoPawOverride.right == nil {
             if lieS < 0.78 {
                 drawIdleFrontLeg(in: ctx, top: CGPoint(x: seatX + idleTopX, y: idleTopY), bottom: CGPoint(x: seatX + idleBotX, y: idleBotY), isLeft: false, coat: coat)
             }

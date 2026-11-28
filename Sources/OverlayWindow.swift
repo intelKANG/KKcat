@@ -3,9 +3,12 @@ import AppKit
 
 private struct RenderedPose {
     struct Appearance: Equatable {
+        let duoMode: Bool
         let coat: CatCoatTheme
+        let partnerCoat: CatCoatTheme
         let keyboard: KeyboardTheme
         let eyes: EyeColorTheme
+        let partnerEyes: EyeColorTheme
         let showsLegends: Bool
         let size: CGSize
         let flipped: Bool
@@ -18,6 +21,7 @@ private struct RenderedPose {
 
     let appearance: Appearance
     let hasEffects: Bool
+    let duoInteractionActive: Bool
     let head: CGPoint
     let tail: CGPoint
     let tailBend: CGPoint
@@ -33,13 +37,32 @@ private struct RenderedPose {
     let eyeGaze: CGPoint
     let mouseOffset: CGPoint
     let pawOnMouse: Bool
+    let partnerHead: CGPoint
+    let partnerTail: CGPoint
+    let partnerTailBend: CGPoint
+    let partnerLeftPaw: CGPoint
+    let partnerRightPaw: CGPoint
+    let partnerEyeClosure: CGFloat
+    let partnerYawn: CGFloat
+    let partnerLie: CGFloat
+    let partnerHeadTurn: CGPoint
+    let partnerHeadTilt: CGFloat
+    let partnerEyeGaze: CGPoint
 
-    init(physics: CatPhysics, settings: CatSettings, size: CGSize, status: InputEngineStatus) {
+    init(duoEngine: DuoEngine, settings: CatSettings, size: CGSize, status: InputEngineStatus) {
+        let physics = duoEngine.leftPhysics
+        let partner = duoEngine.rightPhysics
+        let duoMode = settings.duoMode
         let coat = settings.coatTheme
+        let partnerCoat = settings.partnerCoatTheme
+
         appearance = Appearance(
+            duoMode: duoMode,
             coat: coat,
+            partnerCoat: partnerCoat,
             keyboard: settings.keyboardTheme,
             eyes: settings.eyeTheme,
+            partnerEyes: settings.partnerEyeTheme,
             showsLegends: settings.showKeyLegends,
             size: size,
             flipped: settings.flipHorizontal,
@@ -49,10 +72,16 @@ private struct RenderedPose {
             showPermissionPill: status.needsAttention,
             permissionPillText: status.permissionPillText
         )
-        hasEffects = physics.isMarqueeAnimating || !physics.sparkles.isEmpty
+        duoInteractionActive = duoMode && duoEngine.isInteractionActive
+        let leftEffects = physics.isMarqueeAnimating || !physics.sparkles.isEmpty
             || !physics.floatingKeycaps.isEmpty || !physics.keyGlow.isEmpty
             || physics.angerIntensity.value > 0.02 || physics.dizzyIntensity.value > 0.02
             || physics.scruffDrag.value > 0.02
+        let rightEffects = duoMode && (!partner.sparkles.isEmpty
+            || partner.angerIntensity.value > 0.02 || partner.dizzyIntensity.value > 0.02
+            || partner.scruffDrag.value > 0.02)
+        hasEffects = leftEffects || rightEffects || duoInteractionActive
+
         head = CatRenderer.headPosition(physics, coat: coat)
         let tailCurve = CatRenderer.tailCurve(physics)
         tail = tailCurve.tip
@@ -69,15 +98,43 @@ private struct RenderedPose {
         eyeGaze = physics.eyeGaze.point
         mouseOffset = physics.mouseOffset.point
         pawOnMouse = physics.leftPawOnMouse
+
+        if duoMode {
+            partnerHead = CatRenderer.headPosition(partner, coat: partnerCoat)
+            let pTail = CatRenderer.tailCurve(partner)
+            partnerTail = pTail.tip
+            partnerTailBend = pTail.control2
+            partnerLeftPaw = partner.leftPaw.point
+            partnerRightPaw = partner.rightPaw.point
+            partnerEyeClosure = partner.effectiveEyeClosure
+            partnerYawn = partner.yawnAmount
+            partnerLie = partner.lieIntensity.value
+            partnerHeadTurn = CGPoint(x: partner.headYaw.value, y: partner.headPitch.value)
+            partnerHeadTilt = partner.headTilt.value
+            partnerEyeGaze = partner.eyeGaze.point
+        } else {
+            partnerHead = .zero
+            partnerTail = .zero
+            partnerTailBend = .zero
+            partnerLeftPaw = .zero
+            partnerRightPaw = .zero
+            partnerEyeClosure = 0
+            partnerYawn = 0
+            partnerLie = 0
+            partnerHeadTurn = .zero
+            partnerHeadTilt = 0
+            partnerEyeGaze = .zero
+        }
     }
 
     func visiblyDiffers(from previous: RenderedPose) -> Bool {
         if appearance != previous.appearance || hasEffects || previous.hasEffects
+            || duoInteractionActive || previous.duoInteractionActive
             || pawOnMouse != previous.pawOnMouse { return true }
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
         // Estimate how far visible features moved in canvas coordinates, then convert to screen points.
         let footWeight = max(hindFootActive, previous.hindFootActive)
-        let movement = max(
+        var movement = max(
             distance(head, previous.head),
             distance(tail, previous.tail),
             distance(tailBend, previous.tailBend),
@@ -93,18 +150,37 @@ private struct RenderedPose {
             distance(eyeGaze, previous.eyeGaze) * 10,
             distance(mouseOffset, previous.mouseOffset)
         )
-        let scale = max(appearance.size.width / CatPhysics.canvasSize.width,
-                        appearance.size.height / CatPhysics.canvasSize.height)
+        if appearance.duoMode {
+            let partnerMovement = max(
+                distance(partnerHead, previous.partnerHead),
+                distance(partnerTail, previous.partnerTail),
+                distance(partnerTailBend, previous.partnerTailBend),
+                distance(partnerLeftPaw, previous.partnerLeftPaw),
+                distance(partnerRightPaw, previous.partnerRightPaw),
+                abs(partnerEyeClosure - previous.partnerEyeClosure) * 40,
+                abs(partnerYawn - previous.partnerYawn) * 30,
+                abs(partnerLie - previous.partnerLie) * 62,
+                distance(partnerHeadTurn, previous.partnerHeadTurn) * 24,
+                abs(partnerHeadTilt - previous.partnerHeadTilt) * 52,
+                distance(partnerEyeGaze, previous.partnerEyeGaze) * 10
+            )
+            movement = max(movement, partnerMovement)
+        }
+        let activeSize = appearance.duoMode ? CatPhysics.duoCanvasSize : CatPhysics.soloCanvasSize
+        let scale = max(appearance.size.width / activeSize.width,
+                        appearance.size.height / activeSize.height)
         return movement * scale >= 0.14
     }
 }
 
 final class CatCanvasView: NSView {
-    let physics = CatPhysics()
+    let duoEngine = DuoEngine()
+    var physics: CatPhysics { duoEngine.leftPhysics }
     var onRequestPermission: (() -> Void)?
     var onRightClickMenu: ((NSEvent) -> Void)?
 
     private var lastHoverCanvasPt: CGPoint?
+    private var lastHoverWasPartner = false
     private var wasCursorInsideWindow = false
     private var isDragging = false
     private var activeResizeCorner: Int = -1 // -1 = none, 0=TL, 1=TR, 2=BL, 3=BR
@@ -158,22 +234,30 @@ final class CatCanvasView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
 
-        let scaleX = bounds.width / CatPhysics.canvasSize.width
-        let scaleY = bounds.height / CatPhysics.canvasSize.height
+        let canvasSize = CatPhysics.activeCanvasSize
+        let scaleX = bounds.width / canvasSize.width
+        let scaleY = bounds.height / canvasSize.height
         ctx.saveGState()
         ctx.scaleBy(x: scaleX, y: scaleY)
 
+        let settings = CatSettings.shared
         let status = InputEngine.shared.status
-        CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: status.needsAttention,
-                         permissionPillText: status.permissionPillText)
-        lastDrawnPose = RenderedPose(physics: physics, settings: CatSettings.shared, size: bounds.size, status: status)
+        CatRenderer.draw(
+            in: ctx,
+            physics: duoEngine.leftPhysics,
+            showPermissionPill: status.needsAttention,
+            permissionPillText: status.permissionPillText,
+            partnerPhysics: settings.duoMode ? duoEngine.rightPhysics : nil,
+            duoSparks: duoEngine.duoSparks
+        )
+        lastDrawnPose = RenderedPose(duoEngine: duoEngine, settings: settings, size: bounds.size, status: status)
         ctx.restoreGState()
     }
 
     func poseNeedsDisplay() -> Bool {
         guard let previous = lastDrawnPose else { return true }
         let current = RenderedPose(
-            physics: physics,
+            duoEngine: duoEngine,
             settings: CatSettings.shared,
             size: bounds.size,
             status: InputEngine.shared.status
@@ -185,9 +269,10 @@ final class CatCanvasView: NSView {
         guard let win = window else { return nil }
         let frame = win.frame
         guard frame.contains(screenPt) else { return nil }
-        let localX = (screenPt.x - frame.minX) / frame.width * CatPhysics.canvasSize.width
+        let canvasSize = CatPhysics.activeCanvasSize
+        let localX = (screenPt.x - frame.minX) / frame.width * canvasSize.width
         // Convert bottom-up screen Y to flipped top-down canvas Y
-        let localY = (frame.maxY - screenPt.y) / frame.height * CatPhysics.canvasSize.height
+        let localY = (frame.maxY - screenPt.y) / frame.height * canvasSize.height
         return CGPoint(x: localX, y: localY)
     }
 
@@ -207,7 +292,9 @@ final class CatCanvasView: NSView {
             }
             wasCursorInsideWindow = false
             lastHoverCanvasPt = nil
-            physics.updateTailHover(canvasPoint: nil)
+            lastHoverWasPartner = false
+            duoEngine.leftPhysics.updateTailHover(canvasPoint: nil)
+            duoEngine.rightPhysics.updateTailHover(canvasPoint: nil)
             if !win.ignoresMouseEvents {
                 win.ignoresMouseEvents = true
             }
@@ -216,12 +303,14 @@ final class CatCanvasView: NSView {
         }
 
         wasCursorInsideWindow = true
+        let canvasSize = CatPhysics.activeCanvasSize
         let pt = CGPoint(
-            x: (screenPt.x - winFrame.minX) / winFrame.width * CatPhysics.canvasSize.width,
-            y: (winFrame.maxY - screenPt.y) / winFrame.height * CatPhysics.canvasSize.height
+            x: (screenPt.x - winFrame.minX) / winFrame.width * canvasSize.width,
+            y: (winFrame.maxY - screenPt.y) / winFrame.height * canvasSize.height
         )
 
-        if CatSettings.shared.isEditMode {
+        let settings = CatSettings.shared
+        if settings.isEditMode {
             let editHit = CatRenderer.hitTestEditOverlay(point: pt)
             win.ignoresMouseEvents = (editHit < 0)
             if editHit == 10 || editHit == 11 {
@@ -241,29 +330,51 @@ final class CatCanvasView: NSView {
             return
         }
 
-        let catPt = CatSettings.shared.flipHorizontal
-            ? CGPoint(x: CatPhysics.canvasSize.width - pt.x, y: pt.y)
+        let catPt = settings.flipHorizontal
+            ? CGPoint(x: canvasSize.width - pt.x, y: pt.y)
             : pt
         let showPill = InputEngine.shared.status.needsAttention
-        let zone = CatRenderer.hitTest(point: catPt, physics: physics, showPermissionPill: showPill)
-        physics.updateTailHover(canvasPoint: catPt)
+        let (zone, isPartner) = CatRenderer.hitTestDuo(
+            point: catPt,
+            leftPhysics: duoEngine.leftPhysics,
+            rightPhysics: duoEngine.rightPhysics,
+            showPermissionPill: showPill
+        )
+        if settings.duoMode {
+            duoEngine.leftPhysics.updateTailHover(canvasPoint: CGPoint(x: catPt.x - 4.0, y: catPt.y))
+            duoEngine.rightPhysics.updateTailHover(canvasPoint: CGPoint(x: catPt.x - 84.0, y: catPt.y))
+        } else {
+            duoEngine.leftPhysics.updateTailHover(canvasPoint: catPt)
+        }
 
-        // Petting triggers strictly on the cat's head (never on keyboard or torso)!
+        // Petting triggers strictly on the buddy's head (routed independently in Duo Mode)!
         if zone == .head {
+            if lastHoverWasPartner != isPartner {
+                lastHoverCanvasPt = nil
+            }
             if let prev = lastHoverCanvasPt {
                 let delta = hypot(catPt.x - prev.x, catPt.y - prev.y)
                 if delta > 1.2 && delta < 80 {
-                    physics.registerPetStroke(canvasPoint: catPt, delta: delta, isHead: true)
+                    let targetPhysics = isPartner ? duoEngine.rightPhysics : duoEngine.leftPhysics
+                    let localPt: CGPoint
+                    if settings.duoMode {
+                        localPt = CGPoint(x: catPt.x - (isPartner ? 84.0 : 4.0), y: catPt.y)
+                    } else {
+                        localPt = catPt
+                    }
+                    targetPhysics.registerPetStroke(canvasPoint: localPt, delta: delta, isHead: true)
                 }
             }
             lastHoverCanvasPt = catPt
+            lastHoverWasPartner = isPartner
         } else {
             lastHoverCanvasPt = nil
+            lastHoverWasPartner = false
         }
 
         // Smart Click-Through logic (hold Option ⌥ to temporarily unlock Full Click-Through!)
         let optionHeld = NSEvent.modifierFlags.contains(.option)
-        if CatSettings.shared.fullClickThrough && !optionHeld {
+        if settings.fullClickThrough && !optionHeld {
             // Keep permission pill clickable only if permission isn't granted yet
             win.ignoresMouseEvents = (zone != .permissionPill)
             resetCursorIfNeeded()
@@ -297,17 +408,19 @@ final class CatCanvasView: NSView {
         guard let win = window else { return }
         let screenPt = NSEvent.mouseLocation
         let showPill = InputEngine.shared.status.needsAttention
+        let settings = CatSettings.shared
+        let canvasSize = CatPhysics.activeCanvasSize
 
         if let pt = canvasPoint(fromScreenPoint: screenPt) {
-            if CatSettings.shared.isEditMode {
+            if settings.isEditMode {
                 let hit = CatRenderer.hitTestEditOverlay(point: pt)
                 if hit == 10 {
-                    CatSettings.shared.flipHorizontal.toggle()
+                    settings.flipHorizontal.toggle()
                     needsDisplay = true
                     return
                 }
                 if hit == 11 {
-                    CatSettings.shared.isEditMode = false
+                    settings.isEditMode = false
                     needsDisplay = true
                     return
                 }
@@ -326,18 +439,23 @@ final class CatCanvasView: NSView {
                 }
             }
 
-            let catPt = CatSettings.shared.flipHorizontal
-                ? CGPoint(x: CatPhysics.canvasSize.width - pt.x, y: pt.y)
+            let catPt = settings.flipHorizontal
+                ? CGPoint(x: canvasSize.width - pt.x, y: pt.y)
                 : pt
-            let zone = CatRenderer.hitTest(point: catPt, physics: physics, showPermissionPill: showPill)
+            let (zone, _) = CatRenderer.hitTestDuo(
+                point: catPt,
+                leftPhysics: duoEngine.leftPhysics,
+                rightPhysics: duoEngine.rightPhysics,
+                showPermissionPill: showPill
+            )
             if zone == .permissionPill {
                 onRequestPermission?()
                 return
             }
 
-            // Double-clicking the cat toggles the interactive resize & flip box!
-            if event.clickCount == 2 && (zone == .head || zone == .body || CatSettings.shared.isEditMode) {
-                CatSettings.shared.isEditMode.toggle()
+            // Double-clicking the buddy toggles the interactive resize & flip box!
+            if event.clickCount == 2 && (zone == .head || zone == .body || settings.isEditMode) {
+                settings.isEditMode.toggle()
                 needsDisplay = true
                 return
             }
@@ -346,21 +464,25 @@ final class CatCanvasView: NSView {
         isDragging = true
         dragStartScreenPt = screenPt
         dragStartWindowOrigin = win.frame.origin
-        physics.setDragging(true, dragDx: 0)
+        duoEngine.leftPhysics.setDragging(true, dragDx: 0)
+        if settings.duoMode {
+            duoEngine.rightPhysics.setDragging(true, dragDx: 0)
+        }
         NSCursor.closedHand.set()
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let win = window else { return }
         let currentScreenPt = NSEvent.mouseLocation
+        let canvasSize = CatPhysics.activeCanvasSize
         if activeResizeCorner >= 0 {
             let dx = abs(currentScreenPt.x - resizeAnchorScreenPt.x)
             let dy = abs(currentScreenPt.y - resizeAnchorScreenPt.y)
-            let sx = dx / CatPhysics.canvasSize.width
-            let sy = dy / CatPhysics.canvasSize.height
+            let sx = dx / canvasSize.width
+            let sy = dy / canvasSize.height
             let newScale = max(0.45, min(2.50, max(sx, sy)))
-            let newW = CatPhysics.canvasSize.width * newScale
-            let newH = CatPhysics.canvasSize.height * newScale
+            let newW = canvasSize.width * newScale
+            let newH = canvasSize.height * newScale
             let originX = (activeResizeCorner == 0 || activeResizeCorner == 2)
                 ? (resizeAnchorScreenPt.x - newW)
                 : resizeAnchorScreenPt.x
@@ -379,7 +501,11 @@ final class CatCanvasView: NSView {
             y: dragStartWindowOrigin.y + (currentScreenPt.y - dragStartScreenPt.y)
         )
         let stepDx = newOrigin.x - prevX
-        physics.setDragging(true, dragDx: CatSettings.shared.flipHorizontal ? -stepDx : stepDx)
+        let dragDx = CatSettings.shared.flipHorizontal ? -stepDx : stepDx
+        duoEngine.leftPhysics.setDragging(true, dragDx: dragDx)
+        if CatSettings.shared.duoMode {
+            duoEngine.rightPhysics.setDragging(true, dragDx: dragDx)
+        }
         win.setFrameOrigin(newOrigin)
     }
 
@@ -392,7 +518,8 @@ final class CatCanvasView: NSView {
         }
         guard isDragging else { return }
         isDragging = false
-        physics.setDragging(false)
+        duoEngine.leftPhysics.setDragging(false)
+        duoEngine.rightPhysics.setDragging(false)
         NSCursor.openHand.set()
         OverlayWindow.saveWindowOrigin(win.frame.origin)
     }
@@ -414,9 +541,10 @@ final class OverlayWindow: NSPanel {
 
     init() {
         let scale = CatSettings.shared.scale
+        let canvasSize = CatPhysics.activeCanvasSize
         let size = CGSize(
-            width: CatPhysics.canvasSize.width * scale,
-            height: CatPhysics.canvasSize.height * scale
+            width: canvasSize.width * scale,
+            height: canvasSize.height * scale
         )
         let origin = OverlayWindow.initialOrigin(for: size)
 
@@ -482,15 +610,41 @@ final class OverlayWindow: NSPanel {
     func applyScale(_ newScale: CGFloat) {
         CatSettings.shared.scale = newScale
         let oldFrame = frame
+        let canvasSize = CatPhysics.activeCanvasSize
         let newSize = CGSize(
-            width: CatPhysics.canvasSize.width * newScale,
-            height: CatPhysics.canvasSize.height * newScale
+            width: canvasSize.width * newScale,
+            height: canvasSize.height * newScale
         )
         // Anchor bottom-center so scaling feels grounded
         let newOrigin = CGPoint(
             x: oldFrame.midX - newSize.width * 0.5,
             y: oldFrame.minY
         )
+        setFrame(CGRect(origin: newOrigin, size: newSize), display: true)
+        catView.needsDisplay = true
+        Self.saveWindowOrigin(newOrigin)
+    }
+
+    /// Resizes window width around horizontal center (`midX`) when toggling Duo Mode,
+    /// preserving `CatSettings.shared.scale` and clamping cleanly inside the active screen.
+    func syncCanvasSizeForDuoMode() {
+        let scale = CatSettings.shared.scale
+        let canvasSize = CatPhysics.activeCanvasSize
+        let oldFrame = frame
+        let newSize = CGSize(
+            width: canvasSize.width * scale,
+            height: canvasSize.height * scale
+        )
+        var newOrigin = CGPoint(
+            x: oldFrame.midX - newSize.width * 0.5,
+            y: oldFrame.minY
+        )
+        if let visible = (screen ?? NSScreen.main)?.visibleFrame {
+            let maxX = max(visible.minX, visible.maxX - newSize.width)
+            let maxY = max(visible.minY, visible.maxY - newSize.height)
+            newOrigin.x = min(max(newOrigin.x, visible.minX), maxX)
+            newOrigin.y = min(max(newOrigin.y, visible.minY), maxY)
+        }
         setFrame(CGRect(origin: newOrigin, size: newSize), display: true)
         catView.needsDisplay = true
         Self.saveWindowOrigin(newOrigin)
