@@ -125,6 +125,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         lastFrameTime = CACurrentMediaTime()
         wakeRenderLoopIfNeeded(forceActive: true)
+
+        if UserDefaults.standard.bool(forKey: "KKcat.AutoPromptListenEventOnce") {
+            UserDefaults.standard.removeObject(forKey: "KKcat.AutoPromptListenEventOnce")
+            if InputEngine.shared.status == .needsPermission {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    InputEngine.shared.requestPermissionsAndOpenSettings()
+                }
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -505,6 +514,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
             grantItem.target = self
             menu.addItem(grantItem)
+
+            let resetTCCItem = NSMenuItem(
+                title: tr("🔄 已勾选仍提示？重置旧签名授权缓存...", "🔄 Already Checked? Reset Stale Signature Grant..."),
+                action: #selector(resetStaleTCCAndReauthorize),
+                keyEquivalent: ""
+            )
+            resetTCCItem.target = self
+            menu.addItem(resetTCCItem)
         }
 
         // Live stats
@@ -780,8 +797,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             if response != .alertSecondButtonReturn { return }
+        } else if InputEngine.shared.permissionRequestCount >= 1 {
+            NSApp.activate(ignoringOtherApps: true)
+            let en = CatSettings.shared.isEnglish
+            let alert = NSAlert()
+            alert.messageText = en
+                ? "Input Monitoring Still Locked"
+                : "仍未获取到「输入监控」权限"
+            alert.informativeText = en
+                ? "If KKcat is already toggled ON in System Settings -> Input Monitoring, macOS may be holding an older certificate record. Click 'Reset & Re-authorize' to clear the stale record and re-bind cleanly, or 'Restart KKcat' if you just turned the switch on."
+                : "如果系统设置「隐私与安全性 -> 输入监控」里 KKcat 已经是开启状态，说明系统缓存了旧版开发证书的签名指纹（仅开关按钮不会刷新证书指纹）。\n\n点击「重置旧授权并重新绑定」即可一键清除旧指纹并重新弹窗绑定；若您刚刚才打开开关，点击「重启 KKcat」即可生效。"
+            alert.addButton(withTitle: en ? "Reset & Re-authorize" : "重置旧授权并重新绑定")
+            alert.addButton(withTitle: en ? "Restart KKcat" : "重启 KKcat")
+            alert.addButton(withTitle: en ? "Open Settings Only" : "仅打开系统设置")
+            alert.addButton(withTitle: en ? "Cancel" : "取消")
+            let resp = alert.runModal()
+            if resp == .alertFirstButtonReturn {
+                performTCCResetAndRelaunch()
+                return
+            } else if resp == .alertSecondButtonReturn {
+                relaunchApp()
+                return
+            } else if resp != .alertThirdButtonReturn {
+                return
+            }
         }
         InputEngine.shared.requestPermissionsAndOpenSettings()
+    }
+
+    @objc private func resetStaleTCCAndReauthorize() {
+        performTCCResetAndRelaunch()
+    }
+
+    private func performTCCResetAndRelaunch() {
+        _ = InputEngine.shared.resetStaleTCCPermission()
+        UserDefaults.standard.set(true, forKey: "KKcat.AutoPromptListenEventOnce")
+        UserDefaults.standard.synchronize()
+        let bundleURL = Bundle.main.bundleURL
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: config) { _, _ in
+            DispatchQueue.main.async {
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     @objc private func toggleVisibility() {

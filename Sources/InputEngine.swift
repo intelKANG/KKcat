@@ -100,9 +100,11 @@ final class InputEngine {
     // Cached permission flags refreshed at startup and in the watchdog timer.
     private var inputMonitoringAllowed = false
     private var keyboardMonitoringAllowed = false
+    private var fastPollDeadline: CFTimeInterval = CACurrentMediaTime() + 90.0
+    private(set) var permissionRequestCount: Int = 0
 
     var status: InputEngineStatus {
-        guard keyboardMonitoringAllowed else { return .needsPermission }
+        guard keyboardMonitoringAllowed || isHIDActive || isTapActive else { return .needsPermission }
         if isHIDActive && isTapActive { return .fullHardware }
         if isHIDActive { return .hidOnly }
         if isTapActive { return .eventTapOnly }
@@ -157,11 +159,22 @@ final class InputEngine {
         let wakeNames: [NSNotification.Name] = [
             NSWorkspace.didWakeNotification,
             NSWorkspace.screensDidWakeNotification,
-            NSWorkspace.sessionDidBecomeActiveNotification
+            NSWorkspace.sessionDidBecomeActiveNotification,
+            NSWorkspace.didActivateApplicationNotification
         ]
         for name in wakeNames {
-            let obs = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            let obs = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 guard let self else { return }
+                if name == NSWorkspace.didActivateApplicationNotification {
+                    // Only re-check when returning from or focusing System Settings while permission is pending
+                    guard self.status.needsAttention else { return }
+                    let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+                    if frontID == "com.apple.systempreferences" || frontID == "com.apple.Settings" {
+                        self.fastPollDeadline = CACurrentMediaTime() + 90.0
+                    }
+                    self.checkPermissionsTick()
+                    return
+                }
                 self.isEnvironmentSleeping = false
                 self.rolloverDayIfNeeded()
                 self.checkPermissionsTick()
@@ -169,7 +182,7 @@ final class InputEngine {
             workspaceObservers.append(obs)
         }
 
-        schedulePermissionCheckTimer(fast: status.needsAttention)
+        schedulePermissionCheckTimer(fast: status.needsAttention && CACurrentMediaTime() < fastPollDeadline)
     }
 
     func stop() {
@@ -200,8 +213,8 @@ final class InputEngine {
             currentPermissionPollInterval = 0
             return
         }
-        let interval: TimeInterval = fast ? 1.5 : 10.0
-        let tolerance: TimeInterval = fast ? 0.25 : 3.0
+        let interval: TimeInterval = fast ? 1.5 : 15.0
+        let tolerance: TimeInterval = fast ? 0.25 : 4.0
         if permissionCheckTimer != nil && currentPermissionPollInterval == interval {
             return
         }
@@ -238,8 +251,16 @@ final class InputEngine {
                 stopEventTap()
             }
         }
+        let now = CACurrentMediaTime()
+        let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        let inSystemSettings = (frontID == "com.apple.systempreferences" || frontID == "com.apple.Settings")
+        if inSystemSettings && !isTapActive {
+            // Probe listen-only EventTap in case SkyLight cached an earlier preflight false in this PID
+            tryStartEventTap(allowUnpreflightedProbe: true)
+        }
         let current = status
-        schedulePermissionCheckTimer(fast: current.needsAttention)
+        let wantFast = current.needsAttention && (now < fastPollDeadline || inSystemSettings)
+        schedulePermissionCheckTimer(fast: wantFast)
         if current != prevStatus {
             notifyStatus()
         }
@@ -263,10 +284,30 @@ final class InputEngine {
 
     /// Request macOS Input Monitoring permission and open System Settings directly.
     func requestPermissionsAndOpenSettings() {
+        permissionRequestCount += 1
+        fastPollDeadline = CACurrentMediaTime() + 120.0
+        schedulePermissionCheckTimer(fast: true)
         CGRequestListenEventAccess()
         IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Purge stale TCC code-signing requirement (e.g. after switching Apple Development -> Developer ID cert)
+    /// so macOS binds Input Monitoring cleanly to the current app bundle signature.
+    @discardableResult
+    func resetStaleTCCPermission() -> Bool {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return false }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        proc.arguments = ["reset", "ListenEvent", bundleID]
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        } catch {
+            return false
         }
     }
 
@@ -460,9 +501,9 @@ final class InputEngine {
 
     // MARK: - Layer 2: CGEventTap (Listen-Only Companion for Trackpad, Virtual Keys & Scroll)
 
-    private func tryStartEventTap() {
+    private func tryStartEventTap(allowUnpreflightedProbe: Bool = false) {
         guard !isTapActive else { return }
-        guard keyboardMonitoringAllowed else { return }
+        guard keyboardMonitoringAllowed || allowUnpreflightedProbe else { return }
 
         var mask: CGEventMask = 0
         let types: [CGEventType] = [
