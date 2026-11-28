@@ -10,6 +10,13 @@ enum KeyboardTheme: String, CaseIterable {
     case retroCream = "复古奶油灰"
 }
 
+enum KeyboardMarqueeMode: String, CaseIterable {
+    case sweep = "sweep"
+    case loop = "loop"
+    case ripple = "ripple"
+    case all = "all"
+}
+
 enum CatCoatTheme: String, CaseIterable {
     case silverWuhua = "银渐层-五花"
     case silverShaded = "银渐层-Milkee"
@@ -142,6 +149,12 @@ final class CatSettings {
     var keyboardMarquee: Bool {
         didSet { UserDefaults.standard.set(keyboardMarquee, forKey: "kkPaw.KeyboardMarquee") }
     }
+    var marqueeMode: KeyboardMarqueeMode {
+        didSet { UserDefaults.standard.set(marqueeMode.rawValue, forKey: "kkPaw.MarqueeMode") }
+    }
+    var musicHeadphones: Bool {
+        didSet { UserDefaults.standard.set(musicHeadphones, forKey: "kkPaw.MusicHeadphones") }
+    }
     var highFrameRate: Bool {
         didSet { UserDefaults.standard.set(highFrameRate, forKey: "kkPaw.HighFPS") }
     }
@@ -222,6 +235,13 @@ final class CatSettings {
         showKeyBadges = Self.readBool(d, "ShowKeyBadges", default: true)
         showKeyLegends = Self.readBool(d, "ShowKeyLegends", default: true)
         keyboardMarquee = Self.readBool(d, "KeyboardMarquee", default: false)
+        if let rawMarquee = Self.readString(d, "MarqueeMode"),
+           let mode = KeyboardMarqueeMode(rawValue: rawMarquee) {
+            marqueeMode = mode
+        } else {
+            marqueeMode = .ripple
+        }
+        musicHeadphones = Self.readBool(d, "MusicHeadphones", default: true)
         highFrameRate = Self.readBool(d, "HighFPS", default: true)
         autoHideFullscreen = Self.readBool(d, "AutoHideFullscreen", default: false)
         flipHorizontal = Self.readBool(d, "FlipHorizontal", default: false)
@@ -331,6 +351,14 @@ struct PurrSparkle {
     let isSleepZ: Bool
 }
 
+struct MusicNoteParticle {
+    var position: CGPoint
+    var velocity: CGPoint
+    var age: CGFloat = 0
+    let lifetime: CGFloat = 1.45
+    let isDoubleNote: Bool
+}
+
 struct ScriptedFrameInput {
     var now: CFTimeInterval
     var activeKeys: Set<PhysicalKey>
@@ -363,6 +391,7 @@ final class CatPhysics {
         didSet {
             if abs(phaseOffset - oldValue) > 0.001 {
                 tailPhase += (phaseOffset - oldValue)
+                musicBeatPhase += (phaseOffset - oldValue) * 0.55
                 nextBlinkTime = max(0.8, 3.2 + phaseOffset * 0.7)
             }
         }
@@ -441,17 +470,36 @@ final class CatPhysics {
     var huntIntensity = Spring1D(0)  // 0 = normal slit pupils, 1 = full hunting crouch + big round boba pupils!
     var scruffDrag = Spring1D(0)     // 0 = seated, 1 = picked up by neck scruff
     var scruffSwing = Spring1D(0)    // pendulum sway while dragged horizontally
+    var scruffSwingY = Spring1D(0)   // vertical drag inertia while lifted up/down
+    var scruffTailSwing = Spring1D(0) // secondary tail whip inertia while dragged horizontally
+    var scruffDizzyIntensity = Spring1D(0) // 0 = clear, 1 = shake-dizzy spiral eyes (no collapse)
     var lieIntensity = Spring1D(0)   // 0 = sitting, 1 = lying cozily on keyboard while idle
     var angerIntensity = Spring1D(0) // 0 = calm, 1 = angry from very fast typing
     var dizzyIntensity = Spring1D(0) // 0 = clear, 1 = dizzy spiral eyes + slumped beside keyboard
     private(set) var dizzyPhase: CGFloat = 0
     private var isScruffDragging = false
     private var scruffDragDx: CGFloat = 0
+    private var scruffDragDy: CGFloat = 0
+    private var scruffShakeDuration: CGFloat = 0
+    private var scruffLastSign: CGFloat = 0
+    private var scruffReversalCount: Int = 0
+    private var scruffLastReversalTime: CFTimeInterval = 0
+    private var scruffDizzyTimer: CGFloat = 0
+    private var highKpmSustainedDuration: CGFloat = 0
+    private var angerEpisodeTimer: CGFloat = 0
+    private var angerCooldown: CGFloat = 0
     private var fastMouseDuration: CGFloat = 0
     private var dizzyTimer: CGFloat = 0
     var mouseOffset = Spring2D(.zero)
     var mousePressLeft = Spring1D(0)
     var mousePressRight = Spring1D(0)
+    var mousePressMiddle = Spring1D(0)
+
+    // Music headphones & beat vibe
+    var musicHeadphoneIntensity = Spring1D(0)
+    private(set) var musicBeatPhase: CGFloat = 0
+    var musicNotes: [MusicNoteParticle] = []
+    private var musicNoteCooldown: CGFloat = 0.6
 
     // Paw mode flags (for crisp outline & posture rendering)
     private(set) var leftPawOnMouse = false
@@ -521,8 +569,9 @@ final class CatPhysics {
     var isDeeplySettled: Bool {
         !isMarqueeAnimating
             && keyGlow.isEmpty && floatingKeycaps.isEmpty && sparkles.isEmpty
+            && musicHeadphoneIntensity.value <= 0.01 && musicNotes.isEmpty
             && !isBlinking && !isYawning && petHeadIntensity <= 0.01 && petBodyIntensity <= 0.01
-            && huntIntensity.value <= 0.01 && scruffDrag.value <= 0.01
+            && huntIntensity.value <= 0.01 && scruffDrag.value <= 0.01 && scruffDizzyIntensity.value <= 0.01
             && angerIntensity.value <= 0.01 && dizzyIntensity.value <= 0.01
             && duoSnuggleSquint <= 0.01 && duoHuntBoost <= 0.01 && duoAngerBoost <= 0.01
             && duoPawOverride.left == nil && duoPawOverride.right == nil
@@ -619,6 +668,9 @@ final class CatPhysics {
             if button == 0 {
                 mousePressLeft.target = 1.0
                 leftPaw.y.velocity += 130
+            } else if button == 2 {
+                mousePressMiddle.target = 1.0
+                leftPaw.y.velocity += 115
             } else {
                 mousePressRight.target = 1.0
                 leftPaw.y.velocity += 110
@@ -636,20 +688,41 @@ final class CatPhysics {
             }
         } else {
             if button == 0 { mousePressLeft.target = 0 }
+            else if button == 2 { mousePressMiddle.target = 0 }
             else { mousePressRight.target = 0 }
         }
     }
 
     /// Called by OverlayWindow when the user drags the cat window (triggers scruff-pickup posture!).
-    func setDragging(_ dragging: Bool, dragDx: CGFloat = 0) {
+    func setDragging(_ dragging: Bool, dragDx: CGFloat = 0, dragDy: CGFloat = 0) {
         isScruffDragging = dragging
         if dragging {
             scruffDragDx = dragDx
+            scruffDragDy = dragDy
             sleepiness = 0
             dizzyTimer = 0
             fastMouseDuration = 0
+
+            // Detect rapid horizontal shake reversals while dragging
+            if abs(dragDx) >= 4.0 {
+                let sign: CGFloat = dragDx > 0 ? 1.0 : -1.0
+                let now = CACurrentMediaTime()
+                if scruffLastSign != 0 && sign != scruffLastSign {
+                    if now - scruffLastReversalTime < 0.45 {
+                        scruffReversalCount += 1
+                    } else {
+                        scruffReversalCount = 1
+                    }
+                    scruffLastReversalTime = now
+                }
+                scruffLastSign = sign
+            }
         } else {
             scruffDragDx = 0
+            scruffDragDy = 0
+            scruffShakeDuration = 0
+            scruffLastSign = 0
+            scruffReversalCount = 0
             // Cute soft squash bounce when set back down
             bodySquash.velocity -= 1.8
         }
@@ -928,31 +1001,118 @@ final class CatPhysics {
         dizzyIntensity.step(dt: dt, stiffness: 75, damping: 14)
         let dizzy = max(0, min(1, dizzyIntensity.value))
 
-        // 2c. Scruff-drag pickup, idle lie-on-keyboard, and fast-typing anger
+        // 2c. 2D Scruff-drag inertia + shake-dizzy, idle lie-on-keyboard, episodic anger, and music headphones
         scruffDrag.target = isScruffDragging ? 1.0 : 0.0
-        scruffSwing.target = isScruffDragging ? max(-0.34, min(0.34, -scruffDragDx * 0.018)) : 0.0
+        scruffSwing.target = isScruffDragging ? max(-0.36, min(0.36, -scruffDragDx * 0.018)) : 0.0
+        scruffSwingY.target = isScruffDragging ? max(-1.0, min(1.0, -scruffDragDy * 0.045)) : 0.0
+        scruffTailSwing.target = isScruffDragging ? max(-1.0, min(1.0, -scruffDragDx * 0.032)) : 0.0
         scruffDragDx *= 0.82
+        scruffDragDy *= 0.80
         scruffDrag.step(dt: dt, stiffness: 170, damping: 16)
         scruffSwing.step(dt: dt, stiffness: 110, damping: 10)
+        scruffSwingY.step(dt: dt, stiffness: 130, damping: 12)
+        scruffTailSwing.step(dt: dt, stiffness: 75, damping: 8.5)
         let scruff = max(0, min(1, scruffDrag.value))
+
+        if isScruffDragging {
+            let recentlyReversing = scruffReversalCount >= 2 && (now - scruffLastReversalTime) < 0.45
+            if recentlyReversing {
+                scruffShakeDuration += dt
+                if scruffShakeDuration >= 1.1 {
+                    scruffDizzyTimer = 2.5
+                    scruffShakeDuration = 0
+                    scruffReversalCount = 0
+                }
+            } else if now - scruffLastReversalTime >= 0.45 {
+                scruffShakeDuration = max(0, scruffShakeDuration - dt * 1.4)
+                scruffReversalCount = 0
+            }
+        }
+        if scruffDizzyTimer > 0 {
+            scruffDizzyTimer = max(0, scruffDizzyTimer - dt)
+            scruffDizzyIntensity.target = 1.0
+            if dizzyTimer <= 0 && fastMouseDuration <= 6.8 {
+                dizzyPhase += dt * 7.5
+            }
+        } else {
+            scruffDizzyIntensity.target = 0.0
+        }
+        scruffDizzyIntensity.step(dt: dt, stiffness: 90, damping: 14)
 
         lieIntensity.target = (!isScruffDragging && dizzyTimer <= 0 && sleepiness > 0.65)
             ? min(1.0, (sleepiness - 0.65) / 0.30) : 0.0
         lieIntensity.step(dt: dt, stiffness: 55, damping: 14)
         let lie = max(0, min(1, lieIntensity.value))
 
+        // Episodic anger: >= 3.0s sustained kpm >= 260 -> 4.2s burst -> 24...32s cooldown (petHead drains 2.6x faster!)
+        if angerCooldown > 0 {
+            angerCooldown = max(0, angerCooldown - dt)
+        }
         let kpm = CGFloat(engine.currentKPM)
-        let baseAnger: CGFloat = (!isScruffDragging && dizzyTimer <= 0 && kpm >= 240)
-            ? min(1.0, (kpm - 240.0) / 140.0) : 0.0
+        let canBuildAnger = !isScruffDragging && dizzyTimer <= 0 && scruffDizzyTimer <= 0 && sleepiness < 0.3
+        if angerEpisodeTimer > 0 {
+            if isScruffDragging || dizzyTimer > 0 || scruffDizzyTimer > 0 {
+                angerEpisodeTimer = 0
+                angerCooldown = CGFloat.random(in: 24.0...32.0)
+            } else {
+                let drainRate: CGFloat = petHeadIntensity > 0.2 ? 2.6 : 1.0
+                angerEpisodeTimer = max(0, angerEpisodeTimer - dt * drainRate)
+                if angerEpisodeTimer <= 0 {
+                    angerCooldown = CGFloat.random(in: 24.0...32.0)
+                }
+            }
+            highKpmSustainedDuration = 0
+        } else if canBuildAnger && angerCooldown <= 0 && kpm >= 260 {
+            highKpmSustainedDuration += dt
+            if highKpmSustainedDuration >= 3.0 {
+                angerEpisodeTimer = 4.2
+                highKpmSustainedDuration = 0
+            }
+        } else {
+            highKpmSustainedDuration = max(0, highKpmSustainedDuration - dt * 1.5)
+        }
+        let baseAnger: CGFloat = angerEpisodeTimer > 0 ? min(1.0, angerEpisodeTimer / 0.6) : 0.0
         angerIntensity.target = min(1.0, max(baseAnger, duoAngerBoost))
         angerIntensity.step(dt: dt, stiffness: 70, damping: 14)
         let anger = max(0, min(1, angerIntensity.value))
 
+        // Music headphones & beat vibe
+        let wantsHeadphones = CatSettings.shared.musicHeadphones
+            && MusicDetector.shared.isPlayingMusic
+            && sleepiness < 0.55
+            && !isScruffDragging
+            && dizzyIntensity.value < 0.3
+        musicHeadphoneIntensity.target = wantsHeadphones ? 1.0 : 0.0
+        musicHeadphoneIntensity.step(dt: dt, stiffness: 110, damping: 16)
+        let musicVibe = max(0, min(1, musicHeadphoneIntensity.value))
+        if musicVibe > 0.05 {
+            musicBeatPhase += dt * 4.6
+            musicNoteCooldown -= dt
+            if musicNoteCooldown <= 0 {
+                musicNoteCooldown = CGFloat.random(in: 1.25...1.6)
+                let sideSign: CGFloat = Bool.random() ? 1.0 : -1.0
+                let nx = CatPhysics.seatAnchor.x + bodyShiftX.value + sideSign * CGFloat.random(in: 24...44)
+                let ny = 82 + headOffsetY.value + CGFloat.random(in: -10...6)
+                musicNotes.append(MusicNoteParticle(
+                    position: CGPoint(x: nx, y: ny),
+                    velocity: CGPoint(x: sideSign * CGFloat.random(in: 8...18), y: -CGFloat.random(in: 20...30)),
+                    age: 0,
+                    isDoubleNote: Bool.random()
+                ))
+                if musicNotes.count > 4 {
+                    musicNotes.removeFirst(musicNotes.count - 4)
+                }
+            }
+        } else {
+            musicNoteCooldown = min(musicNoteCooldown, 0.5)
+        }
+
         // 3. Determine limb targets (Left Paw, Right Paw, 3rd-Key Hind Foot!)
         let tapHoldWindow: CFTimeInterval = 0.14
         let allowMouse = (duoRole != .right)
-        let mouseRecent = allowMouse && ((now - curLastMouseMove < 2.2) || curLeftMouse || curRightMouse)
-        let mouseActivelyUsed = allowMouse && ((now - curLastMouseMove < 0.75) || curLeftMouse || curRightMouse)
+        let curMiddleMouse = mousePressMiddle.target > 0.5
+        let mouseRecent = allowMouse && ((now - curLastMouseMove < 2.2) || curLeftMouse || curRightMouse || curMiddleMouse)
+        let mouseActivelyUsed = allowMouse && ((now - curLastMouseMove < 0.75) || curLeftMouse || curRightMouse || curMiddleMouse)
 
         var leftKey: PhysicalKey? = nil
         var rightKey: PhysicalKey? = nil
@@ -1051,13 +1211,16 @@ final class CatPhysics {
             mouseOffset.step(dt: dt, stiffness: 120, damping: 16)
             mousePressLeft.step(dt: dt, stiffness: 400, damping: 24)
             mousePressRight.step(dt: dt, stiffness: 400, damping: 24)
+            mousePressMiddle.step(dt: dt, stiffness: 400, damping: 24)
         } else {
             mouseOffset.target = .zero
             mousePressLeft.target = 0
             mousePressRight.target = 0
+            mousePressMiddle.target = 0
             mouseOffset.step(dt: dt, stiffness: 120, damping: 16)
             mousePressLeft.step(dt: dt, stiffness: 400, damping: 24)
             mousePressRight.step(dt: dt, stiffness: 400, damping: 24)
+            mousePressMiddle.step(dt: dt, stiffness: 400, damping: 24)
         }
 
         let liveMouseCenter = CGPoint(
@@ -1067,7 +1230,7 @@ final class CatPhysics {
 
         // Left paw target (dangles limply during scruff pickup / duo interaction override / sprawls when dizzy / tucks when lying)
         if scruff > 0.35 {
-            leftPaw.target = CGPoint(x: CatPhysics.seatAnchor.x - 16 + scruffSwing.value * 26, y: CatPhysics.seatAnchor.y + 12)
+            leftPaw.target = CGPoint(x: CatPhysics.seatAnchor.x - 16 + scruffSwing.value * 26, y: CatPhysics.seatAnchor.y + 12 + scruffSwingY.value * 5.0)
             leftPawTyping = true
             leftPawOnMouse = false
         } else if let overrideLeft = duoPawOverride.left {
@@ -1096,7 +1259,7 @@ final class CatPhysics {
 
         // Right paw target
         if scruff > 0.35 {
-            rightPaw.target = CGPoint(x: CatPhysics.seatAnchor.x + 16 + scruffSwing.value * 26, y: CatPhysics.seatAnchor.y + 12)
+            rightPaw.target = CGPoint(x: CatPhysics.seatAnchor.x + 16 + scruffSwing.value * 26, y: CatPhysics.seatAnchor.y + 12 + scruffSwingY.value * 5.0)
             rightPawTyping = true
         } else if let overrideRight = duoPawOverride.right {
             rightPaw.target = overrideRight
@@ -1172,8 +1335,9 @@ final class CatPhysics {
         // Keep body sleek & natural during lie/dizzy (zero fat distortion; renderer handles smooth rigid fall & forward sprawl!)
         bodySquash.target = 1.0 - hunt * 0.11 + scruff * 0.16
 
+        let musicNodY = musicVibe > 0.05 ? sin(musicBeatPhase * 2.0) * 2.2 * musicVibe : 0
         headOffsetY.target = ((leftPawTyping || rightPawTyping) ? 3.5 : (sleepiness * 5.0 + hunt * 10.5))
-            - scruff * 10.0
+            - scruff * 10.0 + musicNodY
         earFold.target = max(petHeadIntensity * 0.7, petBodyIntensity * 0.45) + sleepiness * 0.25 - hunt * 0.18
             + scruff * 0.35 + anger * 0.45 + dizzy * 0.35 + duoEarFoldBoost
         earTwitch.target = 0
@@ -1226,6 +1390,7 @@ final class CatPhysics {
         }
 
         // Head turns smoothly in 2.5D (yaw & pitch) — locks on faster during hunting mode!
+        let musicPitchNod = musicVibe > 0.05 ? sin(musicBeatPhase * 2.0) * 0.08 * musicVibe : 0
         if let yawOverride = duoHeadYawOverride {
             headYaw.target = max(-1.0, min(1.0, yawOverride))
             headPitch.target = 0.05
@@ -1234,18 +1399,19 @@ final class CatPhysics {
             headPitch.target = 0.45 * sleepiness
         } else {
             headYaw.target = max(-1.0, min(1.0, lookTargetX))
-            headPitch.target = max(-1.0, min(1.0, lookTargetY))
+            headPitch.target = max(-1.0, min(1.0, lookTargetY + musicPitchNod))
         }
         let headStiff: CGFloat = 88 + hunt * 75
         let headDamp: CGFloat = 14.5 + hunt * 4.5
         headYaw.step(dt: dt, stiffness: headStiff, damping: headDamp)
         headPitch.step(dt: dt, stiffness: headStiff, damping: headDamp)
 
-        // Subtle natural head roll coupled to head turning (curious tilt / locked-on hunt!)
+        // Subtle natural head roll coupled to head turning (curious tilt / locked-on hunt / music sway!)
+        let musicSway = musicVibe > 0.05 ? sin(musicBeatPhase) * 0.065 * musicVibe : 0
         if let tiltOverride = duoHeadTiltOverride {
             headTilt.target = tiltOverride
         } else if now - lastPetTime > 0.28 {
-            headTilt.target = bodyTilt.target * 0.45 + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04 + lie * 0.12
+            headTilt.target = bodyTilt.target * 0.45 + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04 + lie * 0.12 + musicSway
         }
         headTilt.step(dt: dt, stiffness: 130, damping: 16)
 
@@ -1326,13 +1492,21 @@ final class CatPhysics {
             }
         }
 
-        // 10. Update purr / sleep particles
+        // 10. Update purr / sleep / music note particles
         for i in sparkles.indices.reversed() {
             sparkles[i].age += dt
             sparkles[i].position.x += sparkles[i].velocity.x * dt
             sparkles[i].position.y += sparkles[i].velocity.y * dt
             if sparkles[i].age >= sparkles[i].lifetime {
                 sparkles.remove(at: i)
+            }
+        }
+        for i in musicNotes.indices.reversed() {
+            musicNotes[i].age += dt
+            musicNotes[i].position.x += musicNotes[i].velocity.x * dt + sin(musicNotes[i].age * 4.5) * 6.0 * dt
+            musicNotes[i].position.y += musicNotes[i].velocity.y * dt
+            if musicNotes[i].age >= musicNotes[i].lifetime {
+                musicNotes.remove(at: i)
             }
         }
     }

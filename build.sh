@@ -101,6 +101,7 @@ fi
 
 SWIFT_SOURCES=(
     "$ROOT/Sources/KeyMap.swift"
+    "$ROOT/Sources/MusicDetector.swift"
     "$ROOT/Sources/InputEngine.swift"
     "$ROOT/Sources/CatPhysics.swift"
     "$ROOT/Sources/DuoEngine.swift"
@@ -116,6 +117,7 @@ COMMON_FLAGS=(
     -swift-version 5
     -O
     -framework AppKit
+    -framework CoreAudio
     -framework CoreGraphics
     -framework QuartzCore
     -framework IOKit

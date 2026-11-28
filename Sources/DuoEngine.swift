@@ -34,6 +34,15 @@ final class DuoEngine {
         interactionKind != .none || !duoSparks.isEmpty
     }
 
+    var isMusicVibing: Bool {
+        let leftVibing = leftPhysics.musicHeadphoneIntensity.value > 0.02 || !leftPhysics.musicNotes.isEmpty
+        if CatSettings.shared.duoMode {
+            let rightVibing = rightPhysics.musicHeadphoneIntensity.value > 0.02 || !rightPhysics.musicNotes.isEmpty
+            return leftVibing || rightVibing
+        }
+        return leftVibing
+    }
+
     var isDeeplySettled: Bool {
         if CatSettings.shared.duoMode {
             return leftPhysics.isDeeplySettled && rightPhysics.isDeeplySettled && !isInteractionActive
@@ -147,6 +156,16 @@ final class DuoEngine {
         leftPhysics.triggerMouseClick(button: button, isDown: isDown)
         if CatSettings.shared.duoMode && isDown {
             rightPhysics.wakeGently()
+        }
+    }
+
+    func setDragging(_ dragging: Bool, dragDx: CGFloat = 0, dragDy: CGFloat = 0) {
+        leftPhysics.setDragging(dragging, dragDx: dragDx, dragDy: dragDy)
+        if CatSettings.shared.duoMode {
+            rightPhysics.setDragging(dragging, dragDx: dragDx, dragDy: dragDy)
+            if dragging && interactionKind != .none {
+                cancelActiveInteraction()
+            }
         }
     }
 

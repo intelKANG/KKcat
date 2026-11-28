@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isHandingOverToNewerCopy = false
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.0"
     }
 
     private var isEnvironmentAsleep: Bool {
@@ -127,6 +127,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         engine.start()
 
+        let musicDetector = MusicDetector.shared
+        musicDetector.onMusicStateChanged = { [weak self] _ in
+            self?.wakeRenderLoopIfNeeded(forceActive: false)
+        }
+        musicDetector.start()
+
         setupStatusItem()
         if isAutoStartEnabled() {
             // Migrate legacy LaunchAgent if present and keep app path updated
@@ -166,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             defaultCenter.removeObserver(obs)
         }
         appObservers.removeAll()
+        MusicDetector.shared.stop()
         InputEngine.shared.flushStats()
         InputEngine.shared.stop()
     }
@@ -475,7 +482,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let partner = duo.rightPhysics
         let input = InputEngine.shared
 
-        if duo.isDeeplySettled && !settings.isEditMode && !view.isDraggingOrResizing && now >= activeHoldUntil {
+        if duo.isDeeplySettled && !duo.isMusicVibing && !settings.isEditMode && !view.isDraggingOrResizing && now >= activeHoldUntil {
             return .paused
         }
 
@@ -488,6 +495,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || partner.petHeadIntensity > 0.02 || partner.petBodyIntensity > 0.02
             || partner.huntIntensity.value > 0.02 || partner.scruffDrag.value > 0.02
             || partner.angerIntensity.value > 0.02 || partner.dizzyIntensity.value > 0.02
+            || partner.scruffDizzyIntensity.value > 0.02
             || abs(partner.lieIntensity.value - partner.lieIntensity.target) > 0.04
             || partner.isYawning
             || (partner.sleepiness < 0.95 && partner.isBlinking)
@@ -497,7 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || (now - lastDirectInput) < 1.15
             || mouseMoving
             || !input.activeKeys.isEmpty
-            || input.leftMouseDown || input.rightMouseDown || input.otherMouseDown
+            || input.leftMouseDown || input.rightMouseDown || input.middleMouseDown || input.otherMouseDown
             || view.isDraggingOrResizing
             || duo.isInteractionActive
             || partnerActive
@@ -506,10 +514,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || physics.petHeadIntensity > 0.02 || physics.petBodyIntensity > 0.02
             || physics.huntIntensity.value > 0.02 || physics.scruffDrag.value > 0.02
             || physics.angerIntensity.value > 0.02 || physics.dizzyIntensity.value > 0.02
+            || physics.scruffDizzyIntensity.value > 0.02
             || abs(physics.lieIntensity.value - physics.lieIntensity.target) > 0.04
             || wasYawning || physics.isYawning
             || (physics.sleepiness < 0.95 && (wasBlinking || physics.isBlinking))
 
+        // When duo.isMusicVibing without active typing/cursor movement, stay at .idleSlow (12 Hz)
+        // for a smooth gentle music nod without burning 60 FPS battery.
         return isActive ? preferredActiveCadence : .idleSlow
     }
 
@@ -747,10 +758,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         badgesItem.state = settings.showKeyBadges ? .on : .off
         appearanceMenu.addItem(badgesItem)
 
-        let marqueeItem = NSMenuItem(title: tr("键盘流光", "Keyboard RGB"), action: #selector(toggleKeyboardMarquee), keyEquivalent: "")
-        marqueeItem.target = self
-        marqueeItem.state = settings.keyboardMarquee ? .on : .off
-        appearanceMenu.addItem(marqueeItem)
+        let headphonesItem = NSMenuItem(title: tr("听歌耳机", "Music Headphones"), action: #selector(toggleMusicHeadphones), keyEquivalent: "")
+        headphonesItem.target = self
+        headphonesItem.state = settings.musicHeadphones ? .on : .off
+        appearanceMenu.addItem(headphonesItem)
+
+        let marqueeMenu = NSMenu()
+        let marqueeOffItem = NSMenuItem(title: tr("关闭", "Off"), action: #selector(disableKeyboardMarquee), keyEquivalent: "")
+        marqueeOffItem.target = self
+        marqueeOffItem.state = !settings.keyboardMarquee ? .on : .off
+        marqueeMenu.addItem(marqueeOffItem)
+        marqueeMenu.addItem(.separator())
+
+        let marqueeOptions: [(KeyboardMarqueeMode, String, String)] = [
+            (.sweep, "扫光", "Sweep"),
+            (.loop, "循环", "Loop"),
+            (.ripple, "波纹", "Ripple"),
+            (.all, "轮播", "Cycle All")
+        ]
+        for (mode, zhTitle, enTitle) in marqueeOptions {
+            let item = NSMenuItem(title: tr(zhTitle, enTitle), action: #selector(selectKeyboardMarqueeMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode.rawValue
+            item.state = (settings.keyboardMarquee && settings.marqueeMode == mode) ? .on : .off
+            marqueeMenu.addItem(item)
+        }
+        let marqueeParent = NSMenuItem(title: tr("键盘流光", "Keyboard RGB"), action: nil, keyEquivalent: "")
+        marqueeParent.submenu = marqueeMenu
+        appearanceMenu.addItem(marqueeParent)
 
         let appearanceParent = NSMenuItem(title: tr("外观", "Appearance"), action: nil, keyEquivalent: "")
         appearanceParent.submenu = appearanceMenu
@@ -1180,8 +1215,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wakeRenderLoopIfNeeded(forceActive: true)
     }
 
-    @objc private func toggleKeyboardMarquee() {
-        CatSettings.shared.keyboardMarquee.toggle()
+    @objc private func toggleMusicHeadphones() {
+        CatSettings.shared.musicHeadphones.toggle()
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func disableKeyboardMarquee() {
+        CatSettings.shared.keyboardMarquee = false
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func selectKeyboardMarqueeMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = KeyboardMarqueeMode(rawValue: raw) else { return }
+        CatSettings.shared.keyboardMarquee = true
+        CatSettings.shared.marqueeMode = mode
         overlayWindow.catView.needsDisplay = true
         wakeRenderLoopIfNeeded(forceActive: true)
     }

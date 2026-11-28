@@ -7,6 +7,7 @@ private struct RenderedPose {
         let coat: CatCoatTheme
         let partnerCoat: CatCoatTheme
         let keyboard: KeyboardTheme
+        let marqueeMode: KeyboardMarqueeMode
         let eyes: EyeColorTheme
         let partnerEyes: EyeColorTheme
         let showsLegends: Bool
@@ -36,7 +37,12 @@ private struct RenderedPose {
     let headTilt: CGFloat
     let eyeGaze: CGPoint
     let mouseOffset: CGPoint
+    let mousePressMiddle: CGFloat
     let pawOnMouse: Bool
+    let musicHeadphoneIntensity: CGFloat
+    let musicBeatPhase: CGFloat
+    let scruffSwingY: CGFloat
+    let scruffDizzyIntensity: CGFloat
     let partnerHead: CGPoint
     let partnerTail: CGPoint
     let partnerTailBend: CGPoint
@@ -48,6 +54,10 @@ private struct RenderedPose {
     let partnerHeadTurn: CGPoint
     let partnerHeadTilt: CGFloat
     let partnerEyeGaze: CGPoint
+    let partnerMusicHeadphoneIntensity: CGFloat
+    let partnerMusicBeatPhase: CGFloat
+    let partnerScruffSwingY: CGFloat
+    let partnerScruffDizzyIntensity: CGFloat
 
     init(duoEngine: DuoEngine, settings: CatSettings, size: CGSize, status: InputEngineStatus) {
         let physics = duoEngine.leftPhysics
@@ -61,6 +71,7 @@ private struct RenderedPose {
             coat: coat,
             partnerCoat: partnerCoat,
             keyboard: settings.keyboardTheme,
+            marqueeMode: settings.marqueeMode,
             eyes: settings.eyeTheme,
             partnerEyes: settings.partnerEyeTheme,
             showsLegends: settings.showKeyLegends,
@@ -73,13 +84,17 @@ private struct RenderedPose {
             permissionPillText: status.permissionPillText
         )
         duoInteractionActive = duoMode && duoEngine.isInteractionActive
+        let leftHasMusicNotes = !physics.musicNotes.isEmpty
+        let rightHasMusicNotes = duoMode && !partner.musicNotes.isEmpty
         let leftEffects = physics.isMarqueeAnimating || !physics.sparkles.isEmpty
             || !physics.floatingKeycaps.isEmpty || !physics.keyGlow.isEmpty
             || physics.angerIntensity.value > 0.02 || physics.dizzyIntensity.value > 0.02
-            || physics.scruffDrag.value > 0.02
+            || physics.scruffDrag.value > 0.02 || physics.scruffDizzyIntensity.value > 0.02
+            || leftHasMusicNotes
         let rightEffects = duoMode && (!partner.sparkles.isEmpty
             || partner.angerIntensity.value > 0.02 || partner.dizzyIntensity.value > 0.02
-            || partner.scruffDrag.value > 0.02)
+            || partner.scruffDrag.value > 0.02 || partner.scruffDizzyIntensity.value > 0.02
+            || rightHasMusicNotes)
         hasEffects = leftEffects || rightEffects || duoInteractionActive
 
         head = CatRenderer.headPosition(physics, coat: coat)
@@ -97,7 +112,12 @@ private struct RenderedPose {
         headTilt = physics.headTilt.value
         eyeGaze = physics.eyeGaze.point
         mouseOffset = physics.mouseOffset.point
+        mousePressMiddle = physics.mousePressMiddle.value
         pawOnMouse = physics.leftPawOnMouse
+        musicHeadphoneIntensity = physics.musicHeadphoneIntensity.value
+        musicBeatPhase = physics.musicHeadphoneIntensity.value > 0.02 ? physics.musicBeatPhase : 0
+        scruffSwingY = physics.scruffSwingY.value
+        scruffDizzyIntensity = physics.scruffDizzyIntensity.value
 
         if duoMode {
             partnerHead = CatRenderer.headPosition(partner, coat: partnerCoat)
@@ -112,6 +132,10 @@ private struct RenderedPose {
             partnerHeadTurn = CGPoint(x: partner.headYaw.value, y: partner.headPitch.value)
             partnerHeadTilt = partner.headTilt.value
             partnerEyeGaze = partner.eyeGaze.point
+            partnerMusicHeadphoneIntensity = partner.musicHeadphoneIntensity.value
+            partnerMusicBeatPhase = partner.musicHeadphoneIntensity.value > 0.02 ? partner.musicBeatPhase : 0
+            partnerScruffSwingY = partner.scruffSwingY.value
+            partnerScruffDizzyIntensity = partner.scruffDizzyIntensity.value
         } else {
             partnerHead = .zero
             partnerTail = .zero
@@ -124,6 +148,10 @@ private struct RenderedPose {
             partnerHeadTurn = .zero
             partnerHeadTilt = 0
             partnerEyeGaze = .zero
+            partnerMusicHeadphoneIntensity = 0
+            partnerMusicBeatPhase = 0
+            partnerScruffSwingY = 0
+            partnerScruffDizzyIntensity = 0
         }
     }
 
@@ -150,6 +178,14 @@ private struct RenderedPose {
             distance(eyeGaze, previous.eyeGaze) * 10,
             distance(mouseOffset, previous.mouseOffset)
         )
+        movement = max(
+            movement,
+            abs(mousePressMiddle - previous.mousePressMiddle) * 16,
+            abs(musicHeadphoneIntensity - previous.musicHeadphoneIntensity) * 24,
+            abs(musicBeatPhase - previous.musicBeatPhase) * 4.0,
+            abs(scruffSwingY - previous.scruffSwingY) * 20,
+            abs(scruffDizzyIntensity - previous.scruffDizzyIntensity) * 24
+        )
         if appearance.duoMode {
             let partnerMovement = max(
                 distance(partnerHead, previous.partnerHead),
@@ -164,7 +200,14 @@ private struct RenderedPose {
                 abs(partnerHeadTilt - previous.partnerHeadTilt) * 52,
                 distance(partnerEyeGaze, previous.partnerEyeGaze) * 10
             )
-            movement = max(movement, partnerMovement)
+            movement = max(
+                movement,
+                partnerMovement,
+                abs(partnerMusicHeadphoneIntensity - previous.partnerMusicHeadphoneIntensity) * 24,
+                abs(partnerMusicBeatPhase - previous.partnerMusicBeatPhase) * 4.0,
+                abs(partnerScruffSwingY - previous.partnerScruffSwingY) * 20,
+                abs(partnerScruffDizzyIntensity - previous.partnerScruffDizzyIntensity) * 24
+            )
         }
         let activeSize = appearance.duoMode ? CatPhysics.duoCanvasSize : CatPhysics.soloCanvasSize
         let scale = max(appearance.size.width / activeSize.width,
@@ -477,10 +520,7 @@ final class CatCanvasView: NSView {
         isDragging = true
         dragStartScreenPt = screenPt
         dragStartWindowOrigin = win.frame.origin
-        duoEngine.leftPhysics.setDragging(true, dragDx: 0)
-        if settings.duoMode {
-            duoEngine.rightPhysics.setDragging(true, dragDx: 0)
-        }
+        duoEngine.setDragging(true, dragDx: 0, dragDy: 0)
         setCustomCursor(.closedHand)
     }
 
@@ -508,17 +548,15 @@ final class CatCanvasView: NSView {
             return
         }
         guard isDragging else { return }
-        let prevX = win.frame.origin.x
+        let prevOrigin = win.frame.origin
         let newOrigin = CGPoint(
             x: dragStartWindowOrigin.x + (currentScreenPt.x - dragStartScreenPt.x),
             y: dragStartWindowOrigin.y + (currentScreenPt.y - dragStartScreenPt.y)
         )
-        let stepDx = newOrigin.x - prevX
+        let stepDx = newOrigin.x - prevOrigin.x
+        let stepDy = newOrigin.y - prevOrigin.y
         let dragDx = CatSettings.shared.flipHorizontal ? -stepDx : stepDx
-        duoEngine.leftPhysics.setDragging(true, dragDx: dragDx)
-        if CatSettings.shared.duoMode {
-            duoEngine.rightPhysics.setDragging(true, dragDx: dragDx)
-        }
+        duoEngine.setDragging(true, dragDx: dragDx, dragDy: stepDy)
         win.setFrameOrigin(newOrigin)
     }
 
@@ -532,14 +570,40 @@ final class CatCanvasView: NSView {
         }
         guard isDragging else { return }
         isDragging = false
-        duoEngine.leftPhysics.setDragging(false)
-        duoEngine.rightPhysics.setDragging(false)
+        duoEngine.setDragging(false)
         setCustomCursor(.openHand)
         OverlayWindow.saveWindowOrigin(win.frame.origin)
     }
 
     override func rightMouseDown(with event: NSEvent) {
         onRightClickMenu?(event)
+    }
+
+    override func magnify(with event: NSEvent) {
+        let settings = CatSettings.shared
+        guard !settings.lockPosition || settings.isEditMode else {
+            super.magnify(with: event)
+            return
+        }
+        let factor = max(0.75, min(1.35, 1.0 + event.magnification))
+        let newScale = settings.scale * factor
+        (window as? OverlayWindow)?.applyScale(newScale)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        // Ignore inertial momentum phase so zooming stops crisply when fingers lift
+        guard event.momentumPhase.isEmpty else { return }
+        let settings = CatSettings.shared
+        guard settings.isEditMode || event.modifierFlags.contains(.option) else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let rawDelta = event.hasPreciseScrollingDeltas
+            ? event.scrollingDeltaY * 0.004
+            : event.scrollingDeltaY * 0.03
+        guard abs(rawDelta) > 0.0005 else { return }
+        let newScale = settings.scale * (1.0 + rawDelta)
+        (window as? OverlayWindow)?.applyScale(newScale)
     }
 }
 

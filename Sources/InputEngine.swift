@@ -44,6 +44,7 @@ final class InputEngine {
     // Mouse state (initialize lastMouseMoveTime to launch time so idle sleep works after Launch-at-Login)
     private(set) var leftMouseDown = false
     private(set) var rightMouseDown = false
+    private(set) var middleMouseDown = false
     private(set) var otherMouseDown = false
     private(set) var lastMouseMoveTime: CFTimeInterval = CACurrentMediaTime()
     private(set) var lastMouseClickTime: CFTimeInterval = 0
@@ -69,6 +70,7 @@ final class InputEngine {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var lastReconcileTime: CFTimeInterval = 0
     private var keyDownTimes: [PhysicalKey: CFTimeInterval] = [:]
+    private var mouseDownTimes: [Int: CFTimeInterval] = [:]
 
     // Throttled wake & global mouse tracking state
     private var lastGlobalMouseSampleTime: CFTimeInterval = 0
@@ -130,7 +132,8 @@ final class InputEngine {
         let now = CACurrentMediaTime()
         let cutoff = now - 10.0
         var count = 0
-        for t in recentKeyTimes where t >= cutoff {
+        for t in recentKeyTimes.reversed() {
+            if t < cutoff { break }
             count += 1
         }
         return count * 6
@@ -169,12 +172,14 @@ final class InputEngine {
             NSWorkspace.didWakeNotification,
             NSWorkspace.screensDidWakeNotification,
             NSWorkspace.sessionDidBecomeActiveNotification,
-            NSWorkspace.didActivateApplicationNotification
+            NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.activeSpaceDidChangeNotification
         ]
         for name in wakeNames {
-            let obs = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+            let obs = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 if name == NSWorkspace.didActivateApplicationNotification {
+                    self.reconcileStuckKeys(now: CACurrentMediaTime(), force: true)
                     // Only re-check when returning from or focusing System Settings while permission is pending
                     guard self.status.needsAttention else { return }
                     let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
@@ -182,6 +187,10 @@ final class InputEngine {
                         self.fastPollDeadline = CACurrentMediaTime() + 90.0
                     }
                     self.checkPermissionsTick()
+                    return
+                }
+                if name == NSWorkspace.activeSpaceDidChangeNotification {
+                    self.reconcileStuckKeys(now: CACurrentMediaTime(), force: true)
                     return
                 }
                 self.isEnvironmentSleeping = false
@@ -374,7 +383,7 @@ final class InputEngine {
         lastMouseLocation = loc
 
         // Keep KPM sliding window clean
-        if recentKeyTimes.count > 120 {
+        if let oldest = recentKeyTimes.first, now - oldest > 12.0 {
             recentKeyTimes.removeAll { now - $0 > 12.0 }
         }
         reconcileStuckKeys(now: now)
@@ -396,8 +405,8 @@ final class InputEngine {
         }
     }
 
-    private func reconcileStuckKeys(now: CFTimeInterval) {
-        guard now - lastReconcileTime >= 0.20 else { return }
+    private func reconcileStuckKeys(now: CFTimeInterval, force: Bool = false) {
+        guard force || now - lastReconcileTime >= 0.20 else { return }
         lastReconcileTime = now
 
         // Always keep pressedOrder strictly synced with activeKeys (guards against stopHID/stopEventTap races).
@@ -409,7 +418,11 @@ final class InputEngine {
             var stale: [PhysicalKey] = []
             for key in activeKeys {
                 let heldFor = now - (keyDownTimes[key] ?? 0)
-                if heldFor > 0.25 && !isKeyPhysicallyDown(key) {
+                if key == .capsLock {
+                    if heldFor > 0.45 || (force && !isKeyPhysicallyDown(key)) {
+                        stale.append(key)
+                    }
+                } else if (force || heldFor > 0.25) && !isKeyPhysicallyDown(key) {
                     stale.append(key)
                 }
             }
@@ -426,11 +439,17 @@ final class InputEngine {
             }
         }
 
-        if (leftMouseDown || rightMouseDown || otherMouseDown) && (now - lastMouseClickTime > 0.35) {
+        if leftMouseDown || rightMouseDown || middleMouseDown || otherMouseDown {
             let buttons = NSEvent.pressedMouseButtons
-            if leftMouseDown && (buttons & 1) == 0 { updateMouseButton(0, isDown: false) }
-            if rightMouseDown && (buttons & 2) == 0 { updateMouseButton(1, isDown: false) }
-            if otherMouseDown && (buttons & ~3) == 0 { updateMouseButton(2, isDown: false) }
+            if leftMouseDown && (force || (now - (mouseDownTimes[0] ?? 0)) > 0.35) && (buttons & 1) == 0 {
+                updateMouseButton(0, isDown: false)
+            }
+            if rightMouseDown && (force || (now - (mouseDownTimes[1] ?? 0)) > 0.35) && (buttons & 2) == 0 {
+                updateMouseButton(1, isDown: false)
+            }
+            if (middleMouseDown || otherMouseDown) && (force || (now - (mouseDownTimes[2] ?? 0)) > 0.35) && (buttons & ~3) == 0 {
+                updateMouseButton(2, isDown: false)
+            }
         }
     }
 
@@ -446,7 +465,8 @@ final class InputEngine {
         }
         if leftMouseDown { updateMouseButton(0, isDown: false) }
         if rightMouseDown { updateMouseButton(1, isDown: false) }
-        if otherMouseDown { updateMouseButton(2, isDown: false) }
+        if middleMouseDown || otherMouseDown { updateMouseButton(2, isDown: false) }
+        mouseDownTimes.removeAll()
     }
 
     // MARK: - Layer 1: IOHIDManager (Raw Kernel HID — Best for Games + IME)
@@ -570,7 +590,7 @@ final class InputEngine {
         var mask: CGEventMask = 0
         let types: [CGEventType] = [
             .keyDown, .keyUp, .flagsChanged,
-            .leftMouseDown, .leftMouseUp,
+            .leftMouseDown, .leftMouseUp, .leftMouseDragged,
             .rightMouseDown, .rightMouseUp,
             .otherMouseDown, .otherMouseUp,
             .scrollWheel
@@ -636,6 +656,7 @@ final class InputEngine {
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
+            reconcileStuckKeys(now: CACurrentMediaTime(), force: true)
             return
         }
 
@@ -690,6 +711,10 @@ final class InputEngine {
             updateMouseButton(0, isDown: true)
         case .leftMouseUp:
             updateMouseButton(0, isDown: false)
+        case .leftMouseDragged:
+            let now = CACurrentMediaTime()
+            lastMouseMoveTime = now
+            notifyActivityWake(now: now, isDirectInput: false)
         case .rightMouseDown:
             updateMouseButton(1, isDown: true)
         case .rightMouseUp:
@@ -853,7 +878,7 @@ final class InputEngine {
             lastKeyActivityTime = now
             keyDownTimes[key] = now
             recentKeyTimes.append(now)
-            if recentKeyTimes.count > 160 {
+            if let oldest = recentKeyTimes.first, now - oldest > 12.0 {
                 recentKeyTimes.removeAll { now - $0 > 12.0 }
             }
             incrementTodayStats()
@@ -885,6 +910,10 @@ final class InputEngine {
         case 1:
             prev = rightMouseDown
             rightMouseDown = isDown
+        case 2:
+            prev = middleMouseDown || otherMouseDown
+            middleMouseDown = isDown
+            otherMouseDown = isDown
         default:
             prev = otherMouseDown
             otherMouseDown = isDown
@@ -892,9 +921,16 @@ final class InputEngine {
         if prev != isDown {
             let now = CACurrentMediaTime()
             lastMouseMoveTime = now
-            if isDown { lastMouseClickTime = now }
+            if isDown {
+                lastMouseClickTime = now
+                mouseDownTimes[button] = now
+            } else {
+                mouseDownTimes.removeValue(forKey: button)
+            }
             onMouseClick?(button, isDown)
             notifyActivityWake(now: now, isDirectInput: true)
+        } else if !isDown {
+            mouseDownTimes.removeValue(forKey: button)
         }
     }
 
