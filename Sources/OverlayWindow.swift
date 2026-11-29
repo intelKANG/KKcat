@@ -90,11 +90,11 @@ private struct RenderedPose {
             || !physics.floatingKeycaps.isEmpty || !physics.keyGlow.isEmpty
             || physics.angerIntensity.value > 0.02 || physics.dizzyIntensity.value > 0.02
             || physics.scruffDrag.value > 0.02 || physics.scruffDizzyIntensity.value > 0.02
-            || leftHasMusicNotes
+            || physics.isSoloPlaying || leftHasMusicNotes
         let rightEffects = duoMode && (!partner.sparkles.isEmpty
             || partner.angerIntensity.value > 0.02 || partner.dizzyIntensity.value > 0.02
             || partner.scruffDrag.value > 0.02 || partner.scruffDizzyIntensity.value > 0.02
-            || rightHasMusicNotes)
+            || partner.isSoloPlaying || rightHasMusicNotes)
         hasEffects = leftEffects || rightEffects || duoInteractionActive
 
         head = CatRenderer.headPosition(physics, coat: coat)
@@ -159,6 +159,13 @@ private struct RenderedPose {
         if appearance != previous.appearance || hasEffects || previous.hasEffects
             || duoInteractionActive || previous.duoInteractionActive
             || pawOnMouse != previous.pawOnMouse { return true }
+        if musicHeadphoneIntensity > 0.02 && abs(musicBeatPhase - previous.musicBeatPhase) >= 0.015 {
+            return true
+        }
+        if appearance.duoMode && partnerMusicHeadphoneIntensity > 0.02
+            && abs(partnerMusicBeatPhase - previous.partnerMusicBeatPhase) >= 0.015 {
+            return true
+        }
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
         // Estimate how far visible features moved in canvas coordinates, then convert to screen points.
         let footWeight = max(hindFootActive, previous.hindFootActive)
@@ -212,7 +219,7 @@ private struct RenderedPose {
         let activeSize = appearance.duoMode ? CatPhysics.duoCanvasSize : CatPhysics.soloCanvasSize
         let scale = max(appearance.size.width / activeSize.width,
                         appearance.size.height / activeSize.height)
-        return movement * scale >= 0.14
+        return movement * scale >= 0.07
     }
 }
 
@@ -221,6 +228,7 @@ final class CatCanvasView: NSView {
     var physics: CatPhysics { duoEngine.leftPhysics }
     var onRequestPermission: (() -> Void)?
     var onRightClickMenu: ((NSEvent) -> Void)?
+    var onWakeActive: (() -> Void)?
 
     private var lastHoverCanvasPt: CGPoint?
     private var lastHoverWasPartner = false
@@ -503,11 +511,15 @@ final class CatCanvasView: NSView {
                 return
             }
 
-            // Double-clicking the buddy toggles the interactive resize & flip box!
-            if event.clickCount == 2 && (zone == .head || zone == .body || settings.isEditMode) {
-                settings.isEditMode.toggle()
+            // Double-clicking the buddy triggers a playful interaction (Duo interaction or Solo playful hop/wave)!
+            if event.clickCount == 2 && !settings.isEditMode && (zone == .head || zone == .body) {
+                if settings.duoMode {
+                    duoEngine.triggerRandomInteraction()
+                } else {
+                    physics.triggerSoloPlayInteraction()
+                }
+                onWakeActive?()
                 needsDisplay = true
-                updateHoverAndClickThrough()
                 return
             }
         }

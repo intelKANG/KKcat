@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var interval: TimeInterval? {
             switch self {
             case .paused:   return nil
-            case .idleSlow: return 1.0 / 12.0 // 12 Hz smooth breathing/tail sway when hands are off keyboard & mouse
+            case .idleSlow: return 1.0 / 30.0 // 30 FPS silky-smooth breathing/tail sway when awake & idle
             case .active30: return 1.0 / 30.0 // 30 FPS eco active
             case .active60: return 1.0 / 60.0 // 60 FPS silky-smooth active
             }
@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var tolerance: TimeInterval {
             switch self {
             case .paused:   return 0
-            case .idleSlow: return 0.025      // macOS Timer Coalescing
+            case .idleSlow: return 0.004      // Low-jitter timer coalescing for smooth 30 FPS idle sway
             case .active30: return 0.003
             case .active60: return 0.0015
             }
@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isHandingOverToNewerCopy = false
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.0"
     }
 
     private var isEnvironmentAsleep: Bool {
@@ -80,6 +80,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let menu = self.buildMenu(isContextMenu: true)
             NSMenu.popUpContextMenu(menu, with: event, for: self.overlayWindow.catView)
+        }
+        catView.onWakeActive = { [weak self] in
+            self?.wakeRenderLoopIfNeeded(forceActive: true)
         }
 
         setupWorkspaceObservers()
@@ -129,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let musicDetector = MusicDetector.shared
         musicDetector.onMusicStateChanged = { [weak self] _ in
-            self?.wakeRenderLoopIfNeeded(forceActive: false)
+            self?.wakeRenderLoopIfNeeded(forceActive: true)
         }
         musicDetector.start()
 
@@ -144,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         lastFrameTime = CACurrentMediaTime()
         wakeRenderLoopIfNeeded(forceActive: true)
+        UpdateManager.shared.scheduleAutomaticCheckIfNeeded()
 
         let autoPromptKey = "kkPaw.AutoPromptListenEventOnce"
         let legacyAutoPromptKey = "KKcat.AutoPromptListenEventOnce"
@@ -412,7 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Render an immediate zero-latency frame when waking from .paused or .idleSlow
         if (wasPaused || wasIdleSlow || forceActive) && (now - lastRenderStepTime >= 0.006) {
-            lastFrameTime = wasPaused ? (now - (1.0 / 60.0)) : max(now - (1.0 / 12.0), prevFrameTime)
+            lastFrameTime = wasPaused ? (now - (1.0 / 60.0)) : max(now - (1.0 / 30.0), prevFrameTime)
             renderTick()
         }
     }
@@ -508,6 +512,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || input.leftMouseDown || input.rightMouseDown || input.middleMouseDown || input.otherMouseDown
             || view.isDraggingOrResizing
             || duo.isInteractionActive
+            || duo.isMusicVibing
+            || duo.isAnySoloPlaying
             || partnerActive
             || physics.isMarqueeAnimating
             || !physics.keyGlow.isEmpty || !physics.floatingKeycaps.isEmpty || !physics.sparkles.isEmpty
@@ -519,8 +525,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || wasYawning || physics.isYawning
             || (physics.sleepiness < 0.95 && (wasBlinking || physics.isBlinking))
 
-        // When duo.isMusicVibing without active typing/cursor movement, stay at .idleSlow (12 Hz)
-        // for a smooth gentle music nod without burning 60 FPS battery.
+        // Active interactions, typing, cursor tracking, and music-vibing run at preferredActiveCadence (60 FPS, or 30 FPS in Eco Mode);
+        // quiet awake idle runs at .idleSlow (30 FPS) for silky-smooth breathing & tail sway; deep sleep drops to .paused (0 Hz).
         return isActive ? preferredActiveCadence : .idleSlow
     }
 
@@ -615,7 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             populateCoatItems(into: leftMenu, selected: settings.coatTheme, action: #selector(selectCoatTheme(_:)))
             let leftLabel = compactBuddyLabel(settings.coatTheme, en: en)
             let leftParent = NSMenuItem(
-                title: tr("左伙伴 · \(leftLabel)", "Left · \(leftLabel)"),
+                title: tr("左 · \(leftLabel)", "Left · \(leftLabel)"),
                 action: nil,
                 keyEquivalent: ""
             )
@@ -626,7 +632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             populateCoatItems(into: rightMenu, selected: settings.partnerCoatTheme, action: #selector(selectPartnerCoatTheme(_:)))
             let rightLabel = compactBuddyLabel(settings.partnerCoatTheme, en: en)
             let rightParent = NSMenuItem(
-                title: tr("右伙伴 · \(rightLabel)", "Right · \(rightLabel)"),
+                title: tr("右 · \(rightLabel)", "Right · \(rightLabel)"),
                 action: nil,
                 keyEquivalent: ""
             )
@@ -717,13 +723,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             let leftEyeMenu = NSMenu()
             populateEyeItems(into: leftEyeMenu, selected: settings.eyeTheme, action: #selector(selectEyeTheme(_:)))
-            let leftEyeParent = NSMenuItem(title: tr("左伙伴瞳色", "Left Eye Color"), action: nil, keyEquivalent: "")
+            let leftEyeParent = NSMenuItem(title: tr("左瞳色", "Left Eye Color"), action: nil, keyEquivalent: "")
             leftEyeParent.submenu = leftEyeMenu
             appearanceMenu.addItem(leftEyeParent)
 
             let rightEyeMenu = NSMenu()
             populateEyeItems(into: rightEyeMenu, selected: settings.partnerEyeTheme, action: #selector(selectPartnerEyeTheme(_:)))
-            let rightEyeParent = NSMenuItem(title: tr("右伙伴瞳色", "Right Eye Color"), action: nil, keyEquivalent: "")
+            let rightEyeParent = NSMenuItem(title: tr("右瞳色", "Right Eye Color"), action: nil, keyEquivalent: "")
             rightEyeParent.submenu = rightEyeMenu
             appearanceMenu.addItem(rightEyeParent)
         }
@@ -1004,6 +1010,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         prefMenu.addItem(.separator())
 
+        let checkUpdatesItem = NSMenuItem(
+            title: tr("检查更新…", "Check for Updates…"),
+            action: #selector(checkForUpdates),
+            keyEquivalent: ""
+        )
+        checkUpdatesItem.target = self
+        prefMenu.addItem(checkUpdatesItem)
+
+        let autoCheckUpdatesItem = NSMenuItem(
+            title: tr("自动检查更新", "Auto-Check Updates"),
+            action: #selector(toggleAutoCheckUpdates),
+            keyEquivalent: ""
+        )
+        autoCheckUpdatesItem.target = self
+        autoCheckUpdatesItem.state = settings.autoCheckUpdates ? .on : .off
+        prefMenu.addItem(autoCheckUpdatesItem)
+
+        let autoRestartItem = NSMenuItem(
+            title: tr("更新后自动重启", "Auto-Restart on Update"),
+            action: #selector(toggleAutoRestartOnUpdate),
+            keyEquivalent: ""
+        )
+        autoRestartItem.target = self
+        autoRestartItem.state = settings.autoRestartOnUpdate ? .on : .off
+        prefMenu.addItem(autoRestartItem)
+
+        prefMenu.addItem(.separator())
+
         let versionItem = NSMenuItem(
             title: tr("版本 \(currentAppVersion)", "Version \(currentAppVersion)"),
             action: nil,
@@ -1139,6 +1173,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleEcoMode() {
         CatSettings.shared.highFrameRate.toggle()
         wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func checkForUpdates() {
+        UpdateManager.shared.checkForUpdates(manual: true)
+    }
+
+    @objc private func toggleAutoCheckUpdates() {
+        CatSettings.shared.autoCheckUpdates.toggle()
+        if CatSettings.shared.autoCheckUpdates {
+            UpdateManager.shared.scheduleAutomaticCheckIfNeeded()
+        }
+    }
+
+    @objc private func toggleAutoRestartOnUpdate() {
+        CatSettings.shared.autoRestartOnUpdate.toggle()
     }
 
     // MARK: - Launch at Login (macOS LaunchAgent)

@@ -34,6 +34,10 @@ final class DuoEngine {
         interactionKind != .none || !duoSparks.isEmpty
     }
 
+    var isAnySoloPlaying: Bool {
+        leftPhysics.isSoloPlaying || rightPhysics.isSoloPlaying
+    }
+
     var isMusicVibing: Bool {
         let leftVibing = leftPhysics.musicHeadphoneIntensity.value > 0.02 || !leftPhysics.musicNotes.isEmpty
         if CatSettings.shared.duoMode {
@@ -170,6 +174,16 @@ final class DuoEngine {
     }
 
     // MARK: - Social Interactions
+
+    /// Unified double-click playful interaction: triggers a duo social interaction in Duo Mode,
+    /// or a joyful solo play bounce/wave in Solo Mode.
+    func triggerInteractivePlay() {
+        if CatSettings.shared.duoMode {
+            triggerRandomInteraction()
+        } else {
+            leftPhysics.triggerSoloPlayInteraction()
+        }
+    }
 
     func triggerRandomInteraction() {
         triggerInteraction(automatic: false)

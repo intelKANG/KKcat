@@ -220,6 +220,12 @@ final class CatSettings {
     var totalPetCount: Int {
         didSet { UserDefaults.standard.set(totalPetCount, forKey: "kkPaw.PetCount") }
     }
+    var autoCheckUpdates: Bool {
+        didSet { UserDefaults.standard.set(autoCheckUpdates, forKey: "kkPaw.AutoCheckUpdates") }
+    }
+    var autoRestartOnUpdate: Bool {
+        didSet { UserDefaults.standard.set(autoRestartOnUpdate, forKey: "kkPaw.AutoRestartOnUpdate") }
+    }
 
     func swapDuoBuddies() {
         let oldLeftCoat = coatTheme
@@ -278,6 +284,8 @@ final class CatSettings {
             duoFrequency = .normal
         }
         totalPetCount = max(0, Self.readInt(d, "PetCount", default: 0))
+        autoCheckUpdates = Self.readBool(d, "AutoCheckUpdates", default: true)
+        autoRestartOnUpdate = Self.readBool(d, "AutoRestartOnUpdate", default: true)
     }
 }
 
@@ -541,6 +549,11 @@ final class CatPhysics {
     private var sleepZCooldown: CGFloat = 0
     private var sleepZsSpawned: Int = 0
 
+    // Solo double-click playful interaction state
+    private var soloPlayTimer: CGFloat = 0
+    private static let soloPlayDuration: CGFloat = 1.85
+    var isSoloPlaying: Bool { soloPlayTimer > 0.01 }
+
     // Recent key memory so fast single taps linger visibly (~140ms)
     private var recentLeftKey: (key: PhysicalKey, time: CFTimeInterval)?
     private var recentRightKey: (key: PhysicalKey, time: CFTimeInterval)?
@@ -568,6 +581,7 @@ final class CatPhysics {
     /// True when the cat is deeply asleep in a completely still ball and needs zero redraws until input.
     var isDeeplySettled: Bool {
         !isMarqueeAnimating
+            && !isSoloPlaying
             && keyGlow.isEmpty && floatingKeycaps.isEmpty && sparkles.isEmpty
             && musicHeadphoneIntensity.value <= 0.01 && musicNotes.isEmpty
             && !isBlinking && !isYawning && petHeadIntensity <= 0.01 && petBodyIntensity <= 0.01
@@ -597,6 +611,41 @@ final class CatPhysics {
         sleepiness = 0
         isYawning = false
         hasYawnedThisIdle = false
+    }
+
+    /// Triggered on solo double-click: wakes buddy with a joyful bounce, paw wave/hop, happy eyes, and 3 sparkles!
+    func triggerSoloPlayInteraction() {
+        sleepiness = 0
+        isYawning = false
+        hasYawnedThisIdle = false
+        dizzyTimer = 0
+        soloPlayTimer = Self.soloPlayDuration
+
+        // Joyful body bounce, ear perk, and upward paw hop impulse
+        bodySquash.velocity -= 2.2
+        headOffsetY.velocity -= 35
+        earTwitch.velocity += 4.5
+        leftPaw.y.velocity -= 115
+        rightPaw.y.velocity -= 115
+
+        // Happy closed-eye smile boost
+        petHeadIntensity = max(petHeadIntensity, 0.85)
+
+        // Spawn 3 cheerful sparkles around the head
+        let headX = CatPhysics.seatAnchor.x + bodyShiftX.value
+        let headY = 86 + headOffsetY.value
+        let offsets: [(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat)] = [
+            (-36, 4, -14, -28),
+            (0, -14, 0, -34),
+            (36, 4, 14, -28)
+        ]
+        for o in offsets {
+            sparkles.append(PurrSparkle(
+                position: CGPoint(x: headX + o.dx + CGFloat.random(in: -4...4), y: headY + o.dy + CGFloat.random(in: -4...4)),
+                velocity: CGPoint(x: o.vx + CGFloat.random(in: -4...4), y: o.vy + CGFloat.random(in: -4...4)),
+                isSleepZ: false
+            ))
+        }
     }
 
     /// Records keycap glow and floating keycap badge on the primary keyboard canvas without triggering this buddy's paws.
@@ -881,8 +930,27 @@ final class CatPhysics {
         let curLastKeyTime = scripted?.lastKeyActivityTime ?? engine.lastKeyActivityTime
 
         // 1. Decay petting intensity gracefully when hand stops moving
+        if soloPlayTimer > 0 {
+            soloPlayTimer = max(0, soloPlayTimer - dt)
+        }
+        let soloProgress: CGFloat = soloPlayTimer > 0.01
+            ? max(0, min(1, 1.0 - (soloPlayTimer / Self.soloPlayDuration)))
+            : 0
+        let soloEnv: CGFloat = {
+            guard soloPlayTimer > 0.01 else { return 0 }
+            if soloProgress < 0.14 {
+                let u = soloProgress / 0.14
+                return u * u * (3 - 2 * u)
+            } else if soloProgress > 0.72 {
+                let u = max(0, (1.0 - soloProgress) / 0.28)
+                return u * u * (3 - 2 * u)
+            }
+            return 1.0
+        }()
+
         if now - lastPetTime > 0.28 {
-            petHeadIntensity = max(0, petHeadIntensity - dt * 1.4)
+            let headDecayRate: CGFloat = soloPlayTimer > 0.65 ? 0.35 : 1.4
+            petHeadIntensity = max(0, petHeadIntensity - dt * headDecayRate)
             petBodyIntensity = max(0, petBodyIntensity - dt * 1.2)
             if petHeadIntensity < 0.05 && petBodyIntensity < 0.05 {
                 isCurrentlyPetting = false
@@ -931,7 +999,7 @@ final class CatPhysics {
         } else {
             yawnAmount = max(0, yawnAmount - dt * 4.0)
         }
-        if activeKeys.isEmpty && !isScruffDragging && dizzyTimer <= 0 && idleSeconds > 45 {
+        if activeKeys.isEmpty && !isScruffDragging && !isSoloPlaying && dizzyTimer <= 0 && idleSeconds > 45 {
             let targetSleep = min(1.0, CGFloat((idleSeconds - 45) / 35.0))
             sleepiness += (targetSleep - sleepiness) * dt * 1.5
             if targetSleep >= 1.0 && sleepiness > 0.985 {
@@ -1228,7 +1296,10 @@ final class CatPhysics {
             y: CatPhysics.mouseBaseCenter.y + mouseOffset.point.y
         )
 
-        // Left paw target (dangles limply during scruff pickup / duo interaction override / sprawls when dizzy / tucks when lying)
+        let soloWaveL = sin(soloProgress * .pi * 5.0)
+        let soloWaveR = sin(soloProgress * .pi * 5.0 + 0.75)
+
+        // Left paw target (dangles limply during scruff pickup / duo interaction override / sprawls when dizzy / playful wave in solo play / tucks when lying)
         if scruff > 0.35 {
             leftPaw.target = CGPoint(x: CatPhysics.seatAnchor.x - 16 + scruffSwing.value * 26, y: CatPhysics.seatAnchor.y + 12 + scruffSwingY.value * 5.0)
             leftPawTyping = true
@@ -1244,6 +1315,13 @@ final class CatPhysics {
             leftPawOnMouse = false
         } else if let lk = leftKey {
             leftPaw.target = localKeyboardPoint(for: lk)
+            leftPawTyping = true
+            leftPawOnMouse = false
+        } else if soloEnv > 0.01 {
+            leftPaw.target = CGPoint(
+                x: CatPhysics.leftPawRest.x - (10.0 + soloWaveL * 6.0) * soloEnv,
+                y: CatPhysics.leftPawRest.y - (38.0 + abs(soloWaveL) * 14.0) * soloEnv
+            )
             leftPawTyping = true
             leftPawOnMouse = false
         } else if mouseRecent && sleepiness < 0.3 {
@@ -1269,6 +1347,12 @@ final class CatPhysics {
             rightPawTyping = false
         } else if let rk = rightKey {
             rightPaw.target = localKeyboardPoint(for: rk)
+            rightPawTyping = true
+        } else if soloEnv > 0.01 {
+            rightPaw.target = CGPoint(
+                x: CatPhysics.rightPawRest.x + (10.0 + soloWaveR * 6.0) * soloEnv,
+                y: CatPhysics.rightPawRest.y - (38.0 + abs(soloWaveR) * 14.0) * soloEnv
+            )
             rightPawTyping = true
         } else {
             rightPaw.target = CatPhysics.rightPawRest
@@ -1336,8 +1420,9 @@ final class CatPhysics {
         bodySquash.target = 1.0 - hunt * 0.11 + scruff * 0.16
 
         let musicNodY = musicVibe > 0.05 ? sin(musicBeatPhase * 2.0) * 2.2 * musicVibe : 0
+        let soloHopY = soloEnv > 0.01 ? -abs(sin(soloProgress * .pi * 4.0)) * 5.5 * soloEnv : 0
         headOffsetY.target = ((leftPawTyping || rightPawTyping) ? 3.5 : (sleepiness * 5.0 + hunt * 10.5))
-            - scruff * 10.0 + musicNodY
+            - scruff * 10.0 + musicNodY + soloHopY
         earFold.target = max(petHeadIntensity * 0.7, petBodyIntensity * 0.45) + sleepiness * 0.25 - hunt * 0.18
             + scruff * 0.35 + anger * 0.45 + dizzy * 0.35 + duoEarFoldBoost
         earTwitch.target = 0
@@ -1406,12 +1491,13 @@ final class CatPhysics {
         headYaw.step(dt: dt, stiffness: headStiff, damping: headDamp)
         headPitch.step(dt: dt, stiffness: headStiff, damping: headDamp)
 
-        // Subtle natural head roll coupled to head turning (curious tilt / locked-on hunt / music sway!)
+        // Subtle natural head roll coupled to head turning (curious tilt / locked-on hunt / music sway / solo play!)
         let musicSway = musicVibe > 0.05 ? sin(musicBeatPhase) * 0.065 * musicVibe : 0
+        let soloTilt = soloEnv > 0.01 ? sin(soloProgress * .pi * 4.0) * 0.16 * soloEnv : 0
         if let tiltOverride = duoHeadTiltOverride {
             headTilt.target = tiltOverride
         } else if now - lastPetTime > 0.28 {
-            headTilt.target = bodyTilt.target * 0.45 + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04 + lie * 0.12 + musicSway
+            headTilt.target = bodyTilt.target * 0.45 + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04 + lie * 0.12 + musicSway + soloTilt
         }
         headTilt.step(dt: dt, stiffness: 130, damping: 16)
 
@@ -1455,11 +1541,12 @@ final class CatPhysics {
             let huntBoost = hunt * 2.8
             let agilityBoost = max(0, min(1, tailAgility.value)) * 3.2
             let angerBoost = anger * 3.5
+            let soloBoost = soloEnv * 2.6
             let calmFactor = (activeKeys.isEmpty && idleSeconds > 4.0)
                 ? max(0.28, 1.0 - CGFloat(min(1.0, (idleSeconds - 4.0) / 8.0)) * 0.72)
                 : 1.0
             let baseTailSpeed = max(0, (1.85 - sleepiness * 1.1) * calmFactor)
-            let tailSpeed: CGFloat = baseTailSpeed + kpmBoost + petBoost + huntBoost + agilityBoost + angerBoost
+            let tailSpeed: CGFloat = baseTailSpeed + kpmBoost + petBoost + huntBoost + agilityBoost + angerBoost + soloBoost
             tailPhase += dt * tailSpeed
         }
 

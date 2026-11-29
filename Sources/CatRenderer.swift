@@ -582,29 +582,43 @@ enum CatRenderer {
         ctx.restoreGState()
 
         if isDuo, let rightPhysics = partnerPhysics {
-            // Draw whichever buddy is currently throwing a playful bap/poke on top!
-            let leftBapping = (physics.duoPawOverride.left != nil || physics.duoPawOverride.right != nil)
-            let rightBapping = (rightPhysics.duoPawOverride.left != nil || rightPhysics.duoPawOverride.right != nil)
+            // Always draw Left Buddy first, then Right Buddy second for 100% stable body/head z-order.
+            // Any paw with an active `duoPawOverride` is deferred to an overlay pass so a reaching paw
+            // smoothly crosses in front of the other buddy without swapping whole-body z-layers.
+            ctx.saveGState()
+            ctx.translateBy(x: 4.0, y: 0)
+            drawBuddy(
+                in: ctx,
+                physics: physics,
+                coat: settings.coatTheme,
+                eyeTheme: settings.eyeTheme,
+                isFlipped: flipped,
+                skipOverriddenPaws: true
+            )
+            ctx.restoreGState()
 
-            if leftBapping && !rightBapping {
-                ctx.saveGState()
-                ctx.translateBy(x: 84.0, y: 0)
-                drawBuddy(in: ctx, physics: rightPhysics, coat: settings.partnerCoatTheme, eyeTheme: settings.partnerEyeTheme, isFlipped: flipped)
-                ctx.restoreGState()
+            ctx.saveGState()
+            ctx.translateBy(x: 84.0, y: 0)
+            drawBuddy(
+                in: ctx,
+                physics: rightPhysics,
+                coat: settings.partnerCoatTheme,
+                eyeTheme: settings.partnerEyeTheme,
+                isFlipped: flipped,
+                skipOverriddenPaws: true
+            )
+            ctx.restoreGState()
 
+            if physics.duoPawOverride.left != nil || physics.duoPawOverride.right != nil {
                 ctx.saveGState()
                 ctx.translateBy(x: 4.0, y: 0)
-                drawBuddy(in: ctx, physics: physics, coat: settings.coatTheme, eyeTheme: settings.eyeTheme, isFlipped: flipped)
+                drawOverriddenDuoPaws(in: ctx, physics: physics, coat: settings.coatTheme)
                 ctx.restoreGState()
-            } else {
-                ctx.saveGState()
-                ctx.translateBy(x: 4.0, y: 0)
-                drawBuddy(in: ctx, physics: physics, coat: settings.coatTheme, eyeTheme: settings.eyeTheme, isFlipped: flipped)
-                ctx.restoreGState()
-
+            }
+            if rightPhysics.duoPawOverride.left != nil || rightPhysics.duoPawOverride.right != nil {
                 ctx.saveGState()
                 ctx.translateBy(x: 84.0, y: 0)
-                drawBuddy(in: ctx, physics: rightPhysics, coat: settings.partnerCoatTheme, eyeTheme: settings.partnerEyeTheme, isFlipped: flipped)
+                drawOverriddenDuoPaws(in: ctx, physics: rightPhysics, coat: settings.partnerCoatTheme)
                 ctx.restoreGState()
             }
 
@@ -640,12 +654,19 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
+    private enum FrontPawDrawFilter {
+        case all
+        case skipOverridden
+        case overriddenOnly
+    }
+
     private static func drawBuddy(
         in ctx: CGContext,
         physics: CatPhysics,
         coat: CatCoatTheme,
         eyeTheme: EyeColorTheme,
-        isFlipped: Bool
+        isFlipped: Bool,
+        skipOverriddenPaws: Bool = false
     ) {
         let breath = physics.breathingOffset
         let scruff = max(0, min(1, physics.scruffDrag.value))
@@ -743,7 +764,15 @@ enum CatRenderer {
         }
 
         // 8. Front Arms / Paws (over torso & keyboard/mouse with crisp separation outlines / Siamese chocolate socks!)
-        drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, coat: coat)
+        drawFrontPaws(
+            in: ctx,
+            seatX: seatX,
+            seatY: seatY,
+            breath: breath,
+            physics: physics,
+            coat: coat,
+            pawFilter: skipOverriddenPaws ? .skipOverridden : .all
+        )
 
         if tailInFront {
             drawTail(in: ctx, physics: physics, coat: coat)
@@ -792,6 +821,48 @@ enum CatRenderer {
         if !physics.musicNotes.isEmpty {
             drawMusicNotes(in: ctx, physics: physics, eyeTheme: eyeTheme, isFlipped: isFlipped)
         }
+    }
+
+    /// Overlay pass drawing ONLY active `duoPawOverride` front paw(s) on top of both buddies' bodies/heads.
+    private static func drawOverriddenDuoPaws(
+        in ctx: CGContext,
+        physics: CatPhysics,
+        coat: CatCoatTheme
+    ) {
+        guard physics.duoPawOverride.left != nil || physics.duoPawOverride.right != nil else { return }
+        let scruff = max(0, min(1, physics.scruffDrag.value))
+        guard scruff <= 0.15 else { return }
+
+        let breath = physics.breathingOffset
+        let lie = max(0, min(1, physics.lieIntensity.value))
+        let dizzy = max(0, min(1, physics.dizzyIntensity.value))
+        let lieS = lie * lie * (3.0 - 2.0 * lie)
+        let dizzyFallRaw = max(0, min(1, (dizzy - 0.50) / 0.50))
+        let dizzyFall = dizzyFallRaw * dizzyFallRaw * (3.0 - 2.0 * dizzyFallRaw)
+        let preWobble = max(0, min(1, (dizzy - 0.12) / 0.38)) * (1.0 - dizzyFall)
+
+        let seatX = CatPhysics.seatAnchor.x + physics.bodyShiftX.value
+        let seatY = CatPhysics.seatAnchor.y - scruff * 22.0 + lieS * 10.0
+
+        ctx.saveGState()
+        if dizzy > 0.01 {
+            let fallAngle: CGFloat = -dizzyFall * 1.46 + sin(physics.time * 9.5) * 0.16 * preWobble
+            let fallShiftX: CGFloat = dizzyFall * 56.0
+            let fallShiftY: CGFloat = dizzyFall * 20.0
+            ctx.translateBy(x: seatX + fallShiftX, y: seatY + fallShiftY)
+            ctx.rotate(by: fallAngle)
+            ctx.translateBy(x: -seatX, y: -seatY)
+        }
+        drawFrontPaws(
+            in: ctx,
+            seatX: seatX,
+            seatY: seatY,
+            breath: breath,
+            physics: physics,
+            coat: coat,
+            pawFilter: .overriddenOnly
+        )
+        ctx.restoreGState()
     }
 
     // MARK: - 2.5D Music Headphones & Floating Notes
@@ -3406,8 +3477,26 @@ enum CatRenderer {
         seatY: CGFloat,
         breath: CGFloat,
         physics: CatPhysics,
-        coat: CatCoatTheme
+        coat: CatCoatTheme,
+        pawFilter: FrontPawDrawFilter = .all
     ) {
+        let leftOverridden = (physics.duoPawOverride.left != nil)
+        let rightOverridden = (physics.duoPawOverride.right != nil)
+        let drawLeft: Bool
+        let drawRight: Bool
+        switch pawFilter {
+        case .all:
+            drawLeft = true
+            drawRight = true
+        case .skipOverridden:
+            drawLeft = !leftOverridden
+            drawRight = !rightOverridden
+        case .overriddenOnly:
+            drawLeft = leftOverridden
+            drawRight = rightOverridden
+        }
+        guard drawLeft || drawRight else { return }
+
         let lPos = physics.leftPaw.point
         let rPos = physics.rightPaw.point
 
@@ -3446,54 +3535,58 @@ enum CatRenderer {
             let leftShoulder = customShoulder(-idleTopX)
             let rightShoulder = customShoulder(idleTopX)
 
-            let leftActive = lDist >= 6.0 || physics.leftPawOnMouse || physics.leftPawTyping || physics.duoPawOverride.left != nil
-            if lieS < 0.78 || leftActive {
-                let lReach = min(1.0, max(0.0, (lDist - 1.0) / 10.0))
-                let lIdleEnd = CGPoint(x: seatX - idleBotX, y: idleBotY)
-                let lEnd = CGPoint(
-                    x: lIdleEnd.x + (lPos.x - lIdleEnd.x) * lReach,
-                    y: lIdleEnd.y + (lPos.y - lIdleEnd.y) * lReach
-                )
-                let lMid = CGPoint(
-                    x: (leftShoulder.x + lEnd.x) * 0.5 - (physics.leftPawOnMouse ? 8.0 : 4.0) * lReach,
-                    y: (leftShoulder.y + lEnd.y) * 0.5 - 6.0 * lReach
-                )
-                drawLimb(
-                    in: ctx,
-                    start: leftShoulder,
-                    control: lMid,
-                    end: lEnd,
-                    startWidth: customStartW,
-                    endWidth: customEndW,
-                    outlineOnLeftSide: false,
-                    outlineAlpha: 0.78,
-                    coat: coat
-                )
+            if drawLeft {
+                let leftActive = lDist >= 6.0 || physics.leftPawOnMouse || physics.leftPawTyping || leftOverridden
+                if lieS < 0.78 || leftActive {
+                    let lReach = min(1.0, max(0.0, (lDist - 1.0) / 10.0))
+                    let lIdleEnd = CGPoint(x: seatX - idleBotX, y: idleBotY)
+                    let lEnd = CGPoint(
+                        x: lIdleEnd.x + (lPos.x - lIdleEnd.x) * lReach,
+                        y: lIdleEnd.y + (lPos.y - lIdleEnd.y) * lReach
+                    )
+                    let lMid = CGPoint(
+                        x: (leftShoulder.x + lEnd.x) * 0.5 - (physics.leftPawOnMouse ? 8.0 : 4.0) * lReach,
+                        y: (leftShoulder.y + lEnd.y) * 0.5 - 6.0 * lReach
+                    )
+                    drawLimb(
+                        in: ctx,
+                        start: leftShoulder,
+                        control: lMid,
+                        end: lEnd,
+                        startWidth: customStartW,
+                        endWidth: customEndW,
+                        outlineOnLeftSide: false,
+                        outlineAlpha: 0.78,
+                        coat: coat
+                    )
+                }
             }
 
-            let rightActive = rDist >= 6.0 || physics.rightPawTyping || physics.duoPawOverride.right != nil
-            if lieS < 0.78 || rightActive {
-                let rReach = min(1.0, max(0.0, (rDist - 1.0) / 10.0))
-                let rIdleEnd = CGPoint(x: seatX + idleBotX, y: idleBotY)
-                let rEnd = CGPoint(
-                    x: rIdleEnd.x + (rPos.x - rIdleEnd.x) * rReach,
-                    y: rIdleEnd.y + (rPos.y - rIdleEnd.y) * rReach
-                )
-                let rMid = CGPoint(
-                    x: (rightShoulder.x + rEnd.x) * 0.5 + 4.0 * rReach,
-                    y: (rightShoulder.y + rEnd.y) * 0.5 - 6.0 * rReach
-                )
-                drawLimb(
-                    in: ctx,
-                    start: rightShoulder,
-                    control: rMid,
-                    end: rEnd,
-                    startWidth: customStartW,
-                    endWidth: customEndW,
-                    outlineOnLeftSide: true,
-                    outlineAlpha: 0.78,
-                    coat: coat
-                )
+            if drawRight {
+                let rightActive = rDist >= 6.0 || physics.rightPawTyping || rightOverridden
+                if lieS < 0.78 || rightActive {
+                    let rReach = min(1.0, max(0.0, (rDist - 1.0) / 10.0))
+                    let rIdleEnd = CGPoint(x: seatX + idleBotX, y: idleBotY)
+                    let rEnd = CGPoint(
+                        x: rIdleEnd.x + (rPos.x - rIdleEnd.x) * rReach,
+                        y: rIdleEnd.y + (rPos.y - rIdleEnd.y) * rReach
+                    )
+                    let rMid = CGPoint(
+                        x: (rightShoulder.x + rEnd.x) * 0.5 + 4.0 * rReach,
+                        y: (rightShoulder.y + rEnd.y) * 0.5 - 6.0 * rReach
+                    )
+                    drawLimb(
+                        in: ctx,
+                        start: rightShoulder,
+                        control: rMid,
+                        end: rEnd,
+                        startWidth: customStartW,
+                        endWidth: customEndW,
+                        outlineOnLeftSide: true,
+                        outlineAlpha: 0.78,
+                        coat: coat
+                    )
+                }
             }
             return
         }
@@ -3513,49 +3606,53 @@ enum CatRenderer {
         let rightShoulder = shoulder(idleTopX)
 
         // Left arm
-        if lDist < 6.0 && !physics.leftPawOnMouse && !physics.leftPawTyping && physics.duoPawOverride.left == nil {
-            if lieS < 0.78 {
-                drawIdleFrontLeg(in: ctx, top: leftShoulder, bottom: CGPoint(x: seatX - idleBotX, y: idleBotY), isLeft: true, coat: coat)
+        if drawLeft {
+            if lDist < 6.0 && !physics.leftPawOnMouse && !physics.leftPawTyping && !leftOverridden {
+                if lieS < 0.78 {
+                    drawIdleFrontLeg(in: ctx, top: leftShoulder, bottom: CGPoint(x: seatX - idleBotX, y: idleBotY), isLeft: true, coat: coat)
+                }
+            } else {
+                let mid = CGPoint(
+                    x: (leftShoulder.x + lPos.x) * 0.5 - (physics.leftPawOnMouse ? 8 : 4),
+                    y: (leftShoulder.y + lPos.y) * 0.5 - 6
+                )
+                drawLimb(
+                    in: ctx,
+                    start: leftShoulder,
+                    control: mid,
+                    end: lPos,
+                    startWidth: limbStartW,
+                    endWidth: limbEndW,
+                    outlineOnLeftSide: false,
+                    outlineAlpha: 0.78,
+                    coat: coat
+                )
             }
-        } else {
-            let mid = CGPoint(
-                x: (leftShoulder.x + lPos.x) * 0.5 - (physics.leftPawOnMouse ? 8 : 4),
-                y: (leftShoulder.y + lPos.y) * 0.5 - 6
-            )
-            drawLimb(
-                in: ctx,
-                start: leftShoulder,
-                control: mid,
-                end: lPos,
-                startWidth: limbStartW,
-                endWidth: limbEndW,
-                outlineOnLeftSide: false,
-                outlineAlpha: 0.78,
-                coat: coat
-            )
         }
 
         // Right arm
-        if rDist < 6.0 && !physics.rightPawTyping && physics.duoPawOverride.right == nil {
-            if lieS < 0.78 {
-                drawIdleFrontLeg(in: ctx, top: rightShoulder, bottom: CGPoint(x: seatX + idleBotX, y: idleBotY), isLeft: false, coat: coat)
+        if drawRight {
+            if rDist < 6.0 && !physics.rightPawTyping && !rightOverridden {
+                if lieS < 0.78 {
+                    drawIdleFrontLeg(in: ctx, top: rightShoulder, bottom: CGPoint(x: seatX + idleBotX, y: idleBotY), isLeft: false, coat: coat)
+                }
+            } else {
+                let mid = CGPoint(
+                    x: (rightShoulder.x + rPos.x) * 0.5 + 4,
+                    y: (rightShoulder.y + rPos.y) * 0.5 - 6
+                )
+                drawLimb(
+                    in: ctx,
+                    start: rightShoulder,
+                    control: mid,
+                    end: rPos,
+                    startWidth: limbStartW,
+                    endWidth: limbEndW,
+                    outlineOnLeftSide: true,
+                    outlineAlpha: 0.78,
+                    coat: coat
+                )
             }
-        } else {
-            let mid = CGPoint(
-                x: (rightShoulder.x + rPos.x) * 0.5 + 4,
-                y: (rightShoulder.y + rPos.y) * 0.5 - 6
-            )
-            drawLimb(
-                in: ctx,
-                start: rightShoulder,
-                control: mid,
-                end: rPos,
-                startWidth: limbStartW,
-                endWidth: limbEndW,
-                outlineOnLeftSide: true,
-                outlineAlpha: 0.78,
-                coat: coat
-            )
         }
     }
 
