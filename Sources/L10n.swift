@@ -1069,14 +1069,120 @@ enum L10n {
 
     static var quitApp: String {
         t(
-            en: "Quit kkPaw",
-            zhHans: "退出 kkPaw",
-            zhHant: "結束 kkPaw",
-            ja: "kkPaw を終了",
-            ko: "kkPaw 종료",
-            es: "Salir de kkPaw",
-            fr: "Quitter kkPaw",
-            de: "kkPaw beenden"
+            en: "Quit",
+            zhHans: "退出",
+            zhHant: "結束",
+            ja: "終了",
+            ko: "종료",
+            es: "Salir",
+            fr: "Quitter",
+            de: "Beenden"
+        )
+    }
+
+    // MARK: - Global Hotkey & Recorder
+
+    static func toggleVisibilityHotkeyMenuTitle(_ shortcut: String) -> String {
+        t(
+            en: "Hide/Show Hotkey (\(shortcut))…",
+            zhHans: "隐藏快捷键 (\(shortcut))…",
+            zhHant: "隱藏快捷鍵 (\(shortcut))…",
+            ja: "表示切替ショートカット (\(shortcut))…",
+            ko: "표시/숨기기 단축키 (\(shortcut))…",
+            es: "Atajo mostrar/ocultar (\(shortcut))…",
+            fr: "Raccourci masquer/afficher (\(shortcut))…",
+            de: "Ein-/Ausblenden-Kurzbefehl (\(shortcut))…"
+        )
+    }
+
+    static var hotkeyNone: String {
+        t(
+            en: "None",
+            zhHans: "无",
+            zhHant: "無",
+            ja: "なし",
+            ko: "없음",
+            es: "Ninguno",
+            fr: "Aucun",
+            de: "Keiner"
+        )
+    }
+
+    static var hotkeyRecorderTitle: String {
+        t(
+            en: "Show/Hide Companion Hotkey",
+            zhHans: "隐藏 / 显示伙伴快捷键",
+            zhHant: "隱藏 / 顯示夥伴快捷鍵",
+            ja: "パートナー表示切替ショートカット",
+            ko: "파트너 표시/숨기기 단축키",
+            es: "Atajo de compañero",
+            fr: "Raccourci du compagnon",
+            de: "Kurzbefehl für Begleiter"
+        )
+    }
+
+    static var hotkeyRecorderPrompt: String {
+        t(
+            en: "Press a shortcut (Esc to cancel)",
+            zhHans: "按下新的组合键（按 Esc 取消）",
+            zhHant: "按下新的組合鍵（按 Esc 取消）",
+            ja: "新しいショートカットを押してください（Escで取消）",
+            ko: "새 단축키를 누르세요 (Esc 취소)",
+            es: "Pulsa un atajo (Esc para cancelar)",
+            fr: "Appuyez sur un raccourci (Échap pour annuler)",
+            de: "Kurzbefehl drücken (Esc zum Abbrechen)"
+        )
+    }
+
+    static var hotkeyRecorderModifierHint: String {
+        t(
+            en: "Include ⌘, ⌥, or ⌃",
+            zhHans: "请至少包含 ⌘、⌥ 或 ⌃",
+            zhHant: "請至少包含 ⌘、⌥ 或 ⌃",
+            ja: "⌘、⌥、⌃ のいずれかを含めてください",
+            ko: "⌘, ⌥ 또는 ⌃ 키를 포함하세요",
+            es: "Incluye ⌘, ⌥ o ⌃",
+            fr: "Incluez ⌘, ⌥ ou ⌃",
+            de: "Bitte ⌘, ⌥ oder ⌃ einschließen"
+        )
+    }
+
+    static var hotkeyRecorderSaved: String {
+        t(
+            en: "Saved",
+            zhHans: "已保存",
+            zhHant: "已儲存",
+            ja: "保存しました",
+            ko: "저장됨",
+            es: "Guardado",
+            fr: "Enregistré",
+            de: "Gespeichert"
+        )
+    }
+
+    static var hotkeyClear: String {
+        t(
+            en: "Clear",
+            zhHans: "清除",
+            zhHant: "清除",
+            ja: "クリア",
+            ko: "지우기",
+            es: "Borrar",
+            fr: "Effacer",
+            de: "Leeren"
+        )
+    }
+
+    static var hotkeyResetDefault: String {
+        t(
+            en: "Reset Default",
+            zhHans: "恢复默认",
+            zhHant: "恢復預設",
+            ja: "初期値に戻す",
+            ko: "기본값 복원",
+            es: "Restablecer",
+            fr: "Réinitialiser",
+            de: "Standard"
         )
     }
 

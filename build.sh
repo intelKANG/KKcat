@@ -111,6 +111,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/OverlayWindow.swift"
     "$ROOT/Sources/PermissionGuideWindow.swift"
     "$ROOT/Sources/UpdateManager.swift"
+    "$ROOT/Sources/HotkeyManager.swift"
     "$ROOT/Sources/AppDelegate.swift"
     "$ROOT/Sources/main.swift"
 )
@@ -119,6 +120,7 @@ COMMON_FLAGS=(
     -swift-version 5
     -O
     -framework AppKit
+    -framework Carbon
     -framework CoreAudio
     -framework CoreGraphics
     -framework QuartzCore

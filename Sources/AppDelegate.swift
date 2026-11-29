@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var overlayWindow: OverlayWindow!
     private var permissionGuideWindow: PermissionGuideWindow?
+    private var hotkeyRecorderPanel: HotkeyRecorderPanel?
     private var renderTimer: Timer?
     private var currentCadence: RenderCadence = .paused
     private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
@@ -49,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isHandingOverToNewerCopy = false
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.1"
     }
 
     private var isEnvironmentAsleep: Bool {
@@ -137,6 +138,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         musicDetector.start()
 
         setupStatusItem()
+        HotkeyManager.shared.onToggleVisibility = { [weak self] in
+            self?.toggleVisibility()
+        }
+        HotkeyManager.shared.register()
         if isAutoStartEnabled() {
             // Migrate legacy LaunchAgent if present and keep app path updated
             _ = setAutoStartEnabled(true)
@@ -177,6 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         appObservers.removeAll()
         MusicDetector.shared.stop()
+        HotkeyManager.shared.unregister()
         InputEngine.shared.flushStats()
         InputEngine.shared.stop()
     }
@@ -862,9 +868,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let hideItem = NSMenuItem(
                 title: isPetVisible ? L10n.hideCompanion : L10n.showCompanion,
                 action: #selector(toggleVisibility),
-                keyEquivalent: ""
+                keyEquivalent: HotkeyManager.shared.currentHotkey?.menuKeyEquivalent ?? ""
             )
             hideItem.target = self
+            if let combo = HotkeyManager.shared.currentHotkey {
+                hideItem.keyEquivalentModifierMask = combo.menuKeyEquivalentModifierMask
+            }
             menu.addItem(hideItem)
 
             return menu
@@ -882,14 +891,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
             attentionItem.target = self
             menu.addItem(attentionItem)
-        } else {
-            let statusTitle = L10n.statusSummary(keys: engine.totalKeystrokesToday, pets: settings.totalPetCount)
-            let statusRow = NSMenuItem(title: statusTitle, action: nil, keyEquivalent: "")
-            statusRow.isEnabled = false
-            menu.addItem(statusRow)
+            menu.addItem(.separator())
         }
 
-        menu.addItem(.separator())
         menu.addItem(companionsParent)
         menu.addItem(appearanceParent)
         menu.addItem(windowParent)
@@ -898,9 +902,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let visItem = NSMenuItem(
             title: isPetVisible ? L10n.hideCompanion : L10n.showCompanion,
             action: #selector(toggleVisibility),
-            keyEquivalent: ""
+            keyEquivalent: HotkeyManager.shared.currentHotkey?.menuKeyEquivalent ?? ""
         )
         visItem.target = self
+        if let combo = HotkeyManager.shared.currentHotkey {
+            visItem.keyEquivalentModifierMask = combo.menuKeyEquivalentModifierMask
+        }
         menu.addItem(visItem)
 
         // Settings submenu
@@ -915,32 +922,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoStartItem.state = isAutoStartEnabled() ? .on : .off
         settingsMenu.addItem(autoStartItem)
 
-        let langMenu = NSMenu()
-        let systemDefaultItem = NSMenuItem(
-            title: L10n.systemDefault,
-            action: #selector(selectLanguage(_:)),
+        let hotkeyLabel = HotkeyManager.shared.currentHotkey?.displayString ?? L10n.hotkeyNone
+        let hotkeyItem = NSMenuItem(
+            title: L10n.toggleVisibilityHotkeyMenuTitle(hotkeyLabel),
+            action: #selector(openHotkeyRecorder),
             keyEquivalent: ""
         )
-        systemDefaultItem.target = self
-        systemDefaultItem.representedObject = AppLanguage.auto.rawValue
-        systemDefaultItem.state = (settings.language == AppLanguage.auto.rawValue) ? .on : .off
-        langMenu.addItem(systemDefaultItem)
-        langMenu.addItem(.separator())
-
-        for lang in AppLanguage.concreteCases {
-            let item = NSMenuItem(
-                title: lang.nativeDisplayName,
-                action: #selector(selectLanguage(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = lang.rawValue
-            item.state = (settings.language == lang.rawValue) ? .on : .off
-            langMenu.addItem(item)
-        }
-        let langParent = NSMenuItem(title: L10n.language, action: nil, keyEquivalent: "")
-        langParent.submenu = langMenu
-        settingsMenu.addItem(langParent)
+        hotkeyItem.target = self
+        settingsMenu.addItem(hotkeyItem)
 
         let ecoItem = NSMenuItem(
             title: L10n.ecoMode,
@@ -1011,6 +1000,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settingsParent = NSMenuItem(title: L10n.settings, action: nil, keyEquivalent: "")
         settingsParent.submenu = settingsMenu
         menu.addItem(settingsParent)
+
+        // Top-level Language submenu with globe icon
+        let langMenu = NSMenu()
+        let systemDefaultItem = NSMenuItem(
+            title: L10n.systemDefault,
+            action: #selector(selectLanguage(_:)),
+            keyEquivalent: ""
+        )
+        systemDefaultItem.target = self
+        systemDefaultItem.representedObject = AppLanguage.auto.rawValue
+        systemDefaultItem.state = (settings.language == AppLanguage.auto.rawValue) ? .on : .off
+        langMenu.addItem(systemDefaultItem)
+        langMenu.addItem(.separator())
+
+        for lang in AppLanguage.concreteCases {
+            let item = NSMenuItem(
+                title: lang.nativeDisplayName,
+                action: #selector(selectLanguage(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = lang.rawValue
+            item.state = (settings.language == lang.rawValue) ? .on : .off
+            langMenu.addItem(item)
+        }
+        let langItem = NSMenuItem(title: L10n.language, action: nil, keyEquivalent: "")
+        if let globe = NSImage(systemSymbolName: "globe", accessibilityDescription: nil) {
+            globe.isTemplate = true
+            langItem.image = globe
+        }
+        langItem.submenu = langMenu
+        menu.addItem(langItem)
 
         menu.addItem(.separator())
 
@@ -1095,6 +1116,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 NSApp.terminate(nil)
             }
         }
+    }
+
+    @objc private func openHotkeyRecorder() {
+        let panel: HotkeyRecorderPanel
+        if let existing = hotkeyRecorderPanel {
+            panel = existing
+        } else {
+            let created = HotkeyRecorderPanel()
+            hotkeyRecorderPanel = created
+            panel = created
+        }
+        panel.present()
     }
 
     @objc private func toggleVisibility() {
@@ -1316,6 +1349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let code = sender.representedObject as? String else { return }
         CatSettings.shared.language = code
         permissionGuideWindow?.refreshCopy()
+        hotkeyRecorderPanel?.refreshCopy()
         overlayWindow.catView.needsDisplay = true
         wakeRenderLoopIfNeeded(forceActive: true)
     }
