@@ -8,7 +8,7 @@ import CoreGraphics
 private final class DraggableAppWellView: NSView, NSDraggingSource {
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "kkPaw.app")
-    private let hintBadge = NSTextField(labelWithString: "按住拖入上方 ↗")
+    private let hintBadge = NSTextField(labelWithString: L10n.permissionGuideDragHint)
     private var mouseDownEvent: NSEvent?
     private var mouseDownPoint: CGPoint = .zero
     private var isHovered = false { didSet { needsDisplay = true } }
@@ -32,8 +32,8 @@ private final class DraggableAppWellView: NSView, NSDraggingSource {
         setupSubviews()
     }
 
-    func updateLanguage(isEnglish: Bool) {
-        hintBadge.stringValue = isEnglish ? "Drag above ↗" : "按住拖入上方 ↗"
+    func updateLanguage() {
+        hintBadge.stringValue = L10n.permissionGuideDragHint
     }
 
     private func setupSubviews() {
@@ -309,13 +309,10 @@ final class PermissionGuideWindow: NSPanel {
 
     func refreshCopy() {
         guard !isClosingWithSuccess else { return }
-        let en = CatSettings.shared.isEnglish
-        dragWell.updateLanguage(isEnglish: en)
-        titleLabel.stringValue = en
-            ? "Drag kkPaw.app into Input Monitoring"
-            : "拖左侧图标到上方「输入监控」列表"
-        revealButton.title = en ? "Show in Finder" : "在访达显示"
-        resetButton.title = en ? "Reset Cache" : "重置旧缓存"
+        dragWell.updateLanguage()
+        titleLabel.stringValue = L10n.permissionGuideTitle
+        revealButton.title = L10n.permissionGuideShowInFinder
+        resetButton.title = L10n.permissionGuideResetCache
     }
 
     func presentNearSystemSettings() {
@@ -347,8 +344,7 @@ final class PermissionGuideWindow: NSPanel {
         guard !InputEngine.shared.status.needsAttention else { return }
         isClosingWithSuccess = true
         let gen = dismissGeneration
-        let en = CatSettings.shared.isEnglish
-        titleLabel.stringValue = en ? "✅ Input Monitoring Active" : "✅ 键盘监听已开启"
+        titleLabel.stringValue = L10n.permissionGuideActive
         buttonRow.isHidden = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
             guard let self, self.dismissGeneration == gen, self.isClosingWithSuccess else { return }

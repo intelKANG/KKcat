@@ -101,6 +101,7 @@ fi
 
 SWIFT_SOURCES=(
     "$ROOT/Sources/KeyMap.swift"
+    "$ROOT/Sources/L10n.swift"
     "$ROOT/Sources/MusicDetector.swift"
     "$ROOT/Sources/InputEngine.swift"
     "$ROOT/Sources/CatPhysics.swift"

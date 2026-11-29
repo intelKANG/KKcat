@@ -232,6 +232,9 @@ final class CatCanvasView: NSView {
 
     private var lastHoverCanvasPt: CGPoint?
     private var lastHoverWasPartner = false
+    private var lastBodyHoverPt: CGPoint?
+    private var bodyStrokeAccumulator: CGFloat = 0
+    private var lastBodyInteractTime: CFTimeInterval = 0
     private var wasCursorInsideWindow = false
     private var isDragging = false
     private var activeResizeCorner: Int = -1 // -1 = none, 0=TL, 1=TR, 2=BL, 3=BR
@@ -356,6 +359,8 @@ final class CatCanvasView: NSView {
             wasCursorInsideWindow = false
             lastHoverCanvasPt = nil
             lastHoverWasPartner = false
+            lastBodyHoverPt = nil
+            bodyStrokeAccumulator = 0
             duoEngine.leftPhysics.updateTailHover(canvasPoint: nil)
             duoEngine.rightPhysics.updateTailHover(canvasPoint: nil)
             if !win.ignoresMouseEvents {
@@ -374,6 +379,8 @@ final class CatCanvasView: NSView {
 
         let settings = CatSettings.shared
         if settings.isEditMode {
+            lastBodyHoverPt = nil
+            bodyStrokeAccumulator = 0
             let editHit = CatRenderer.hitTestEditOverlay(point: pt)
             win.ignoresMouseEvents = (editHit < 0)
             if editHit == 10 || editHit == 11 || editHit == 13 {
@@ -428,6 +435,32 @@ final class CatCanvasView: NSView {
         } else {
             lastHoverCanvasPt = nil
             lastHoverWasPartner = false
+        }
+
+        // Body-stroke playful interaction works in BOTH fullClickThrough and normal modes!
+        if zone == .body {
+            if let prev = lastBodyHoverPt {
+                let delta = hypot(catPt.x - prev.x, catPt.y - prev.y)
+                if delta > 1.2 && delta < 80 {
+                    bodyStrokeAccumulator += delta
+                    let now = CACurrentMediaTime()
+                    if bodyStrokeAccumulator >= 55.0 && (now - lastBodyInteractTime) >= 3.5 {
+                        bodyStrokeAccumulator = 0
+                        lastBodyInteractTime = now
+                        if settings.duoMode {
+                            duoEngine.triggerRandomInteraction()
+                        } else {
+                            physics.triggerSoloPlayInteraction()
+                        }
+                        onWakeActive?()
+                        needsDisplay = true
+                    }
+                }
+            }
+            lastBodyHoverPt = catPt
+        } else {
+            lastBodyHoverPt = nil
+            bodyStrokeAccumulator = 0
         }
 
         // Smart Click-Through & Lock Position logic (hold Option ⌥ to temporarily unlock!)

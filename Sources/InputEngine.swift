@@ -17,7 +17,7 @@ enum InputEngineStatus: String {
     }
 
     var permissionPillText: String {
-        self == .needsRestart ? "监听启动失败，点击重启重试 ↻" : "点击开启全局/游戏键盘监听 🔑"
+        self == .needsRestart ? L10n.permissionPillNeedsRestart : L10n.permissionPillNeedsPermission
     }
 }
 

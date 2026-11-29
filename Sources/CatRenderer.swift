@@ -301,6 +301,31 @@ enum CatRenderer {
         ] as CFArray,
         locations: [0.0, 0.78, 1.0]
     )
+    private static let yarnBallGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA.hex(0xFFB3A7).cgColor, // Subtle warm-peach upper highlight
+            RGBA.hex(0xF27D72).cgColor, // Rich warm coral-pink body
+            RGBA.hex(0xC8564D).cgColor  // Deeper coral-rose rim
+        ] as CFArray,
+        locations: [0.0, 0.56, 1.0]
+    )
+    private static let butterflyUpperWingGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA.hex(0x9AD4FF, 0.96).cgColor, // Soft sky-blue outer wing
+            RGBA.hex(0xC7B8FF, 0.94).cgColor  // Pastel lavender inner wing
+        ] as CFArray,
+        locations: [0.0, 1.0]
+    )
+    private static let butterflyLowerWingGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA.hex(0xFFE27A, 0.96).cgColor, // Warm pastel gold
+            RGBA.hex(0xFFC86B, 0.94).cgColor  // Soft honey-amber edge
+        ] as CFArray,
+        locations: [0.0, 1.0]
+    )
 
     // Pre-rendered 64x64 grayscale radial falloff mask for zero-allocation radial glows of any color/radius
     private static let radialGlowMask: CGImage? = {
@@ -545,7 +570,7 @@ enum CatRenderer {
         in ctx: CGContext,
         physics: CatPhysics,
         showPermissionPill: Bool,
-        permissionPillText: String = "点击开启全局/游戏键盘监听 🔑",
+        permissionPillText: String = L10n.permissionPillNeedsPermission,
         partnerPhysics: CatPhysics? = nil,
         duoSparks: [DuoSpark] = []
     ) {
@@ -643,7 +668,7 @@ enum CatRenderer {
 
         // 10. Interactive Resize & Flip Edit Box (drawn unflipped on top)
         if settings.isEditMode {
-            drawEditOverlay(in: ctx, isEnglish: settings.isEnglish, scale: settings.scale)
+            drawEditOverlay(in: ctx, scale: settings.scale)
         }
 
         // 11. Optional non-intrusive Permission Pill if global monitoring not yet granted
@@ -812,6 +837,11 @@ enum CatRenderer {
                 ctx.restoreGState()
             }
             ctx.restoreGState()
+        }
+
+        // 8b. Solo Play Pure-Vector Props (Yarn Ball & Butterfly, drawn cleanly above keyboard & buddy)
+        if physics.isSoloPlaying {
+            drawSoloPlayProps(in: ctx, physics: physics)
         }
 
         // 9. Subtle Petting Sparkles / Sleep Z & Floating Music Notes (in buddy-local space)
@@ -1576,7 +1606,7 @@ enum CatRenderer {
         }
     }
 
-    private static func drawEditOverlay(in ctx: CGContext, isEnglish: Bool, scale: CGFloat) {
+    private static func drawEditOverlay(in ctx: CGContext, scale: CGFloat) {
         ctx.saveGState()
         let size = CatPhysics.activeCanvasSize
         let boxRect = CGRect(x: 10, y: 10, width: size.width - 20, height: size.height - 20)
@@ -1621,8 +1651,8 @@ enum CatRenderer {
             drawCenteredTextLine(tl, in: ctx, centerX: rect.midX, centerY: rect.midY)
         }
 
-        drawBtn(editFlipButtonRect, title: isEnglish ? "⇄ Flip" : "⇄ 翻转", primary: false)
-        drawBtn(editDoneButtonRect, title: isEnglish ? "✓ Done" : "✓ 完成", primary: true)
+        drawBtn(editFlipButtonRect, title: L10n.editFlip, primary: false)
+        drawBtn(editDoneButtonRect, title: L10n.editDone, primary: true)
 
         let scaleStr = String(format: "%.0f%%", scale * 100)
         let stl = cachedTextLine(scaleStr, styleID: 3)
@@ -3988,6 +4018,323 @@ enum CatRenderer {
 
             ctx.restoreGState()
         }
+    }
+
+    // MARK: - Solo Play Vector Props (Yarn Ball & Butterfly)
+
+    private static func soloPropAlpha(progress: CGFloat, fadeIn: CGFloat = 0.10, fadeOut: CGFloat = 0.12) -> CGFloat {
+        let p = max(0, min(1, progress))
+        if p < fadeIn {
+            let u = p / max(0.001, fadeIn)
+            return u * u * (3.0 - 2.0 * u)
+        }
+        if p > 1.0 - fadeOut {
+            let u = max(0, (1.0 - p) / max(0.001, fadeOut))
+            return u * u * (3.0 - 2.0 * u)
+        }
+        return 1.0
+    }
+
+    private static func drawSoloPlayProps(in ctx: CGContext, physics: CatPhysics) {
+        switch physics.soloPlayKind {
+        case .yarnBall:
+            drawSoloYarnBall(in: ctx, physics: physics)
+        case .butterflyChase:
+            drawSoloButterfly(in: ctx, physics: physics)
+        default:
+            break
+        }
+    }
+
+    private static func drawSoloYarnBall(in ctx: CGContext, physics: CatPhysics) {
+        let alpha = soloPropAlpha(progress: physics.soloPlayProgress, fadeIn: 0.10, fadeOut: 0.12)
+        guard alpha > 0.005 else { return }
+
+        let pos = physics.yarnBallPos
+        let r: CGFloat = 13.5
+        let popScale: CGFloat = 0.84 + 0.16 * alpha
+        let lift = max(0, 254.0 - pos.y)
+
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+
+        // 1. Soft drop shadow underneath on the keyboard
+        let shadowScale = max(0.55, 1.0 - lift / 36.0) * popScale
+        let shadowY: CGFloat = 266.5
+        let outerShadowRect = CGRect(
+            x: pos.x - r * 1.12 * shadowScale,
+            y: shadowY - 4.4 * shadowScale,
+            width: r * 2.24 * shadowScale,
+            height: 8.8 * shadowScale
+        )
+        RGBA(0.05, 0.04, 0.06, 0.18 * shadowScale).setFill(in: ctx)
+        ctx.fillEllipse(in: outerShadowRect)
+
+        let innerShadowRect = CGRect(
+            x: pos.x - r * 0.72 * shadowScale,
+            y: shadowY - 2.5 * shadowScale,
+            width: r * 1.44 * shadowScale,
+            height: 5.0 * shadowScale
+        )
+        RGBA(0.05, 0.04, 0.06, 0.22 * shadowScale).setFill(in: ctx)
+        ctx.fillEllipse(in: innerShadowRect)
+
+        // 2. Playful trailing loose yarn thread curving gracefully behind the ball
+        let t = physics.soloPlayElapsed
+        let trailDir = -cos(t * 2.55) // Smoothly trails opposite to horizontal rolling velocity
+        let wave = sin(t * 7.2) * 3.2
+        let tailStart = CGPoint(x: pos.x + trailDir * 6.5 * popScale, y: pos.y + r * 0.62 * popScale)
+        let tailCtrl1 = CGPoint(x: pos.x + trailDir * 17.5 * popScale, y: pos.y + (r * 0.95 + wave) * popScale)
+        let tailCtrl2 = CGPoint(x: pos.x + trailDir * 23.0 * popScale, y: pos.y + (r * 0.35 - wave * 0.85) * popScale)
+        let tailEnd   = CGPoint(x: pos.x + trailDir * 30.5 * popScale, y: pos.y + (r * 0.78 + wave * 0.5) * popScale)
+
+        let threadPath = CGMutablePath()
+        threadPath.move(to: tailStart)
+        threadPath.addCurve(to: tailEnd, control1: tailCtrl1, control2: tailCtrl2)
+
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        RGBA.hex(0xC8564D, 0.55).setStroke(in: ctx)
+        ctx.setLineWidth(3.1 * popScale)
+        ctx.addPath(threadPath)
+        ctx.strokePath()
+
+        RGBA.hex(0xF27D72, 0.96).setStroke(in: ctx)
+        ctx.setLineWidth(2.1 * popScale)
+        ctx.addPath(threadPath)
+        ctx.strokePath()
+
+        RGBA.hex(0xFFB3A7, 0.68).setStroke(in: ctx)
+        ctx.setLineWidth(0.85 * popScale)
+        ctx.addPath(threadPath)
+        ctx.strokePath()
+
+        // 3. Rich coral-pink sphere with rotated crossing yarn-strand bundles
+        ctx.saveGState()
+        ctx.translateBy(x: pos.x, y: pos.y)
+        ctx.scaleBy(x: popScale, y: popScale)
+
+        let ballRect = CGRect(x: -r, y: -r, width: r * 2.0, height: r * 2.0)
+        let ballPath = CGPath(ellipseIn: ballRect, transform: nil)
+
+        ctx.saveGState()
+        ctx.addPath(ballPath)
+        ctx.clip()
+
+        if let grad = yarnBallGradient {
+            ctx.drawRadialGradient(
+                grad,
+                startCenter: CGPoint(x: -r * 0.34, y: -r * 0.36),
+                startRadius: 0.6,
+                endCenter: CGPoint(x: r * 0.14, y: r * 0.16),
+                endRadius: r * 1.18,
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        } else {
+            RGBA.hex(0xF27D72).setFill(in: ctx)
+            ctx.fill(ballRect)
+        }
+
+        // Rotated yarn-strand curves in 3 crossing bundles so the ball visibly rolls
+        ctx.saveGState()
+        ctx.rotate(by: physics.yarnBallSpin)
+        ctx.setLineCap(.round)
+        let bundleAngles: [CGFloat] = [0.22, 1.28, 2.34]
+        let strandOffsets: [CGFloat] = [-5.2, 0.0, 5.2]
+        for angle in bundleAngles {
+            ctx.saveGState()
+            ctx.rotate(by: angle)
+            for offset in strandOffsets {
+                let strand = CGMutablePath()
+                strand.move(to: CGPoint(x: -r * 1.18, y: offset - 2.4))
+                strand.addQuadCurve(
+                    to: CGPoint(x: r * 1.18, y: offset + 2.4),
+                    control: CGPoint(x: 0, y: offset + 5.0)
+                )
+                RGBA.hex(0xB8473F, 0.48).setStroke(in: ctx)
+                ctx.setLineWidth(2.15)
+                ctx.addPath(strand)
+                ctx.strokePath()
+
+                let highlight = CGMutablePath()
+                highlight.move(to: CGPoint(x: -r * 1.18, y: offset - 3.1))
+                highlight.addQuadCurve(
+                    to: CGPoint(x: r * 1.18, y: offset + 1.7),
+                    control: CGPoint(x: 0, y: offset + 4.2)
+                )
+                RGBA.hex(0xFFD0C7, 0.56).setStroke(in: ctx)
+                ctx.setLineWidth(0.95)
+                ctx.addPath(highlight)
+                ctx.strokePath()
+            }
+            ctx.restoreGState()
+        }
+        ctx.restoreGState()
+
+        // Anchored upper-left soft peach sheen so 3D lighting stays consistent as yarn spins
+        RGBA.hex(0xFFE4DE, 0.30).setFill(in: ctx)
+        ctx.fillEllipse(in: CGRect(x: -r * 0.68, y: -r * 0.72, width: r * 0.76, height: r * 0.46))
+
+        ctx.restoreGState()
+
+        // Crisp deeper coral rim outline
+        RGBA.hex(0xC8564D, 0.80).setStroke(in: ctx)
+        ctx.setLineWidth(1.15)
+        ctx.addPath(ballPath)
+        ctx.strokePath()
+
+        ctx.restoreGState()
+        ctx.restoreGState()
+    }
+
+    private static func drawSoloButterfly(in ctx: CGContext, physics: CatPhysics) {
+        let alpha = soloPropAlpha(progress: physics.soloPlayProgress, fadeIn: 0.10, fadeOut: 0.12)
+        guard alpha > 0.005 else { return }
+
+        let pos = physics.butterflyPos
+        let t = physics.soloPlayElapsed
+        let popScale: CGFloat = 0.80 + 0.20 * alpha
+
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+
+        // 1. Subtle dotted flutter trail along recent figure-8 trajectory
+        for i in 1...6 {
+            let pastT = t - CGFloat(i) * 0.068
+            guard pastT > 0 else { continue }
+            let tx = 184.0 + sin(pastT * 2.6) * 54.0
+            let ty = 74.0 + sin(pastT * 5.2) * 14.0
+            let frac = 1.0 - CGFloat(i) / 7.0
+            let dotR: CGFloat = 0.9 + frac * 1.45
+            let dotColor = (i % 2 == 1)
+                ? RGBA.hex(0x9AD4FF, 0.56 * frac)
+                : RGBA.hex(0xFFE27A, 0.54 * frac)
+            dotColor.setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: tx - dotR, y: ty - dotR, width: dotR * 2.0, height: dotR * 2.0))
+        }
+
+        // 2. Delicate pastel vector butterfly with flapping wings
+        let vx = cos(t * 2.6) * 54.0 * 2.6
+        let vy = cos(t * 5.2) * 14.0 * 5.2
+        let bankAngle = max(-0.36, min(0.36, vx * 0.0022 + vy * 0.0010))
+        let flap = abs(cos(physics.butterflyWingPhase))
+        let wingScaleX: CGFloat = 0.24 + 0.76 * flap
+
+        ctx.saveGState()
+        ctx.translateBy(x: pos.x, y: pos.y)
+        ctx.scaleBy(x: popScale, y: popScale)
+        ctx.rotate(by: bankAngle)
+
+        // Upper & lower wings (mirrored left & right)
+        for side in [-1.0 as CGFloat, 1.0 as CGFloat] {
+            ctx.saveGState()
+            ctx.scaleBy(x: side * wingScaleX, y: 1.0)
+
+            // Upper wing (soft sky-lavender)
+            let upperWing = CGMutablePath()
+            upperWing.move(to: CGPoint(x: 0.4, y: -1.4))
+            upperWing.addCurve(
+                to: CGPoint(x: 13.8, y: -6.8),
+                control1: CGPoint(x: 4.5, y: -11.5),
+                control2: CGPoint(x: 13.2, y: -12.6)
+            )
+            upperWing.addCurve(
+                to: CGPoint(x: 0.4, y: 2.2),
+                control1: CGPoint(x: 14.4, y: -1.0),
+                control2: CGPoint(x: 7.4, y: 2.6)
+            )
+            upperWing.closeSubpath()
+
+            ctx.saveGState()
+            ctx.addPath(upperWing)
+            ctx.clip()
+            if let grad = butterflyUpperWingGradient {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 13.5, y: -10.5),
+                    end: CGPoint(x: 0.5, y: 2.0),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            } else {
+                RGBA.hex(0x9AD4FF, 0.95).setFill(in: ctx)
+                ctx.fillPath()
+            }
+            // Warm-gold inner wing spot & pearly catchlight
+            RGBA.hex(0xFFE27A, 0.80).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: 5.6, y: -7.2, width: 4.2, height: 3.4))
+            RGBA.white.withAlpha(0.55).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: 9.8, y: -8.6, width: 1.9, height: 1.6))
+            ctx.restoreGState()
+
+            RGBA.hex(0x5B89BD, 0.58).setStroke(in: ctx)
+            ctx.setLineWidth(0.85)
+            ctx.addPath(upperWing)
+            ctx.strokePath()
+
+            // Lower wing (warm-gold)
+            let lowerWing = CGMutablePath()
+            lowerWing.move(to: CGPoint(x: 0.4, y: 1.4))
+            lowerWing.addCurve(
+                to: CGPoint(x: 9.8, y: 7.4),
+                control1: CGPoint(x: 7.4, y: 1.6),
+                control2: CGPoint(x: 11.4, y: 4.0)
+            )
+            lowerWing.addCurve(
+                to: CGPoint(x: 0.4, y: 5.8),
+                control1: CGPoint(x: 8.2, y: 10.8),
+                control2: CGPoint(x: 2.6, y: 9.8)
+            )
+            lowerWing.closeSubpath()
+
+            ctx.saveGState()
+            ctx.addPath(lowerWing)
+            ctx.clip()
+            if let grad = butterflyLowerWingGradient {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 1.0, y: 1.5),
+                    end: CGPoint(x: 9.5, y: 9.5),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            } else {
+                RGBA.hex(0xFFE27A, 0.95).setFill(in: ctx)
+                ctx.fillPath()
+            }
+            RGBA.hex(0x9AD4FF, 0.58).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: 4.0, y: 4.4, width: 3.0, height: 2.4))
+            ctx.restoreGState()
+
+            RGBA.hex(0xC2903A, 0.56).setStroke(in: ctx)
+            ctx.setLineWidth(0.85)
+            ctx.addPath(lowerWing)
+            ctx.strokePath()
+
+            ctx.restoreGState()
+        }
+
+        // Crisp dark body & tiny curling antennae
+        let bodyColor = RGBA.hex(0x2B2538, 0.95)
+        bodyColor.setFill(in: ctx)
+        ctx.fillEllipse(in: CGRect(x: -1.35, y: -4.2, width: 2.7, height: 10.6))
+        ctx.fillEllipse(in: CGRect(x: -1.65, y: -6.2, width: 3.3, height: 3.1))
+
+        bodyColor.setStroke(in: ctx)
+        ctx.setLineWidth(0.85)
+        ctx.setLineCap(.round)
+        for side in [-1.0 as CGFloat, 1.0 as CGFloat] {
+            let antenna = CGMutablePath()
+            antenna.move(to: CGPoint(x: side * 0.6, y: -5.6))
+            antenna.addQuadCurve(
+                to: CGPoint(x: side * 4.2, y: -10.2),
+                control: CGPoint(x: side * 1.6, y: -9.4)
+            )
+            ctx.addPath(antenna)
+            ctx.strokePath()
+            ctx.fillEllipse(in: CGRect(x: side * 4.2 - 0.85, y: -10.2 - 0.85, width: 1.7, height: 1.7))
+        }
+
+        ctx.restoreGState()
+        ctx.restoreGState()
     }
 
     // MARK: - Subtle Petting Sparkles & Sleep Z

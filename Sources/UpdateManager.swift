@@ -146,19 +146,14 @@ final class UpdateManager {
 
                     if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                         if manual {
-                            let en = CatSettings.shared.isEnglish
-                            let detail = en
-                                ? "GitHub API returned HTTP \(http.statusCode)."
-                                : "GitHub 接口返回状态码 HTTP \(http.statusCode)。"
-                            self.showNetworkErrorAlert(detail: detail)
+                            self.showNetworkErrorAlert(detail: L10n.updateHTTPError(http.statusCode))
                         }
                         return
                     }
 
                     guard let data else {
                         if manual {
-                            let en = CatSettings.shared.isEnglish
-                            self.showNetworkErrorAlert(detail: en ? "Empty response from GitHub." : "未收到有效响应。")
+                            self.showNetworkErrorAlert(detail: L10n.updateEmptyResponse)
                         }
                         return
                     }
@@ -213,28 +208,22 @@ final class UpdateManager {
     }
 
     private func showUpToDateAlert(currentVersion: String) {
-        let en = CatSettings.shared.isEnglish
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = en ? "kkPaw is up to date" : "kkPaw 已是最新版本"
-        alert.informativeText = en
-            ? "You are currently running kkPaw v\(currentVersion)."
-            : "当前版本 v\(currentVersion) 已是最新版本。"
-        alert.addButton(withTitle: en ? "OK" : "好")
+        alert.messageText = L10n.updateUpToDateTitle
+        alert.informativeText = L10n.updateUpToDateBody(currentVersion)
+        alert.addButton(withTitle: L10n.ok)
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
 
     private func showNetworkErrorAlert(detail: String) {
-        let en = CatSettings.shared.isEnglish
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = en ? "Update Check Failed" : "检查更新失败"
-        alert.informativeText = en
-            ? "Could not check GitHub Releases (\(detail)). You can open the Releases page manually."
-            : "无法连接 GitHub Releases（\(detail)），您可以手动前往发布页查看。"
-        alert.addButton(withTitle: en ? "Open Releases" : "前往下载页")
-        alert.addButton(withTitle: en ? "Cancel" : "关闭")
+        alert.messageText = L10n.updateCheckFailedTitle
+        alert.informativeText = L10n.updateCheckFailedBody(detail)
+        alert.addButton(withTitle: L10n.openReleases)
+        alert.addButton(withTitle: L10n.cancel)
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(releasesPageURL)
@@ -248,16 +237,11 @@ final class UpdateManager {
         zipAsset: GitHubAsset?,
         releasePageURL: URL
     ) {
-        let en = CatSettings.shared.isEnglish
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = en
-            ? "kkPaw v\(remoteVersion) is available"
-            : "发现新版本 kkPaw v\(remoteVersion)"
+        alert.messageText = L10n.updateAvailableTitle(remoteVersion)
 
-        var info = en
-            ? "Current version: v\(localVersion) → Latest: v\(remoteVersion)"
-            : "当前版本：v\(localVersion) → 最新版本：v\(remoteVersion)"
+        var info = L10n.updateAvailableVersionLine(local: localVersion, remote: remoteVersion)
 
         let trimmedNotes = (releaseNotes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedNotes.isEmpty {
@@ -270,9 +254,9 @@ final class UpdateManager {
         alert.informativeText = info
 
         if let zipAsset {
-            alert.addButton(withTitle: en ? "Update Now" : "立即更新")
-            alert.addButton(withTitle: en ? "Open Releases" : "前往下载页")
-            alert.addButton(withTitle: en ? "Later" : "稍后")
+            alert.addButton(withTitle: L10n.updateNow)
+            alert.addButton(withTitle: L10n.openReleases)
+            alert.addButton(withTitle: L10n.later)
 
             NSApp.activate(ignoringOtherApps: true)
             let response = alert.runModal()
@@ -282,8 +266,8 @@ final class UpdateManager {
                 NSWorkspace.shared.open(releasePageURL)
             }
         } else {
-            alert.addButton(withTitle: en ? "Open Releases" : "前往下载页")
-            alert.addButton(withTitle: en ? "Later" : "稍后")
+            alert.addButton(withTitle: L10n.openReleases)
+            alert.addButton(withTitle: L10n.later)
 
             NSApp.activate(ignoringOtherApps: true)
             if alert.runModal() == .alertFirstButtonReturn {
@@ -298,7 +282,7 @@ final class UpdateManager {
         guard !isUpdating else { return }
         guard let downloadURL = URL(string: asset.browserDownloadURL) else {
             showInstallErrorAlert(
-                detail: CatSettings.shared.isEnglish ? "Invalid download URL." : "下载地址无效。",
+                detail: L10n.updateInvalidDownloadURL,
                 releasePageURL: releasePageURL
             )
             return
@@ -324,11 +308,10 @@ final class UpdateManager {
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 DispatchQueue.main.async {
                     self.isUpdating = false
-                    let en = CatSettings.shared.isEnglish
-                    let detail = en
-                        ? "Download failed with HTTP \(http.statusCode)."
-                        : "下载失败（HTTP \(http.statusCode)）。"
-                    self.showInstallErrorAlert(detail: detail, releasePageURL: releasePageURL)
+                    self.showInstallErrorAlert(
+                        detail: L10n.updateDownloadHTTPError(http.statusCode),
+                        releasePageURL: releasePageURL
+                    )
                 }
                 return
             }
@@ -336,9 +319,8 @@ final class UpdateManager {
             guard let tempURL else {
                 DispatchQueue.main.async {
                     self.isUpdating = false
-                    let en = CatSettings.shared.isEnglish
                     self.showInstallErrorAlert(
-                        detail: en ? "Downloaded file is missing." : "下载文件缺失。",
+                        detail: L10n.updateDownloadedFileMissing,
                         releasePageURL: releasePageURL
                     )
                 }
@@ -398,31 +380,21 @@ final class UpdateManager {
         // 1. Unzip via /usr/bin/ditto -xk
         let unzipResult = runProcess("/usr/bin/ditto", arguments: ["-xk", stagedZip.path, extractDir.path])
         guard unzipResult.status == 0 else {
-            let en = CatSettings.shared.isEnglish
-            let msg = unzipResult.stderr.isEmpty
-                ? (en ? "Failed to extract update archive." : "解压更新包失败。")
-                : unzipResult.stderr
+            let msg = unzipResult.stderr.isEmpty ? L10n.updateExtractFailed : unzipResult.stderr
             finishInstallWithError(msg, releasePageURL: releasePageURL)
             return
         }
 
         // 2. Locate kkPaw.app inside extracted directory
         guard let extractedAppURL = locateAppBundle(in: extractDir) else {
-            let en = CatSettings.shared.isEnglish
-            finishInstallWithError(
-                en ? "kkPaw.app was not found inside the downloaded archive." : "更新包中未找到 kkPaw.app。",
-                releasePageURL: releasePageURL
-            )
+            finishInstallWithError(L10n.updateAppNotFound, releasePageURL: releasePageURL)
             return
         }
 
         // 3. Verify code signature via /usr/bin/codesign --verify --deep --strict
         let signResult = runProcess("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", extractedAppURL.path])
         guard signResult.status == 0 else {
-            let en = CatSettings.shared.isEnglish
-            let msg = signResult.stderr.isEmpty
-                ? (en ? "Code signature verification failed." : "应用签名校验失败，已中止更新。")
-                : signResult.stderr
+            let msg = signResult.stderr.isEmpty ? L10n.updateSignatureFailed : signResult.stderr
             finishInstallWithError(msg, releasePageURL: releasePageURL)
             return
         }
@@ -430,11 +402,7 @@ final class UpdateManager {
         // 4. Atomically replace current Bundle.main.bundleURL (with safe backup in temp during swap)
         let currentAppURL = Bundle.main.bundleURL
         guard currentAppURL.pathExtension.lowercased() == "app" else {
-            let en = CatSettings.shared.isEnglish
-            finishInstallWithError(
-                en ? "Current process is not running from a .app bundle." : "当前未从 .app 包启动，无法自动覆盖安装。",
-                releasePageURL: releasePageURL
-            )
+            finishInstallWithError(L10n.updateNotAppBundle, releasePageURL: releasePageURL)
             return
         }
 
@@ -522,15 +490,12 @@ final class UpdateManager {
     }
 
     private func showInstallErrorAlert(detail: String, releasePageURL: URL) {
-        let en = CatSettings.shared.isEnglish
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = en ? "Update Failed" : "更新安装失败"
-        alert.informativeText = en
-            ? "Could not install the update (\(detail)). You can download it manually from GitHub Releases."
-            : "自动安装更新失败（\(detail)），您可以前往 GitHub Releases 手动下载。"
-        alert.addButton(withTitle: en ? "Open Releases" : "前往下载页")
-        alert.addButton(withTitle: en ? "Close" : "关闭")
+        alert.messageText = L10n.updateFailedTitle
+        alert.informativeText = L10n.updateFailedBody(detail)
+        alert.addButton(withTitle: L10n.openReleases)
+        alert.addButton(withTitle: L10n.close)
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(releasePageURL)
@@ -538,17 +503,12 @@ final class UpdateManager {
     }
 
     private func showUpdateInstalledAlert(version: String, appURL: URL) {
-        let en = CatSettings.shared.isEnglish
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = en
-            ? "kkPaw v\(version) Installed"
-            : "kkPaw v\(version) 已安装完成"
-        alert.informativeText = en
-            ? "The update has been installed and will take effect the next time you restart kkPaw."
-            : "新版本已安装完成，将在下次重启 kkPaw 时生效。"
-        alert.addButton(withTitle: en ? "Restart Now" : "立即重启")
-        alert.addButton(withTitle: en ? "Later" : "稍后")
+        alert.messageText = L10n.updateInstalledTitle(version)
+        alert.informativeText = L10n.updateInstalledBody
+        alert.addButton(withTitle: L10n.restartNow)
+        alert.addButton(withTitle: L10n.later)
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn {
             relaunchApp(at: appURL)

@@ -168,11 +168,11 @@ final class CatSettings {
     var flipHorizontal: Bool {
         didSet { UserDefaults.standard.set(flipHorizontal, forKey: "kkPaw.FlipHorizontal") }
     }
-    /// "zh" or "en"
+    /// "auto" or an `AppLanguage` rawValue ("en", "zh-Hans", "zh-Hant", "ja", "ko", "es", "fr", "de")
     var language: String {
         didSet { UserDefaults.standard.set(language, forKey: "kkPaw.Language") }
     }
-    var isEnglish: Bool { language == "en" }
+    var isEnglish: Bool { L10n.current == .en }
     /// Runtime-only interactive resize & flip bounding box (toggled via double-click or menu)
     var isEditMode: Bool = false
     var lockPosition: Bool {
@@ -251,7 +251,7 @@ final class CatSettings {
         highFrameRate = Self.readBool(d, "HighFPS", default: true)
         autoHideFullscreen = Self.readBool(d, "AutoHideFullscreen", default: false)
         flipHorizontal = Self.readBool(d, "FlipHorizontal", default: false)
-        language = Self.readString(d, "Language") ?? "zh"
+        language = AppLanguage.normalizedPreference(Self.readString(d, "Language") ?? "auto")
         lockPosition = Self.readBool(d, "LockPosition", default: false)
         if let savedOpacity = Self.readDouble(d, "WindowOpacity") {
             windowOpacity = min(1.0, max(0.3, savedOpacity))
@@ -378,6 +378,10 @@ struct ScriptedFrameInput {
     var lastMouseMoveTime: CFTimeInterval
     var lastMouseClickTime: CFTimeInterval
     var lastKeyActivityTime: CFTimeInterval
+}
+
+enum SoloPlayKind: Int, CaseIterable {
+    case yarnBall, pawLick, bigStretch, tailChase, butterflyChase, happyWave
 }
 
 // MARK: - Cat Physics & Procedural Animation State
@@ -549,9 +553,20 @@ final class CatPhysics {
     private var sleepZCooldown: CGFloat = 0
     private var sleepZsSpawned: Int = 0
 
-    // Solo double-click playful interaction state
+    // Solo double-click / body-stroke playful interaction state
     private var soloPlayTimer: CGFloat = 0
-    private static let soloPlayDuration: CGFloat = 1.85
+    private(set) var soloPlayKind: SoloPlayKind = .happyWave
+    private(set) var soloPlayElapsed: CGFloat = 0
+    private(set) var soloPlayDuration: CGFloat = 1.85
+    var soloPlayProgress: CGFloat {
+        soloPlayDuration > 0.01 ? max(0, min(1, soloPlayElapsed / soloPlayDuration)) : 0
+    }
+    private(set) var yarnBallPos: CGPoint = CGPoint(x: 184, y: 248)
+    private(set) var yarnBallSpin: CGFloat = 0
+    private(set) var butterflyPos: CGPoint = CGPoint(x: 184, y: 82)
+    private(set) var butterflyWingPhase: CGFloat = 0
+    private var soloPlayQueue: [SoloPlayKind] = [.yarnBall] + SoloPlayKind.allCases.filter { $0 != .yarnBall }.shuffled()
+    private var bigStretchSprung = false
     var isSoloPlaying: Bool { soloPlayTimer > 0.01 }
 
     // Recent key memory so fast single taps linger visibly (~140ms)
@@ -613,38 +628,87 @@ final class CatPhysics {
         hasYawnedThisIdle = false
     }
 
-    /// Triggered on solo double-click: wakes buddy with a joyful bounce, paw wave/hop, happy eyes, and 3 sparkles!
+    /// Triggered on solo double-click or body stroke: rotates through 6 playful solo animations without repeats!
     func triggerSoloPlayInteraction() {
         sleepiness = 0
         isYawning = false
         hasYawnedThisIdle = false
         dizzyTimer = 0
-        soloPlayTimer = Self.soloPlayDuration
+        bigStretchSprung = false
 
-        // Joyful body bounce, ear perk, and upward paw hop impulse
-        bodySquash.velocity -= 2.2
-        headOffsetY.velocity -= 35
-        earTwitch.velocity += 4.5
-        leftPaw.y.velocity -= 115
-        rightPaw.y.velocity -= 115
+        if soloPlayQueue.isEmpty {
+            var nextBatch = SoloPlayKind.allCases.shuffled()
+            if nextBatch.first == soloPlayKind, nextBatch.count > 1 {
+                nextBatch.swapAt(0, nextBatch.count - 1)
+            }
+            soloPlayQueue = nextBatch
+        }
+        let kind = soloPlayQueue.removeFirst()
+        soloPlayKind = kind
 
-        // Happy closed-eye smile boost
-        petHeadIntensity = max(petHeadIntensity, 0.85)
+        switch kind {
+        case .yarnBall:       soloPlayDuration = 3.8
+        case .pawLick:        soloPlayDuration = 3.2
+        case .bigStretch:     soloPlayDuration = 3.0
+        case .tailChase:      soloPlayDuration = 3.2
+        case .butterflyChase: soloPlayDuration = 3.5
+        case .happyWave:      soloPlayDuration = 2.0
+        }
 
-        // Spawn 3 cheerful sparkles around the head
-        let headX = CatPhysics.seatAnchor.x + bodyShiftX.value
-        let headY = 86 + headOffsetY.value
-        let offsets: [(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat)] = [
-            (-36, 4, -14, -28),
-            (0, -14, 0, -34),
-            (36, 4, 14, -28)
-        ]
-        for o in offsets {
-            sparkles.append(PurrSparkle(
-                position: CGPoint(x: headX + o.dx + CGFloat.random(in: -4...4), y: headY + o.dy + CGFloat.random(in: -4...4)),
-                velocity: CGPoint(x: o.vx + CGFloat.random(in: -4...4), y: o.vy + CGFloat.random(in: -4...4)),
-                isSleepZ: false
-            ))
+        soloPlayElapsed = 0
+        soloPlayTimer = soloPlayDuration
+
+        switch kind {
+        case .yarnBall:
+            yarnBallPos = CGPoint(x: 184, y: 248)
+            yarnBallSpin = 0
+            bodySquash.velocity -= 1.2
+            earTwitch.velocity += 3.2
+
+        case .pawLick:
+            earTwitch.velocity += 2.0
+            petBodyIntensity = max(petBodyIntensity, 0.72)
+
+        case .bigStretch:
+            bodySquash.velocity -= 1.0
+            earTwitch.velocity += 1.8
+
+        case .tailChase:
+            earTwitch.velocity += 3.8
+            tailFlick.x.velocity += 120
+
+        case .butterflyChase:
+            butterflyPos = CGPoint(x: 184, y: 74)
+            butterflyWingPhase = 0
+            headOffsetY.velocity -= 18
+            earTwitch.velocity += 3.5
+
+        case .happyWave:
+            // Joyful body bounce, ear perk, and upward paw hop impulse
+            bodySquash.velocity -= 2.2
+            headOffsetY.velocity -= 35
+            earTwitch.velocity += 4.5
+            leftPaw.y.velocity -= 115
+            rightPaw.y.velocity -= 115
+
+            // Happy closed-eye smile boost
+            petHeadIntensity = max(petHeadIntensity, 0.85)
+
+            // Spawn 3 cheerful sparkles around the head
+            let headX = CatPhysics.seatAnchor.x + bodyShiftX.value
+            let headY = 86 + headOffsetY.value
+            let offsets: [(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat)] = [
+                (-36, 4, -14, -28),
+                (0, -14, 0, -34),
+                (36, 4, 14, -28)
+            ]
+            for o in offsets {
+                sparkles.append(PurrSparkle(
+                    position: CGPoint(x: headX + o.dx + CGFloat.random(in: -4...4), y: headY + o.dy + CGFloat.random(in: -4...4)),
+                    velocity: CGPoint(x: o.vx + CGFloat.random(in: -4...4), y: o.vy + CGFloat.random(in: -4...4)),
+                    isSleepZ: false
+                ))
+            }
         }
     }
 
@@ -727,8 +791,7 @@ final class CatPhysics {
             pupilScale.target = 1.12
             earTwitch.velocity -= 2.2
             if CatSettings.shared.showKeyBadges {
-                let en = CatSettings.shared.isEnglish
-                let label = button == 0 ? (en ? "LMB" : "左键") : (button == 1 ? (en ? "RMB" : "右键") : (en ? "MMB" : "中键"))
+                let label = button == 0 ? L10n.mouseLeft : (button == 1 ? L10n.mouseRight : L10n.mouseMiddle)
                 let pt = CGPoint(
                     x: CatPhysics.mouseBaseCenter.x + mouseOffset.point.x,
                     y: CatPhysics.mouseBaseCenter.y + mouseOffset.point.y - 6
@@ -929,27 +992,57 @@ final class CatPhysics {
         let curLastMouseClick = scripted?.lastMouseClickTime ?? engine.lastMouseClickTime
         let curLastKeyTime = scripted?.lastKeyActivityTime ?? engine.lastKeyActivityTime
 
-        // 1. Decay petting intensity gracefully when hand stops moving
+        // 1. Solo play timer & prop simulation + graceful petting decay
         if soloPlayTimer > 0 {
+            soloPlayElapsed += dt
             soloPlayTimer = max(0, soloPlayTimer - dt)
         }
-        let soloProgress: CGFloat = soloPlayTimer > 0.01
-            ? max(0, min(1, 1.0 - (soloPlayTimer / Self.soloPlayDuration)))
-            : 0
+        let soloProgress: CGFloat = soloPlayTimer > 0.01 ? soloPlayProgress : 0
         let soloEnv: CGFloat = {
             guard soloPlayTimer > 0.01 else { return 0 }
-            if soloProgress < 0.14 {
-                let u = soloProgress / 0.14
+            let fadeIn: CGFloat = soloPlayKind == .happyWave ? 0.14 : 0.10
+            let fadeOutStart: CGFloat = soloPlayKind == .happyWave ? 0.72 : 0.86
+            if soloProgress < fadeIn {
+                let u = soloProgress / fadeIn
                 return u * u * (3 - 2 * u)
-            } else if soloProgress > 0.72 {
-                let u = max(0, (1.0 - soloProgress) / 0.28)
+            } else if soloProgress > fadeOutStart {
+                let u = max(0, (1.0 - soloProgress) / (1.0 - fadeOutStart))
                 return u * u * (3 - 2 * u)
             }
             return 1.0
         }()
 
+        if isSoloPlaying {
+            let t = soloPlayElapsed
+            switch soloPlayKind {
+            case .yarnBall:
+                let phase = t * 2.55
+                let ballX = 184.0 + sin(phase) * 62.0
+                let hop = abs(sin(phase * 2.0))
+                let ballY = 254.0 - hop * 16.0
+                let vx = cos(phase) * 62.0 * 2.55
+                yarnBallPos = CGPoint(x: ballX, y: ballY)
+                yarnBallSpin += (vx / 13.5) * dt
+            case .butterflyChase:
+                butterflyPos = CGPoint(
+                    x: 184.0 + sin(t * 2.6) * 54.0,
+                    y: 74.0 + sin(t * 5.2) * 14.0
+                )
+                butterflyWingPhase += dt * 26.0
+            case .bigStretch:
+                if soloProgress >= 0.65 && !bigStretchSprung {
+                    bigStretchSprung = true
+                    bodySquash.velocity += 2.4
+                    headOffsetY.velocity -= 28
+                    earTwitch.velocity += 4.2
+                }
+            default:
+                break
+            }
+        }
+
         if now - lastPetTime > 0.28 {
-            let headDecayRate: CGFloat = soloPlayTimer > 0.65 ? 0.35 : 1.4
+            let headDecayRate: CGFloat = (soloPlayTimer > 0.65 && soloPlayKind == .happyWave) ? 0.35 : 1.4
             petHeadIntensity = max(0, petHeadIntensity - dt * headDecayRate)
             petBodyIntensity = max(0, petBodyIntensity - dt * 1.2)
             if petHeadIntensity < 0.05 && petBodyIntensity < 0.05 {
@@ -968,6 +1061,9 @@ final class CatPhysics {
                     isSleepZ: false
                 ))
             }
+        }
+        if isSoloPlaying && soloPlayKind == .pawLick && soloEnv > 0.05 {
+            petBodyIntensity = max(petBodyIntensity, 0.72 * soloEnv)
         }
 
         // 2. Sleepy idle detection (+ cute yawn right before drifting off to sleep!)
@@ -998,6 +1094,10 @@ final class CatPhysics {
             }
         } else {
             yawnAmount = max(0, yawnAmount - dt * 4.0)
+        }
+        if isSoloPlaying && soloPlayKind == .bigStretch && soloProgress < 0.65 {
+            let stretchYawnU = soloProgress / 0.65
+            yawnAmount = max(yawnAmount, sin(stretchYawnU * .pi) * 0.55)
         }
         if activeKeys.isEmpty && !isScruffDragging && !isSoloPlaying && dizzyTimer <= 0 && idleSeconds > 45 {
             let targetSleep = min(1.0, CGFloat((idleSeconds - 45) / 35.0))
@@ -1040,10 +1140,22 @@ final class CatPhysics {
         if duoHuntBoost > 0 {
             huntIntensity.target = max(huntIntensity.target, min(1.0, duoHuntBoost))
         }
+        if isSoloPlaying && soloEnv > 0.01 {
+            switch soloPlayKind {
+            case .yarnBall:
+                huntIntensity.target = max(huntIntensity.target, 0.85 * soloEnv)
+            case .tailChase:
+                huntIntensity.target = max(huntIntensity.target, 0.80 * soloEnv)
+            case .butterflyChase:
+                huntIntensity.target = max(huntIntensity.target, 0.92 * soloEnv)
+            default:
+                break
+            }
+        }
         huntIntensity.step(dt: dt, stiffness: 85, damping: 16)
         let hunt = max(0, min(1, huntIntensity.value))
 
-        if !isScruffDragging && dizzyTimer <= 0 && hunt > 0.42 {
+        if !isScruffDragging && !isSoloPlaying && dizzyTimer <= 0 && hunt > 0.42 {
             fastMouseDuration += dt
             if fastMouseDuration >= 10.0 {
                 dizzyTimer = 6.0
@@ -1298,8 +1410,9 @@ final class CatPhysics {
 
         let soloWaveL = sin(soloProgress * .pi * 5.0)
         let soloWaveR = sin(soloProgress * .pi * 5.0 + 0.75)
+        let soloSeatX = CatPhysics.seatAnchor.x + bodyShiftX.value
 
-        // Left paw target (dangles limply during scruff pickup / duo interaction override / sprawls when dizzy / playful wave in solo play / tucks when lying)
+        // Left paw target (dangles limply during scruff pickup / duo interaction override / sprawls when dizzy / solo play / tucks when lying)
         if scruff > 0.35 {
             leftPaw.target = CGPoint(x: CatPhysics.seatAnchor.x - 16 + scruffSwing.value * 26, y: CatPhysics.seatAnchor.y + 12 + scruffSwingY.value * 5.0)
             leftPawTyping = true
@@ -1318,12 +1431,63 @@ final class CatPhysics {
             leftPawTyping = true
             leftPawOnMouse = false
         } else if soloEnv > 0.01 {
-            leftPaw.target = CGPoint(
-                x: CatPhysics.leftPawRest.x - (10.0 + soloWaveL * 6.0) * soloEnv,
-                y: CatPhysics.leftPawRest.y - (38.0 + abs(soloWaveL) * 14.0) * soloEnv
-            )
-            leftPawTyping = true
             leftPawOnMouse = false
+            switch soloPlayKind {
+            case .yarnBall:
+                let leftReach = max(0, min(1, (194.0 - yarnBallPos.x) / 62.0)) * soloEnv
+                if leftReach > 0.14 {
+                    let batY = yarnBallPos.y - 6.0 - abs(sin(soloPlayElapsed * 8.0)) * 7.0
+                    leftPaw.target = CGPoint(
+                        x: CatPhysics.leftPawRest.x + (yarnBallPos.x + 8.0 - CatPhysics.leftPawRest.x) * leftReach,
+                        y: CatPhysics.leftPawRest.y + (batY - CatPhysics.leftPawRest.y) * leftReach
+                    )
+                    leftPawTyping = true
+                } else {
+                    leftPaw.target = CGPoint(
+                        x: CatPhysics.leftPawRest.x - 4.0 * soloEnv,
+                        y: CatPhysics.leftPawRest.y - 10.0 * soloEnv
+                    )
+                    leftPawTyping = false
+                }
+            case .pawLick:
+                leftPaw.target = CatPhysics.leftPawRest
+                leftPawTyping = false
+            case .bigStretch:
+                if soloProgress < 0.65 {
+                    let u = min(1.0, soloProgress / 0.25)
+                    let ease = u * u * (3 - 2 * u)
+                    leftPaw.target = CGPoint(
+                        x: CatPhysics.leftPawRest.x - 12.0 * ease,
+                        y: CatPhysics.leftPawRest.y + (266.0 - CatPhysics.leftPawRest.y) * ease
+                    )
+                    leftPawTyping = true
+                } else {
+                    leftPaw.target = CatPhysics.leftPawRest
+                    leftPawTyping = false
+                }
+            case .tailChase:
+                leftPaw.target = CGPoint(
+                    x: CatPhysics.leftPawRest.x + 8.0 * soloEnv,
+                    y: CatPhysics.leftPawRest.y - 4.0 * soloEnv
+                )
+                leftPawTyping = false
+            case .butterflyChase:
+                let leftBias = max(0.0, min(1.0, (198.0 - butterflyPos.x) / 72.0))
+                let leftUp = (0.30 + 0.70 * leftBias) * soloEnv
+                let batY = 178.0 - 16.0 * abs(sin(soloPlayElapsed * 7.2))
+                let targetX = CatPhysics.seatAnchor.x - 24.0 + (butterflyPos.x - CatPhysics.seatAnchor.x) * 0.35
+                leftPaw.target = CGPoint(
+                    x: CatPhysics.leftPawRest.x + (targetX - CatPhysics.leftPawRest.x) * leftUp,
+                    y: CatPhysics.leftPawRest.y + (batY - CatPhysics.leftPawRest.y) * leftUp
+                )
+                leftPawTyping = true
+            case .happyWave:
+                leftPaw.target = CGPoint(
+                    x: CatPhysics.leftPawRest.x - (10.0 + soloWaveL * 6.0) * soloEnv,
+                    y: CatPhysics.leftPawRest.y - (38.0 + abs(soloWaveL) * 14.0) * soloEnv
+                )
+                leftPawTyping = true
+            }
         } else if mouseRecent && sleepiness < 0.3 {
             leftPaw.target = CGPoint(x: liveMouseCenter.x + 2, y: liveMouseCenter.y - 3)
             leftPawTyping = false
@@ -1349,11 +1513,69 @@ final class CatPhysics {
             rightPaw.target = localKeyboardPoint(for: rk)
             rightPawTyping = true
         } else if soloEnv > 0.01 {
-            rightPaw.target = CGPoint(
-                x: CatPhysics.rightPawRest.x + (10.0 + soloWaveR * 6.0) * soloEnv,
-                y: CatPhysics.rightPawRest.y - (38.0 + abs(soloWaveR) * 14.0) * soloEnv
-            )
-            rightPawTyping = true
+            switch soloPlayKind {
+            case .yarnBall:
+                let rightReach = max(0, min(1, (yarnBallPos.x - 174.0) / 62.0)) * soloEnv
+                if rightReach > 0.14 {
+                    let batY = yarnBallPos.y - 6.0 - abs(cos(soloPlayElapsed * 8.0)) * 7.0
+                    rightPaw.target = CGPoint(
+                        x: CatPhysics.rightPawRest.x + (yarnBallPos.x - 8.0 - CatPhysics.rightPawRest.x) * rightReach,
+                        y: CatPhysics.rightPawRest.y + (batY - CatPhysics.rightPawRest.y) * rightReach
+                    )
+                    rightPawTyping = true
+                } else {
+                    rightPaw.target = CGPoint(
+                        x: CatPhysics.rightPawRest.x + 4.0 * soloEnv,
+                        y: CatPhysics.rightPawRest.y - 10.0 * soloEnv
+                    )
+                    rightPawTyping = false
+                }
+            case .pawLick:
+                let lickX = soloSeatX + 18.0
+                let lickY = 152.0 + sin(soloPlayElapsed * 9.0) * 5.0
+                rightPaw.target = CGPoint(
+                    x: CatPhysics.rightPawRest.x + (lickX - CatPhysics.rightPawRest.x) * soloEnv,
+                    y: CatPhysics.rightPawRest.y + (lickY - CatPhysics.rightPawRest.y) * soloEnv
+                )
+                rightPawTyping = true
+            case .bigStretch:
+                if soloProgress < 0.65 {
+                    let u = min(1.0, soloProgress / 0.25)
+                    let ease = u * u * (3 - 2 * u)
+                    rightPaw.target = CGPoint(
+                        x: CatPhysics.rightPawRest.x + 12.0 * ease,
+                        y: CatPhysics.rightPawRest.y + (266.0 - CatPhysics.rightPawRest.y) * ease
+                    )
+                    rightPawTyping = true
+                } else {
+                    rightPaw.target = CatPhysics.rightPawRest
+                    rightPawTyping = false
+                }
+            case .tailChase:
+                let batX = soloSeatX + 46.0 + sin(soloPlayElapsed * 9.5) * 7.0
+                let batY = 204.0 + cos(soloPlayElapsed * 9.5) * 8.0
+                rightPaw.target = CGPoint(
+                    x: CatPhysics.rightPawRest.x + (batX - CatPhysics.rightPawRest.x) * soloEnv,
+                    y: CatPhysics.rightPawRest.y + (batY - CatPhysics.rightPawRest.y) * soloEnv
+                )
+                rightPawTyping = true
+            case .butterflyChase:
+                let rightBias = max(0.0, min(1.0, (butterflyPos.x - 170.0) / 72.0))
+                let rightUp = (0.30 + 0.70 * rightBias) * soloEnv
+                let batY = 178.0 - 16.0 * abs(cos(soloPlayElapsed * 7.2))
+                let targetX = CatPhysics.seatAnchor.x + 24.0 + (butterflyPos.x - CatPhysics.seatAnchor.x) * 0.35
+                rightPaw.target = CGPoint(
+                    x: CatPhysics.rightPawRest.x + (targetX - CatPhysics.rightPawRest.x) * rightUp,
+                    y: CatPhysics.rightPawRest.y + (batY - CatPhysics.rightPawRest.y) * rightUp
+                )
+                rightPawTyping = true
+            case .happyWave:
+                rightPaw.target = CGPoint(
+                    x: CatPhysics.rightPawRest.x + (10.0 + soloWaveR * 6.0) * soloEnv,
+                    y: CatPhysics.rightPawRest.y - (38.0 + abs(soloWaveR) * 14.0) * soloEnv
+                )
+                rightPawTyping = true
+            }
         } else {
             rightPaw.target = CatPhysics.rightPawRest
             rightPawTyping = false
@@ -1391,6 +1613,20 @@ final class CatPhysics {
             tailCurl.target = 0
             tailAgility.target = 0
         }
+        if isSoloPlaying && soloEnv > 0.01 {
+            if soloPlayKind == .bigStretch && soloProgress < 0.65 {
+                let u = min(1.0, soloProgress / 0.25)
+                let ease = u * u * (3 - 2 * u)
+                tailCurl.target = 26.0 * ease
+            } else if soloPlayKind == .tailChase {
+                tailFlick.target = CGPoint(
+                    x: sin(soloPlayElapsed * 8.5) * 26.0 * soloEnv,
+                    y: cos(soloPlayElapsed * 6.5) * 28.0 * soloEnv
+                )
+                tailCurl.target = sin(soloPlayElapsed * 7.0) * 24.0 * soloEnv
+                tailAgility.target = max(tailAgility.target, 0.9 * soloEnv)
+            }
+        }
         tailFlick.step(dt: dt, stiffness: 150, damping: 12)
         tailCurl.step(dt: dt, stiffness: 135, damping: 10.5)
         tailAgility.step(dt: dt, stiffness: 40, damping: 10)
@@ -1417,12 +1653,42 @@ final class CatPhysics {
         bodyShiftX.target = max(-16, min(16, targetShiftX)) + duoBodyShiftOffset
         bodyTilt.target = max(-0.12, min(0.12, targetBodyTilt)) + scruffSwing.value * scruff
         // Keep body sleek & natural during lie/dizzy (zero fat distortion; renderer handles smooth rigid fall & forward sprawl!)
-        bodySquash.target = 1.0 - hunt * 0.11 + scruff * 0.16
+        var targetBodySquash: CGFloat = 1.0 - hunt * 0.11 + scruff * 0.16
+        if isSoloPlaying && soloPlayKind == .bigStretch && soloProgress < 0.65 {
+            let u = min(1.0, soloProgress / 0.25)
+            let ease = u * u * (3 - 2 * u)
+            targetBodySquash = 1.0 - 0.24 * ease
+        }
+        bodySquash.target = targetBodySquash
 
         let musicNodY = musicVibe > 0.05 ? sin(musicBeatPhase * 2.0) * 2.2 * musicVibe : 0
-        let soloHopY = soloEnv > 0.01 ? -abs(sin(soloProgress * .pi * 4.0)) * 5.5 * soloEnv : 0
-        headOffsetY.target = ((leftPawTyping || rightPawTyping) ? 3.5 : (sleepiness * 5.0 + hunt * 10.5))
-            - scruff * 10.0 + musicNodY + soloHopY
+        var soloHeadY: CGFloat = 0
+        if soloEnv > 0.01 {
+            switch soloPlayKind {
+            case .happyWave:
+                soloHeadY = -abs(sin(soloProgress * .pi * 4.0)) * 5.5 * soloEnv
+            case .bigStretch:
+                if soloProgress < 0.65 {
+                    let u = min(1.0, soloProgress / 0.25)
+                    let ease = u * u * (3 - 2 * u)
+                    soloHeadY = 10.0 * ease
+                }
+            case .butterflyChase:
+                soloHeadY = -6.0 * soloEnv
+            case .yarnBall:
+                soloHeadY = 3.5 * soloEnv
+            case .pawLick:
+                soloHeadY = 2.5 * soloEnv
+            case .tailChase:
+                soloHeadY = 2.0 * soloEnv
+            }
+        }
+        if isSoloPlaying && soloPlayKind == .bigStretch && soloProgress < 0.65 {
+            headOffsetY.target = soloHeadY - scruff * 10.0 + musicNodY
+        } else {
+            headOffsetY.target = ((leftPawTyping || rightPawTyping) ? 3.5 : (sleepiness * 5.0 + hunt * 10.5))
+                - scruff * 10.0 + musicNodY + soloHeadY
+        }
         earFold.target = max(petHeadIntensity * 0.7, petBodyIntensity * 0.45) + sleepiness * 0.25 - hunt * 0.18
             + scruff * 0.35 + anger * 0.45 + dizzy * 0.35 + duoEarFoldBoost
         earTwitch.target = 0
@@ -1476,9 +1742,42 @@ final class CatPhysics {
 
         // Head turns smoothly in 2.5D (yaw & pitch) — locks on faster during hunting mode!
         let musicPitchNod = musicVibe > 0.05 ? sin(musicBeatPhase * 2.0) * 0.08 * musicVibe : 0
+        var soloEyeGazeOverride: CGPoint? = nil
+        var soloTiltOverride: CGFloat? = nil
         if let yawOverride = duoHeadYawOverride {
             headYaw.target = max(-1.0, min(1.0, yawOverride))
             headPitch.target = 0.05
+        } else if soloEnv > 0.01 && soloPlayKind != .happyWave {
+            switch soloPlayKind {
+            case .yarnBall:
+                let ydx = max(-0.95, min(0.95, (yarnBallPos.x - eyeOriginCanvas.x) / 72.0))
+                let ydy = max(-0.2, min(0.95, (yarnBallPos.y - eyeOriginCanvas.y) / 120.0))
+                headYaw.target = ydx * soloEnv
+                headPitch.target = ydy * soloEnv
+                soloEyeGazeOverride = CGPoint(x: ydx * 0.95 * soloEnv, y: ydy * 0.92 * soloEnv)
+            case .pawLick:
+                headYaw.target = 0.25 * soloEnv
+                headPitch.target = 0.24 * soloEnv
+                soloTiltOverride = 0.16 * soloEnv
+                soloEyeGazeOverride = CGPoint(x: 0.28 * soloEnv, y: 0.34 * soloEnv)
+            case .bigStretch:
+                headYaw.target = 0
+                headPitch.target = (soloProgress < 0.65 ? -0.10 : 0.0) * soloEnv
+                soloTiltOverride = sin(soloProgress * .pi * 2.0) * 0.06 * soloEnv
+            case .tailChase:
+                headYaw.target = 0.92 * soloEnv
+                headPitch.target = 0.22 * soloEnv
+                soloTiltOverride = 0.14 * soloEnv
+                soloEyeGazeOverride = CGPoint(x: 0.95 * soloEnv, y: 0.28 * soloEnv)
+            case .butterflyChase:
+                let bdx = max(-0.95, min(0.95, (butterflyPos.x - eyeOriginCanvas.x) / 62.0))
+                headYaw.target = bdx * soloEnv
+                headPitch.target = -0.78 * soloEnv
+                soloTiltOverride = bdx * 0.18 * soloEnv
+                soloEyeGazeOverride = CGPoint(x: bdx * 0.95 * soloEnv, y: -0.82 * soloEnv)
+            case .happyWave:
+                break
+            }
         } else if sleepiness > 0.45 {
             headYaw.target = 0
             headPitch.target = 0.45 * sleepiness
@@ -1493,9 +1792,11 @@ final class CatPhysics {
 
         // Subtle natural head roll coupled to head turning (curious tilt / locked-on hunt / music sway / solo play!)
         let musicSway = musicVibe > 0.05 ? sin(musicBeatPhase) * 0.065 * musicVibe : 0
-        let soloTilt = soloEnv > 0.01 ? sin(soloProgress * .pi * 4.0) * 0.16 * soloEnv : 0
+        let soloTilt = (soloEnv > 0.01 && soloPlayKind == .happyWave) ? sin(soloProgress * .pi * 4.0) * 0.16 * soloEnv : 0
         if let tiltOverride = duoHeadTiltOverride {
             headTilt.target = tiltOverride
+        } else if let soloTiltTarget = soloTiltOverride {
+            headTilt.target = soloTiltTarget
         } else if now - lastPetTime > 0.28 {
             headTilt.target = bodyTilt.target * 0.45 + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04 + lie * 0.12 + musicSway + soloTilt
         }
@@ -1504,6 +1805,8 @@ final class CatPhysics {
         // Eyes lead slightly ahead of the 2.5D head turn
         if let yawOverride = duoHeadYawOverride {
             eyeGaze.target = CGPoint(x: max(-1.0, min(1.0, yawOverride * 0.92)), y: 0.05)
+        } else if let soloEyeTarget = soloEyeGazeOverride {
+            eyeGaze.target = soloEyeTarget
         } else {
             eyeGaze.target = CGPoint(x: lookTargetX * 0.88, y: lookTargetY * 0.85)
         }

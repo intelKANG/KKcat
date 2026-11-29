@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isHandingOverToNewerCopy = false
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.0"
     }
 
     private var isEnvironmentAsleep: Bool {
@@ -551,44 +551,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func shortBuddyName(_ coat: CatCoatTheme, en: Bool) -> String {
-        switch coat {
-        case .silverWuhua:  return en ? "Wuhua · Silver Shaded" : "五花 · 银渐层"
-        case .silverShaded: return en ? "Milkee · Silver Shaded" : "Milkee · 银渐层"
-        case .tabbyMittens: return en ? "Matcha · Tabby" : "抹茶 · 狸花"
-        case .classicBlack: return en ? "Black Cat" : "小黑猫"
-        case .siamese:      return en ? "Siamese" : "暹罗猫"
-        case .shorthair:    return en ? "Silver Tabby" : "美短银虎斑"
-        case .orangeWhite:  return en ? "Orange & White" : "橘白猫"
-        }
-    }
-
-    private func compactBuddyLabel(_ coat: CatCoatTheme, en: Bool) -> String {
-        let full = shortBuddyName(coat, en: en)
-        if let range = full.range(of: " · ") {
-            return String(full[..<range.lowerBound])
-        }
-        return full
-    }
-
     private func buildMenu(isContextMenu: Bool) -> NSMenu {
         let menu = NSMenu()
         let engine = InputEngine.shared
         engine.rolloverDayIfNeeded()
         let status = engine.status
         let settings = CatSettings.shared
-        let en = settings.isEnglish
 
-        func tr(_ zh: String, _ eng: String) -> String { en ? eng : zh }
-
-        // MARK: Shared Submenu 1 — 伙伴 / Companions
+        // MARK: Shared Submenu 1 — Companions
         let companionsMenu = NSMenu()
         let featuredCoats: [CatCoatTheme] = [.silverWuhua, .silverShaded, .tabbyMittens]
         let classicCoats: [CatCoatTheme] = [.classicBlack, .siamese, .shorthair, .orangeWhite]
 
         func populateCoatItems(into targetMenu: NSMenu, selected: CatCoatTheme, action: Selector) {
             for coat in featuredCoats {
-                let item = NSMenuItem(title: shortBuddyName(coat, en: en), action: action, keyEquivalent: "")
+                let item = NSMenuItem(title: L10n.buddyName(coat), action: action, keyEquivalent: "")
                 item.target = self
                 item.representedObject = coat.rawValue
                 item.state = (selected == coat) ? .on : .off
@@ -596,7 +573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             targetMenu.addItem(.separator())
             for coat in classicCoats {
-                let item = NSMenuItem(title: shortBuddyName(coat, en: en), action: action, keyEquivalent: "")
+                let item = NSMenuItem(title: L10n.buddyName(coat), action: action, keyEquivalent: "")
                 item.target = self
                 item.representedObject = coat.rawValue
                 item.state = (selected == coat) ? .on : .off
@@ -605,7 +582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let duoToggleItem = NSMenuItem(
-            title: tr("搭档模式", "Duo Mode"),
+            title: L10n.duoMode,
             action: #selector(toggleDuoMode),
             keyEquivalent: ""
         )
@@ -619,9 +596,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             let leftMenu = NSMenu()
             populateCoatItems(into: leftMenu, selected: settings.coatTheme, action: #selector(selectCoatTheme(_:)))
-            let leftLabel = compactBuddyLabel(settings.coatTheme, en: en)
             let leftParent = NSMenuItem(
-                title: tr("左 · \(leftLabel)", "Left · \(leftLabel)"),
+                title: L10n.leftBuddy(L10n.compactBuddyName(settings.coatTheme)),
                 action: nil,
                 keyEquivalent: ""
             )
@@ -630,9 +606,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
             let rightMenu = NSMenu()
             populateCoatItems(into: rightMenu, selected: settings.partnerCoatTheme, action: #selector(selectPartnerCoatTheme(_:)))
-            let rightLabel = compactBuddyLabel(settings.partnerCoatTheme, en: en)
             let rightParent = NSMenuItem(
-                title: tr("右 · \(rightLabel)", "Right · \(rightLabel)"),
+                title: L10n.rightBuddy(L10n.compactBuddyName(settings.partnerCoatTheme)),
                 action: nil,
                 keyEquivalent: ""
             )
@@ -640,7 +615,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             companionsMenu.addItem(rightParent)
 
             let swapItem = NSMenuItem(
-                title: tr("左右互换", "Swap Sides"),
+                title: L10n.swapSides,
                 action: #selector(swapDuoSides),
                 keyEquivalent: ""
             )
@@ -648,26 +623,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             companionsMenu.addItem(swapItem)
 
             let freqMenu = NSMenu()
-            let freqOptions: [(DuoActivityFrequency, String, String)] = [
-                (.quiet, "安静", "Quiet"),
-                (.normal, "正常", "Normal"),
-                (.lively, "活泼", "Lively")
-            ]
-            for (freq, zhTitle, enTitle) in freqOptions {
-                let item = NSMenuItem(title: tr(zhTitle, enTitle), action: #selector(selectDuoFrequency(_:)), keyEquivalent: "")
+            let freqOptions: [DuoActivityFrequency] = [.quiet, .normal, .lively]
+            for freq in freqOptions {
+                let item = NSMenuItem(title: L10n.duoFrequency(freq), action: #selector(selectDuoFrequency(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = freq.rawValue
                 item.state = (settings.duoFrequency == freq) ? .on : .off
                 freqMenu.addItem(item)
             }
-            let freqParent = NSMenuItem(title: tr("互动频率", "Activity"), action: nil, keyEquivalent: "")
+            let freqParent = NSMenuItem(title: L10n.activity, action: nil, keyEquivalent: "")
             freqParent.submenu = freqMenu
             companionsMenu.addItem(freqParent)
 
             companionsMenu.addItem(.separator())
 
             let interactItem = NSMenuItem(
-                title: tr("互动一下", "Play Together"),
+                title: L10n.playTogether,
                 action: #selector(triggerDuoInteractionNow),
                 keyEquivalent: ""
             )
@@ -675,30 +646,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             companionsMenu.addItem(interactItem)
         }
 
-        let companionsParent = NSMenuItem(title: tr("伙伴", "Companions"), action: nil, keyEquivalent: "")
+        let companionsParent = NSMenuItem(title: L10n.companions, action: nil, keyEquivalent: "")
         companionsParent.submenu = companionsMenu
 
-        // MARK: Shared Submenu 2 — 外观 / Appearance
+        // MARK: Shared Submenu 2 — Appearance
         let appearanceMenu = NSMenu()
         let roleEyes: [EyeColorTheme] = [.wuhuaEmerald, .emeraldSilver, .oliveMeadow, .neonChartreuse, .siameseBlue]
         let generalEyes: [EyeColorTheme] = [.warmAmber, .iceCyan, .referenceHazel]
 
-        func eyeTitle(_ eye: EyeColorTheme) -> String {
-            switch eye {
-            case .wuhuaEmerald:   return tr("五花湖水绿", "Wuhua Emerald")
-            case .emeraldSilver:  return tr("Milkee 雾灰青", "Milkee Sage")
-            case .oliveMeadow:    return tr("抹茶橄榄绿", "Matcha Olive")
-            case .neonChartreuse: return tr("荧光黄绿", "Neon Chartreuse")
-            case .siameseBlue:    return tr("暹罗冰蓝", "Siamese Blue")
-            case .warmAmber:      return tr("琥珀金", "Warm Amber")
-            case .iceCyan:        return tr("冰晶浅蓝", "Ice Cyan")
-            case .referenceHazel: return tr("淡金青绿", "Golden Hazel")
-            }
-        }
-
         func populateEyeItems(into targetMenu: NSMenu, selected: EyeColorTheme, action: Selector) {
             for eye in roleEyes {
-                let item = NSMenuItem(title: eyeTitle(eye), action: action, keyEquivalent: "")
+                let item = NSMenuItem(title: L10n.eyeName(eye), action: action, keyEquivalent: "")
                 item.target = self
                 item.representedObject = eye.rawValue
                 item.state = (selected == eye) ? .on : .off
@@ -706,7 +664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             targetMenu.addItem(.separator())
             for eye in generalEyes {
-                let item = NSMenuItem(title: eyeTitle(eye), action: action, keyEquivalent: "")
+                let item = NSMenuItem(title: L10n.eyeName(eye), action: action, keyEquivalent: "")
                 item.target = self
                 item.representedObject = eye.rawValue
                 item.state = (selected == eye) ? .on : .off
@@ -717,90 +675,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !settings.duoMode {
             let eyeMenu = NSMenu()
             populateEyeItems(into: eyeMenu, selected: settings.eyeTheme, action: #selector(selectEyeTheme(_:)))
-            let eyeParent = NSMenuItem(title: tr("瞳色", "Eye Color"), action: nil, keyEquivalent: "")
+            let eyeParent = NSMenuItem(title: L10n.eyeColor, action: nil, keyEquivalent: "")
             eyeParent.submenu = eyeMenu
             appearanceMenu.addItem(eyeParent)
         } else {
             let leftEyeMenu = NSMenu()
             populateEyeItems(into: leftEyeMenu, selected: settings.eyeTheme, action: #selector(selectEyeTheme(_:)))
-            let leftEyeParent = NSMenuItem(title: tr("左瞳色", "Left Eye Color"), action: nil, keyEquivalent: "")
+            let leftEyeParent = NSMenuItem(title: L10n.leftEyeColor, action: nil, keyEquivalent: "")
             leftEyeParent.submenu = leftEyeMenu
             appearanceMenu.addItem(leftEyeParent)
 
             let rightEyeMenu = NSMenu()
             populateEyeItems(into: rightEyeMenu, selected: settings.partnerEyeTheme, action: #selector(selectPartnerEyeTheme(_:)))
-            let rightEyeParent = NSMenuItem(title: tr("右瞳色", "Right Eye Color"), action: nil, keyEquivalent: "")
+            let rightEyeParent = NSMenuItem(title: L10n.rightEyeColor, action: nil, keyEquivalent: "")
             rightEyeParent.submenu = rightEyeMenu
             appearanceMenu.addItem(rightEyeParent)
         }
 
         let kbMenu = NSMenu()
         for theme in KeyboardTheme.allCases {
-            let kbTitle: String
-            switch theme {
-            case .classicMilk:    kbTitle = tr("奶白", "Milk White")
-            case .midnightHacker: kbTitle = tr("暗夜黑", "Midnight Black")
-            case .retroCream:     kbTitle = tr("奶油灰", "Cream Gray")
-            }
-            let item = NSMenuItem(title: kbTitle, action: #selector(selectKeyboardTheme(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: L10n.keyboardTheme(theme), action: #selector(selectKeyboardTheme(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = theme.rawValue
             item.state = (settings.keyboardTheme == theme) ? .on : .off
             kbMenu.addItem(item)
         }
-        let kbParent = NSMenuItem(title: tr("键盘配色", "Keyboard"), action: nil, keyEquivalent: "")
+        let kbParent = NSMenuItem(title: L10n.keyboard, action: nil, keyEquivalent: "")
         kbParent.submenu = kbMenu
         appearanceMenu.addItem(kbParent)
 
         appearanceMenu.addItem(.separator())
 
-        let legendsItem = NSMenuItem(title: tr("键帽字符", "Keycap Legends"), action: #selector(toggleKeyLegends), keyEquivalent: "")
+        let legendsItem = NSMenuItem(title: L10n.keycapLegends, action: #selector(toggleKeyLegends), keyEquivalent: "")
         legendsItem.target = self
         legendsItem.state = settings.showKeyLegends ? .on : .off
         appearanceMenu.addItem(legendsItem)
 
-        let badgesItem = NSMenuItem(title: tr("按键气泡", "Key Badges"), action: #selector(toggleKeyBadges), keyEquivalent: "")
+        let badgesItem = NSMenuItem(title: L10n.keyBadges, action: #selector(toggleKeyBadges), keyEquivalent: "")
         badgesItem.target = self
         badgesItem.state = settings.showKeyBadges ? .on : .off
         appearanceMenu.addItem(badgesItem)
 
-        let headphonesItem = NSMenuItem(title: tr("听歌耳机", "Music Headphones"), action: #selector(toggleMusicHeadphones), keyEquivalent: "")
+        let headphonesItem = NSMenuItem(title: L10n.musicHeadphones, action: #selector(toggleMusicHeadphones), keyEquivalent: "")
         headphonesItem.target = self
         headphonesItem.state = settings.musicHeadphones ? .on : .off
         appearanceMenu.addItem(headphonesItem)
 
         let marqueeMenu = NSMenu()
-        let marqueeOffItem = NSMenuItem(title: tr("关闭", "Off"), action: #selector(disableKeyboardMarquee), keyEquivalent: "")
+        let marqueeOffItem = NSMenuItem(title: L10n.off, action: #selector(disableKeyboardMarquee), keyEquivalent: "")
         marqueeOffItem.target = self
         marqueeOffItem.state = !settings.keyboardMarquee ? .on : .off
         marqueeMenu.addItem(marqueeOffItem)
         marqueeMenu.addItem(.separator())
 
-        let marqueeOptions: [(KeyboardMarqueeMode, String, String)] = [
-            (.sweep, "扫光", "Sweep"),
-            (.loop, "循环", "Loop"),
-            (.ripple, "波纹", "Ripple"),
-            (.all, "轮播", "Cycle All")
-        ]
-        for (mode, zhTitle, enTitle) in marqueeOptions {
-            let item = NSMenuItem(title: tr(zhTitle, enTitle), action: #selector(selectKeyboardMarqueeMode(_:)), keyEquivalent: "")
+        let marqueeOptions: [KeyboardMarqueeMode] = [.sweep, .loop, .ripple, .all]
+        for mode in marqueeOptions {
+            let item = NSMenuItem(title: L10n.marqueeMode(mode), action: #selector(selectKeyboardMarqueeMode(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = mode.rawValue
             item.state = (settings.keyboardMarquee && settings.marqueeMode == mode) ? .on : .off
             marqueeMenu.addItem(item)
         }
-        let marqueeParent = NSMenuItem(title: tr("键盘流光", "Keyboard RGB"), action: nil, keyEquivalent: "")
+        let marqueeParent = NSMenuItem(title: L10n.keyboardRGB, action: nil, keyEquivalent: "")
         marqueeParent.submenu = marqueeMenu
         appearanceMenu.addItem(marqueeParent)
 
-        let appearanceParent = NSMenuItem(title: tr("外观", "Appearance"), action: nil, keyEquivalent: "")
+        let appearanceParent = NSMenuItem(title: L10n.appearance, action: nil, keyEquivalent: "")
         appearanceParent.submenu = appearanceMenu
 
-        // MARK: Shared Submenu 3 — 窗口 / Window
+        // MARK: Shared Submenu 3 — Window
         let windowMenu = NSMenu()
 
         let winEditItem = NSMenuItem(
-            title: tr("缩放与翻转", "Resize & Flip"),
+            title: L10n.resizeAndFlip,
             action: #selector(toggleEditMode),
             keyEquivalent: ""
         )
@@ -822,7 +769,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.state = (abs(Double(settings.scale) - value) < 0.02) ? .on : .off
             scaleMenu.addItem(item)
         }
-        let scaleParent = NSMenuItem(title: tr("缩放比例", "Scale"), action: nil, keyEquivalent: "")
+        let scaleParent = NSMenuItem(title: L10n.scale, action: nil, keyEquivalent: "")
         scaleParent.submenu = scaleMenu
         windowMenu.addItem(scaleParent)
 
@@ -839,12 +786,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.state = (abs(settings.windowOpacity - value) < 0.02) ? .on : .off
             opacityMenu.addItem(item)
         }
-        let opacityParent = NSMenuItem(title: tr("不透明度", "Opacity"), action: nil, keyEquivalent: "")
+        let opacityParent = NSMenuItem(title: L10n.opacity, action: nil, keyEquivalent: "")
         opacityParent.submenu = opacityMenu
         windowMenu.addItem(opacityParent)
 
         let resetPosItem = NSMenuItem(
-            title: tr("重置位置", "Reset Position"),
+            title: L10n.resetPosition,
             action: #selector(resetPosition),
             keyEquivalent: ""
         )
@@ -854,33 +801,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowMenu.addItem(.separator())
 
         let lockPosItem = NSMenuItem(
-            title: tr("锁定位置", "Lock Position"),
+            title: L10n.lockPosition,
             action: #selector(toggleLockPosition),
             keyEquivalent: ""
         )
         lockPosItem.target = self
         lockPosItem.state = settings.lockPosition ? .on : .off
-        lockPosItem.toolTip = tr(
-            "锁定后左键不拖动窗口，仍可摸头；按住 ⌥ 可临时拖动",
-            "Prevents accidental dragging while keeping petting active; hold ⌥ to drag"
-        )
+        lockPosItem.toolTip = L10n.lockPositionTooltip
         windowMenu.addItem(lockPosItem)
 
         let clickThroughItem = NSMenuItem(
-            title: tr("鼠标穿透", "Click-Through"),
+            title: L10n.clickThrough,
             action: #selector(toggleClickThrough),
             keyEquivalent: ""
         )
         clickThroughItem.target = self
         clickThroughItem.state = settings.fullClickThrough ? .on : .off
-        clickThroughItem.toolTip = tr(
-            "按住 ⌥ 可临时拖动或打开右键菜单",
-            "Hold ⌥ to temporarily drag or open context menu"
-        )
+        clickThroughItem.toolTip = L10n.clickThroughTooltip
         windowMenu.addItem(clickThroughItem)
 
         let autoHideFsItem = NSMenuItem(
-            title: tr("全屏时自动隐藏", "Hide in Fullscreen"),
+            title: L10n.hideInFullscreen,
             action: #selector(toggleAutoHideFullscreen),
             keyEquivalent: ""
         )
@@ -888,14 +829,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoHideFsItem.state = settings.autoHideFullscreen ? .on : .off
         windowMenu.addItem(autoHideFsItem)
 
-        let windowParent = NSMenuItem(title: tr("窗口", "Window"), action: nil, keyEquivalent: "")
+        let windowParent = NSMenuItem(title: L10n.window, action: nil, keyEquivalent: "")
         windowParent.submenu = windowMenu
 
         // MARK: Top-Level Assembly (Context Menu vs Status Bar Menu)
         if isContextMenu {
             if settings.duoMode {
                 let topPlayItem = NSMenuItem(
-                    title: tr("互动一下", "Play Together"),
+                    title: L10n.playTogether,
                     action: #selector(triggerDuoInteractionNow),
                     keyEquivalent: ""
                 )
@@ -904,7 +845,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
 
             let topEditItem = NSMenuItem(
-                title: tr("缩放与翻转", "Resize & Flip"),
+                title: L10n.resizeAndFlip,
                 action: #selector(toggleEditMode),
                 keyEquivalent: ""
             )
@@ -919,7 +860,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(.separator())
 
             let hideItem = NSMenuItem(
-                title: isPetVisible ? tr("隐藏伙伴", "Hide Companion") : tr("显示伙伴", "Show Companion"),
+                title: isPetVisible ? L10n.hideCompanion : L10n.showCompanion,
                 action: #selector(toggleVisibility),
                 keyEquivalent: ""
             )
@@ -932,8 +873,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Status Bar Menu layout
         if status.needsAttention {
             let attentionTitle = (status == .needsRestart)
-                ? tr("⚠️ 重启以恢复监听…", "⚠️ Restart to Restore Monitoring…")
-                : tr("⚠️ 开启输入监控权限…", "⚠️ Enable Input Monitoring…")
+                ? L10n.restartToRestoreInput
+                : L10n.enableInputMonitoring
             let attentionItem = NSMenuItem(
                 title: attentionTitle,
                 action: #selector(openInputMonitoringSettings),
@@ -942,9 +883,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             attentionItem.target = self
             menu.addItem(attentionItem)
         } else {
-            let statusTitle = en
-                ? "Today \(engine.totalKeystrokesToday) keys · \(settings.totalPetCount) pets"
-                : "今日 \(engine.totalKeystrokesToday) 键 · 摸头 \(settings.totalPetCount) 次"
+            let statusTitle = L10n.statusSummary(keys: engine.totalKeystrokesToday, pets: settings.totalPetCount)
             let statusRow = NSMenuItem(title: statusTitle, action: nil, keyEquivalent: "")
             statusRow.isEnabled = false
             menu.addItem(statusRow)
@@ -957,103 +896,126 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         let visItem = NSMenuItem(
-            title: isPetVisible ? tr("隐藏伙伴", "Hide Companion") : tr("显示伙伴", "Show Companion"),
+            title: isPetVisible ? L10n.hideCompanion : L10n.showCompanion,
             action: #selector(toggleVisibility),
             keyEquivalent: ""
         )
         visItem.target = self
         menu.addItem(visItem)
 
-        // 偏好设置 / Preferences submenu
-        let prefMenu = NSMenu()
+        // Settings submenu
+        let settingsMenu = NSMenu()
 
         let autoStartItem = NSMenuItem(
-            title: tr("开机自启", "Launch at Login"),
+            title: L10n.launchAtLogin,
             action: #selector(toggleAutoStart),
             keyEquivalent: ""
         )
         autoStartItem.target = self
         autoStartItem.state = isAutoStartEnabled() ? .on : .off
-        prefMenu.addItem(autoStartItem)
+        settingsMenu.addItem(autoStartItem)
 
         let langMenu = NSMenu()
-        for (title, code) in [("简体中文", "zh"), ("English", "en")] {
-            let item = NSMenuItem(title: title, action: #selector(selectLanguage(_:)), keyEquivalent: "")
+        let systemDefaultItem = NSMenuItem(
+            title: L10n.systemDefault,
+            action: #selector(selectLanguage(_:)),
+            keyEquivalent: ""
+        )
+        systemDefaultItem.target = self
+        systemDefaultItem.representedObject = AppLanguage.auto.rawValue
+        systemDefaultItem.state = (settings.language == AppLanguage.auto.rawValue) ? .on : .off
+        langMenu.addItem(systemDefaultItem)
+        langMenu.addItem(.separator())
+
+        for lang in AppLanguage.concreteCases {
+            let item = NSMenuItem(
+                title: lang.nativeDisplayName,
+                action: #selector(selectLanguage(_:)),
+                keyEquivalent: ""
+            )
             item.target = self
-            item.representedObject = code
-            item.state = (settings.language == code) ? .on : .off
+            item.representedObject = lang.rawValue
+            item.state = (settings.language == lang.rawValue) ? .on : .off
             langMenu.addItem(item)
         }
-        let langParent = NSMenuItem(title: tr("语言", "Language"), action: nil, keyEquivalent: "")
+        let langParent = NSMenuItem(title: L10n.language, action: nil, keyEquivalent: "")
         langParent.submenu = langMenu
-        prefMenu.addItem(langParent)
+        settingsMenu.addItem(langParent)
 
         let ecoItem = NSMenuItem(
-            title: tr("省电模式", "Eco Mode"),
+            title: L10n.ecoMode,
             action: #selector(toggleEcoMode),
             keyEquivalent: ""
         )
         ecoItem.target = self
         ecoItem.state = !settings.highFrameRate ? .on : .off
-        ecoItem.toolTip = tr("限制活跃动画为 30 FPS", "Cap active animation at 30 FPS")
-        prefMenu.addItem(ecoItem)
+        ecoItem.toolTip = L10n.ecoModeTooltip
+        settingsMenu.addItem(ecoItem)
 
         if status.needsAttention {
             let resetTCCItem = NSMenuItem(
-                title: tr("重置权限缓存", "Reset Permission Cache"),
+                title: L10n.resetPermissionCache,
                 action: #selector(resetStaleTCCAndReauthorize),
                 keyEquivalent: ""
             )
             resetTCCItem.target = self
-            prefMenu.addItem(resetTCCItem)
+            settingsMenu.addItem(resetTCCItem)
         }
 
-        prefMenu.addItem(.separator())
+        settingsMenu.addItem(.separator())
 
         let checkUpdatesItem = NSMenuItem(
-            title: tr("检查更新…", "Check for Updates…"),
+            title: L10n.checkForUpdates,
             action: #selector(checkForUpdates),
             keyEquivalent: ""
         )
         checkUpdatesItem.target = self
-        prefMenu.addItem(checkUpdatesItem)
+        settingsMenu.addItem(checkUpdatesItem)
 
         let autoCheckUpdatesItem = NSMenuItem(
-            title: tr("自动检查更新", "Auto-Check Updates"),
+            title: L10n.autoCheckUpdates,
             action: #selector(toggleAutoCheckUpdates),
             keyEquivalent: ""
         )
         autoCheckUpdatesItem.target = self
         autoCheckUpdatesItem.state = settings.autoCheckUpdates ? .on : .off
-        prefMenu.addItem(autoCheckUpdatesItem)
+        settingsMenu.addItem(autoCheckUpdatesItem)
 
         let autoRestartItem = NSMenuItem(
-            title: tr("更新后自动重启", "Auto-Restart on Update"),
+            title: L10n.autoRestartOnUpdate,
             action: #selector(toggleAutoRestartOnUpdate),
             keyEquivalent: ""
         )
         autoRestartItem.target = self
         autoRestartItem.state = settings.autoRestartOnUpdate ? .on : .off
-        prefMenu.addItem(autoRestartItem)
+        settingsMenu.addItem(autoRestartItem)
 
-        prefMenu.addItem(.separator())
+        settingsMenu.addItem(.separator())
 
         let versionItem = NSMenuItem(
-            title: tr("版本 \(currentAppVersion)", "Version \(currentAppVersion)"),
+            title: L10n.version(currentAppVersion),
             action: nil,
             keyEquivalent: ""
         )
         versionItem.isEnabled = false
-        prefMenu.addItem(versionItem)
+        settingsMenu.addItem(versionItem)
 
-        let prefParent = NSMenuItem(title: tr("偏好设置", "Preferences"), action: nil, keyEquivalent: "")
-        prefParent.submenu = prefMenu
-        menu.addItem(prefParent)
+        let projectHomepageItem = NSMenuItem(
+            title: L10n.menuProjectHomepage,
+            action: #selector(openProjectHomepage(_:)),
+            keyEquivalent: ""
+        )
+        projectHomepageItem.target = self
+        settingsMenu.addItem(projectHomepageItem)
+
+        let settingsParent = NSMenuItem(title: L10n.settings, action: nil, keyEquivalent: "")
+        settingsParent.submenu = settingsMenu
+        menu.addItem(settingsParent)
 
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
-            title: tr("退出 kkPaw", "Quit kkPaw"),
+            title: L10n.quitApp,
             action: #selector(quitApp),
             keyEquivalent: "q"
         )
@@ -1062,7 +1024,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(quitItem)
 
         let restartAlternateItem = NSMenuItem(
-            title: tr("重启 kkPaw", "Restart kkPaw"),
+            title: L10n.restartApp,
             action: #selector(relaunchApp),
             keyEquivalent: "q"
         )
@@ -1079,15 +1041,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openInputMonitoringSettings() {
         if InputEngine.shared.status == .needsRestart {
             NSApp.activate(ignoringOtherApps: true)
-            let en = CatSettings.shared.isEnglish
             let alert = NSAlert()
-            alert.messageText = en ? "Authorized — Restart Required" : "已授权，监听启动失败"
-            alert.informativeText = en
-                ? "Please restart kkPaw to re-establish keyboard monitoring.\nApp path: \(Bundle.main.bundlePath)"
-                : "请重启 kkPaw 以重新建立键盘监听。\n当前位置：\(Bundle.main.bundlePath)"
-            alert.addButton(withTitle: en ? "Restart kkPaw" : "重启 kkPaw")
-            alert.addButton(withTitle: en ? "Open Settings" : "打开输入监控")
-            alert.addButton(withTitle: en ? "Cancel" : "取消")
+            alert.messageText = L10n.restartAlertTitle
+            alert.informativeText = L10n.restartAlertBody(path: Bundle.main.bundlePath)
+            alert.addButton(withTitle: L10n.restartApp)
+            alert.addButton(withTitle: L10n.openSettings)
+            alert.addButton(withTitle: L10n.cancel)
             let response = alert.runModal()
             if response == .alertFirstButtonReturn {
                 relaunchApp()
@@ -1188,6 +1147,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleAutoRestartOnUpdate() {
         CatSettings.shared.autoRestartOnUpdate.toggle()
+    }
+
+    @objc func openProjectHomepage(_ sender: Any?) {
+        if let url = URL(string: "https://github.com/intelKANG/kkPaw") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     // MARK: - Launch at Login (macOS LaunchAgent)
