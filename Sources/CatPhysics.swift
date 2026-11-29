@@ -578,7 +578,7 @@ final class CatPhysics {
     var effectiveEyeClosure: CGFloat {
         let petClose = max(petHeadIntensity * 1.0, petBodyIntensity * 0.62)
         let snuggleClose = duoSnuggleSquint * 0.96
-        let sleepClose = max(sleepiness * 0.92, yawnAmount * 0.96)
+        let sleepClose = max(min(1.0, sleepiness * 1.15), min(1.0, yawnAmount * 1.05))
         return min(1.0, max(blinkProgress, max(petClose, max(snuggleClose, sleepClose))))
     }
 

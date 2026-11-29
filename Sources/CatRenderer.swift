@@ -3435,11 +3435,26 @@ enum CatRenderer {
             ctx.restoreGState()
         }
 
-        // Warm-charcoal curved sleeping eyelids (︶ ︶) on light-furred faces when asleep!
-        if !isDarkEyeArea && closure >= 0.85 {
-            let lidAlpha = min(1.0, (closure - 0.85) / 0.12) * 0.88
-            RGBA.hex(0x33302E, lidAlpha).setStroke(in: ctx)
-            ctx.setLineWidth(2.1)
+        // Curved sleeping eyelids (︶ ︶) for ALL coats when asleep!
+        if closure >= 0.85 {
+            let lidAlpha = min(1.0, (closure - 0.85) / 0.12) * 0.90
+            let lidColor: RGBA
+            let lidWidth: CGFloat
+            if !isDarkEyeArea {
+                lidColor = RGBA.hex(0x33302E, lidAlpha)
+                lidWidth = 2.1
+            } else if coat == .tabbyMittens {
+                lidColor = RGBA.hex(0x1B1917, lidAlpha)
+                lidWidth = 2.3
+            } else if coat == .siamese {
+                lidColor = RGBA.hex(0x7A6D63, lidAlpha)
+                lidWidth = 2.0
+            } else {
+                lidColor = RGBA.hex(0x6E7378, lidAlpha)
+                lidWidth = 2.0
+            }
+            lidColor.setStroke(in: ctx)
+            ctx.setLineWidth(lidWidth)
             ctx.setLineCap(.round)
             ctx.move(to: CGPoint(x: -10.5, y: 1.2))
             ctx.addQuadCurve(
