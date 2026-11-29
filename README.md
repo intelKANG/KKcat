@@ -6,7 +6,7 @@
 
 [![macOS 11+](https://img.shields.io/badge/macOS-11%2B-111827?style=flat-square&logo=apple&logoColor=white)](https://github.com/intelKANG/kkPaw/releases/latest)
 [![Apple Silicon & Intel](https://img.shields.io/badge/Mac-Apple%20Silicon%20%26%20Intel-2563EB?style=flat-square)](https://github.com/intelKANG/kkPaw/releases/latest)
-[![Release v1.5.1](https://img.shields.io/badge/Release-v1.5.1-10B981?style=flat-square)](https://github.com/intelKANG/kkPaw/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/intelKANG/kkPaw?style=flat-square&label=Release&color=10B981)](https://github.com/intelKANG/kkPaw/releases/latest)
 [![License MIT](https://img.shields.io/badge/License-MIT-6B7280?style=flat-square)](LICENSE)
 
 [English](./README.md) · [简体中文](./README.zh-CN.md)
@@ -32,7 +32,7 @@
 
 ## Download & Install
 
-1. Download `kkPaw-v1.5.1-macOS-Universal.dmg` from [GitHub Releases](https://github.com/intelKANG/kkPaw/releases/latest), open it, and drag **kkPaw** into **Applications**.
+1. Download the latest `.dmg` installer from [GitHub Releases](https://github.com/intelKANG/kkPaw/releases/latest), open it, and drag **kkPaw** into **Applications**.
 2. Open **kkPaw** and drag the icon from the welcome popup into **System Settings → Privacy & Security → Input Monitoring**.
 
 <details>

@@ -6,7 +6,7 @@
 
 [![macOS 11+](https://img.shields.io/badge/macOS-11%2B-111827?style=flat-square&logo=apple&logoColor=white)](https://github.com/intelKANG/kkPaw/releases/latest)
 [![Apple Silicon & Intel](https://img.shields.io/badge/Mac-Apple%20Silicon%20%26%20Intel-2563EB?style=flat-square)](https://github.com/intelKANG/kkPaw/releases/latest)
-[![Release v1.5.1](https://img.shields.io/badge/Release-v1.5.1-10B981?style=flat-square)](https://github.com/intelKANG/kkPaw/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/intelKANG/kkPaw?style=flat-square&label=Release&color=10B981)](https://github.com/intelKANG/kkPaw/releases/latest)
 [![License MIT](https://img.shields.io/badge/License-MIT-6B7280?style=flat-square)](LICENSE)
 
 [English](./README.md) · [简体中文](./README.zh-CN.md)
@@ -32,7 +32,7 @@
 
 ## 下载与安装
 
-1. 前往 [GitHub Releases](https://github.com/intelKANG/kkPaw/releases/latest) 下载 `kkPaw-v1.5.1-macOS-Universal.dmg`，打开后将 **kkPaw** 拖入「应用程序」文件夹。
+1. 前往 [GitHub Releases](https://github.com/intelKANG/kkPaw/releases/latest) 下载最新的 `.dmg` 安装包，打开后将 **kkPaw** 拖入「应用程序」文件夹。
 2. 打开 **kkPaw**，把引导弹窗里的图标直接拖进 **系统设置 → 隐私与安全性 → 输入监控** 即可开始陪伴。
 
 <details>
