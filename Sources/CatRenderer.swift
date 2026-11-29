@@ -2650,10 +2650,14 @@ enum CatRenderer {
         let marks = CoatPatterns.marks(for: coat)
         let overlap = min(1, abs(physics.headYaw.value) * max(0, physics.headPitch.value))
         let coverage = overlap * overlap * (3 - 2 * overlap)
+        let sleepCurl = min(1.0, max(0.0, physics.sleepiness))
         func markPath(_ mark: CoatMark) -> CGMutablePath {
             let path = CGMutablePath()
             for (i, point) in mark.points.enumerated() {
                 var local = point
+                if !mark.head {
+                    local.y *= (1.0 - sleepCurl * 0.42)
+                }
                 if mark.clipToBib {
                     let lowerRim = min(1, max(0, (point.y - 20) / 6))
                     local.x *= 1 - 0.5 * lowerRim * (1 - coverage)
@@ -2669,10 +2673,20 @@ enum CatRenderer {
         for mark in marks {
             // No extra white coverage in the front view or while looking up.
             if mark.clipToBib && coverage == 0 { continue }
+            let sleepTorsoFade: CGFloat
+            if mark.head {
+                sleepTorsoFade = 1.0
+            } else {
+                let minY = mark.points.map(\.y).min() ?? 0
+                sleepTorsoFade = minY < -20
+                    ? max(0.0, 1.0 - max(0.0, (sleepCurl - 0.12) / 0.45))
+                    : max(0.25, 1.0 - sleepCurl * 0.55)
+            }
+            if sleepTorsoFade <= 0.01 { continue }
             ctx.saveGState()
             if mark.clipToBib, let bib = bib { ctx.addPath(markPath(bib)); ctx.clip() }
             let path = markPath(mark)
-            let color = RGBA.hex(mark.rgb, mark.alpha)
+            let color = RGBA.hex(mark.rgb, mark.alpha * sleepTorsoFade)
             if mark.width == 0 {
                 path.closeSubpath(); color.setFill(in: ctx); ctx.addPath(path); ctx.fillPath()
             } else {
