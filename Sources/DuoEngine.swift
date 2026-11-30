@@ -35,7 +35,7 @@ final class DuoEngine {
     }
 
     var isAnySoloPlaying: Bool {
-        leftPhysics.isSoloPlaying || rightPhysics.isSoloPlaying
+        leftPhysics.isSoloPlaying || (CatSettings.shared.duoMode && rightPhysics.isSoloPlaying)
     }
 
     var isMusicVibing: Bool {
@@ -84,14 +84,17 @@ final class DuoEngine {
         self.lastObservedFrequency = freq
         self.nextAutoInteractionTimer = Self.randomCooldown(for: freq)
 
+        let settings = CatSettings.shared
         let left = CatPhysics()
-        left.duoRole = CatSettings.shared.duoMode ? .left : .solo
+        left.duoRole = settings.duoMode ? .left : .solo
         left.phaseOffset = 0
+        left.applySettingsCoat(settings.coatTheme)
         self.leftPhysics = left
 
         let right = CatPhysics()
         right.duoRole = .right
         right.phaseOffset = 1.9
+        right.applySettingsCoat(settings.partnerCoatTheme)
         self.rightPhysics = right
     }
 
@@ -178,18 +181,50 @@ final class DuoEngine {
     /// Unified double-click playful interaction: triggers a duo social interaction in Duo Mode,
     /// or a joyful solo play bounce/wave in Solo Mode.
     func triggerInteractivePlay() {
-        if CatSettings.shared.duoMode {
+        let settings = CatSettings.shared
+        if settings.duoMode {
             triggerRandomInteraction()
         } else {
+            leftPhysics.applySettingsCoat(settings.coatTheme)
             leftPhysics.triggerSoloPlayInteraction()
         }
     }
 
     func triggerRandomInteraction() {
-        triggerInteraction(automatic: false)
+        triggerInteraction(preferPartner: nil)
     }
 
-    private func triggerInteraction(automatic: Bool) {
+    func triggerInteraction(preferPartner: Bool? = nil) {
+        let settings = CatSettings.shared
+        leftPhysics.applySettingsCoat(settings.coatTheme)
+        rightPhysics.applySettingsCoat(settings.partnerCoatTheme)
+
+        guard settings.duoMode else {
+            leftPhysics.duoRole = .solo
+            leftPhysics.triggerSoloPlayInteraction()
+            return
+        }
+
+        if interactionKind == .none {
+            if preferPartner == true && rightPhysics.assignedCoat == .silverShaded {
+                let shouldSolo = rightPhysics.milkeeExclusiveIntroRemaining > 0 || Double.random(in: 0..<1) < 0.65
+                if shouldSolo {
+                    rightPhysics.triggerSoloPlayInteraction()
+                    return
+                }
+            } else if preferPartner == false && leftPhysics.assignedCoat == .silverShaded {
+                let shouldSolo = leftPhysics.milkeeExclusiveIntroRemaining > 0 || Double.random(in: 0..<1) < 0.65
+                if shouldSolo {
+                    leftPhysics.triggerSoloPlayInteraction()
+                    return
+                }
+            }
+        }
+
+        triggerDuoSocialInteraction(automatic: false)
+    }
+
+    private func triggerDuoSocialInteraction(automatic: Bool) {
         guard CatSettings.shared.duoMode else { return }
 
         let freq = CatSettings.shared.duoFrequency
@@ -210,6 +245,12 @@ final class DuoEngine {
     }
 
     private func startInteraction(_ kind: DuoInteractionKind) {
+        if leftPhysics.isSoloPlaying {
+            leftPhysics.cancelSoloPlay()
+        }
+        if rightPhysics.isSoloPlaying {
+            rightPhysics.cancelSoloPlay()
+        }
         interactionKind = kind
         lastInteractionKind = kind
         interactionElapsed = 0
@@ -257,8 +298,9 @@ final class DuoEngine {
 
     func step(dt rawDt: CGFloat, windowFrameInScreen: CGRect) {
         let dt = min(rawDt, 1.0 / 25.0)
+        let settings = CatSettings.shared
 
-        guard CatSettings.shared.duoMode else {
+        guard settings.duoMode else {
             if interactionKind != .none {
                 cancelActiveInteraction()
             }
@@ -266,6 +308,8 @@ final class DuoEngine {
                 duoSparks.removeAll()
             }
             leftPhysics.duoRole = .solo
+            leftPhysics.applySettingsCoat(settings.coatTheme)
+            leftPhysics.isDuoInteractionActive = false
             clearDuoOverrides(on: leftPhysics)
             leftPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen, pollGlobalMouse: true)
             return
@@ -273,8 +317,10 @@ final class DuoEngine {
 
         leftPhysics.duoRole = .left
         rightPhysics.duoRole = .right
+        leftPhysics.applySettingsCoat(settings.coatTheme)
+        rightPhysics.applySettingsCoat(settings.partnerCoatTheme)
 
-        let currentFreq = CatSettings.shared.duoFrequency
+        let currentFreq = settings.duoFrequency
         if currentFreq != lastObservedFrequency {
             lastObservedFrequency = currentFreq
             nextAutoInteractionTimer = Self.randomCooldown(for: currentFreq)
@@ -299,12 +345,13 @@ final class DuoEngine {
 
         if interactionKind == .none {
             if engine.activeKeys.isEmpty
+                && !isAnySoloPlaying
                 && idleSeconds > 3.0
                 && leftPhysics.sleepiness < 0.45
                 && rightPhysics.sleepiness < 0.45 {
                 nextAutoInteractionTimer -= dt
                 if nextAutoInteractionTimer <= 0 {
-                    triggerInteraction(automatic: true)
+                    triggerDuoSocialInteraction(automatic: true)
                 }
             }
         }
@@ -332,6 +379,10 @@ final class DuoEngine {
                 rightPhysics.duoBodyShiftOffset = -6.0 * napBlend
             }
         }
+
+        let duoActiveNow = (interactionKind != .none)
+        leftPhysics.isDuoInteractionActive = duoActiveNow
+        rightPhysics.isDuoInteractionActive = duoActiveNow
 
         // Step both buddies' physics (poll global mouse once on leftPhysics to avoid double velocity decay!)
         leftPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen, pollGlobalMouse: true)

@@ -6,14 +6,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private enum RenderCadence: Equatable {
         case paused
         case idleSlow
+        case active24
         case active30
         case active60
 
         var interval: TimeInterval? {
             switch self {
             case .paused:   return nil
-            case .idleSlow: return 1.0 / 20.0 // 20 FPS smooth slow breathing & gentle tail sway when awake & idle
-            case .active30: return 1.0 / 30.0 // 30 FPS smooth music vibing, distant cursor tracking, or eco active
+            case .idleSlow: return 1.0 / 15.0 // 15 FPS quiet awake idle slow breathing & gentle tail sway
+            case .active24: return 1.0 / 24.0 // 24 FPS cinema cadence for music vibing & distant cursor tracking
+            case .active30: return 1.0 / 30.0 // 30 FPS eco-mode direct interaction
             case .active60: return 1.0 / 60.0 // 60 FPS silky-smooth direct interaction
             }
         }
@@ -21,9 +23,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var tolerance: TimeInterval {
             switch self {
             case .paused:   return 0
-            case .idleSlow: return 0.008      // Timer coalescing for low-power 20 FPS idle sway
+            case .idleSlow: return 0.010      // Timer coalescing for ultra-low-power 15 FPS idle sway
+            case .active24: return 0.005      // Timer coalescing for 24 FPS cinema music/gaze cadence
             case .active30: return 0.003
             case .active60: return 0.0015
+            }
+        }
+
+        var rank: Int {
+            switch self {
+            case .paused:   return 0
+            case .idleSlow: return 1
+            case .active24: return 2
+            case .active30: return 3
+            case .active60: return 4
             }
         }
     }
@@ -397,11 +410,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let input = InputEngine.shared
         let lastDirectInput = max(input.lastKeyActivityTime, input.lastMouseClickTime)
-        let hasDirectInput = (now - lastDirectInput) < 0.7
+        let hasDirectInput = (now - lastDirectInput) < 0.65
             || !input.activeKeys.isEmpty
-            || input.leftMouseDown || input.rightMouseDown || input.otherMouseDown
+            || input.leftMouseDown || input.rightMouseDown || input.middleMouseDown || input.otherMouseDown
         let mouseNearPet = overlayWindow.frame.insetBy(dx: -40, dy: -40).contains(NSEvent.mouseLocation)
-        let mouseFast = hypot(input.mouseVelocity.dx, input.mouseVelocity.dy) > 1200
+        let mouseFast = hypot(input.mouseVelocity.dx, input.mouseVelocity.dy) > 1500
 
         let wasPaused = (currentCadence == .paused)
         let wasIdleSlow = (currentCadence == .idleSlow)
@@ -415,24 +428,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let target: RenderCadence
         if needsFast {
-            activeHoldUntil = max(activeHoldUntil, now + 0.55)
+            activeHoldUntil = max(activeHoldUntil, now + 0.50)
             target = preferredActiveCadence
         } else {
-            target = .active30
+            target = .active24
         }
 
         let prevFrameTime = lastFrameTime
-        let shouldApplyTarget: Bool
-        switch (currentCadence, target) {
-        case (.paused, _), (.idleSlow, _):
-            shouldApplyTarget = true
-        case (.active30, .active60):
-            shouldApplyTarget = true
-        default:
-            shouldApplyTarget = false
-        }
-
-        if shouldApplyTarget && currentCadence != target {
+        if target.rank > currentCadence.rank {
             applyCadence(target)
         }
 
@@ -473,16 +476,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wasBlinking = physics.isBlinking || (isDuo && partner.isBlinking)
         let wasYawning = physics.isYawning || (isDuo && partner.isYawning)
 
-        // Sub-step in <= 40ms increments so .idleSlow (125ms) advances real-time sleep/breathing accurately
-        let maxStep: CGFloat = 1.0 / 25.0
-        if totalDt <= maxStep {
+        // Single-step up to 50ms so 24 FPS (~41.7ms + tolerance) runs 1 physics step per frame;
+        // split larger intervals (e.g. 15 FPS = 66.7ms) into equal <= 40ms sub-steps for accurate real-time sleep/breathing.
+        if totalDt <= 0.050 {
             duo.step(dt: max(totalDt, 1.0 / 240.0), windowFrameInScreen: windowFrame)
         } else {
-            var remaining = totalDt
-            while remaining > 0.0001 {
-                let chunk = min(remaining, maxStep)
+            let steps = max(2, Int(ceil(totalDt / 0.040)))
+            let chunk = totalDt / CGFloat(steps)
+            for _ in 0..<steps {
                 duo.step(dt: chunk, windowFrameInScreen: windowFrame)
-                remaining -= chunk
             }
         }
 
@@ -513,7 +515,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let lastDirectInput = max(input.lastKeyActivityTime, input.lastMouseClickTime)
-        let mouseMoving = (now - input.lastMouseMoveTime) < 0.55
+        let mouseMoving = (now - input.lastMouseMoveTime) < 0.45
         let mouseNearPet = mouseMoving && overlayWindow.frame.insetBy(dx: -40, dy: -40).contains(NSEvent.mouseLocation)
 
         let partnerActive = settings.duoMode && (
@@ -522,13 +524,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || partner.huntIntensity.value > 0.02 || partner.scruffDrag.value > 0.02
             || partner.angerIntensity.value > 0.02 || partner.dizzyIntensity.value > 0.02
             || partner.scruffDizzyIntensity.value > 0.02
+            || partner.bellyUpBlend > 0.01 || partner.snackCheekPuff > 0.01
             || abs(partner.lieIntensity.value - partner.lieIntensity.target) > 0.04
             || partner.isYawning
             || (partner.sleepiness < 0.95 && partner.isBlinking)
         )
 
         let isFastActive = now < activeHoldUntil
-            || (now - lastDirectInput) < 0.7
+            || (now - lastDirectInput) < 0.65
             || mouseNearPet
             || !input.activeKeys.isEmpty
             || input.leftMouseDown || input.rightMouseDown || input.middleMouseDown || input.otherMouseDown
@@ -542,6 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || physics.huntIntensity.value > 0.02 || physics.scruffDrag.value > 0.02
             || physics.angerIntensity.value > 0.02 || physics.dizzyIntensity.value > 0.02
             || physics.scruffDizzyIntensity.value > 0.02
+            || physics.bellyUpBlend > 0.01 || physics.snackCheekPuff > 0.01
             || abs(physics.lieIntensity.value - physics.lieIntensity.target) > 0.04
             || wasYawning || physics.isYawning
             || (physics.sleepiness < 0.95 && (wasBlinking || physics.isBlinking))
@@ -550,11 +554,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return preferredActiveCadence
         }
 
-        // Music vibing and distant cursor tracking run smoothly at 30 FPS;
-        // quiet awake idle runs at .idleSlow (20 FPS) for smooth breathing & tail sway;
+        // Music vibing and distant cursor tracking run at cinema-smooth 24 FPS;
+        // quiet awake idle runs at .idleSlow (15 FPS) for smooth slow breathing & tail sway;
         // deep sleep drops to .paused (0 Hz).
         if duo.isMusicVibing || mouseMoving {
-            return .active30
+            return .active24
         }
 
         return .idleSlow

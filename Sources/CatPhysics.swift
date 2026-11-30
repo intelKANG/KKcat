@@ -381,7 +381,14 @@ struct ScriptedFrameInput {
 }
 
 enum SoloPlayKind: Int, CaseIterable {
-    case yarnBall, pawLick, bigStretch, tailChase, butterflyChase, happyWave
+    case yarnBall
+    case pawLick
+    case bigStretch
+    case tailChase
+    case butterflyChase
+    case happyWave
+    case snackMunch
+    case bellyUpCute
 }
 
 // MARK: - Cat Physics & Procedural Animation State
@@ -554,6 +561,27 @@ final class CatPhysics {
     private var sleepZsSpawned: Int = 0
 
     // Solo double-click / body-stroke playful interaction state
+    private static let universalSoloPlayKinds: [SoloPlayKind] = [
+        .yarnBall, .pawLick, .bigStretch, .tailChase, .butterflyChase, .happyWave
+    ]
+    private var isSyncingSettingsCoat = false
+    private var hasExplicitAssignedCoat = false
+    var assignedCoat: CatCoatTheme = .classicBlack {
+        didSet {
+            if !isSyncingSettingsCoat {
+                hasExplicitAssignedCoat = true
+            }
+            if assignedCoat != oldValue {
+                handleAssignedCoatChanged(from: oldValue, to: assignedCoat)
+            }
+        }
+    }
+    private(set) var bellyUpBlend: CGFloat = 0
+    private(set) var snackMunchPhase: CGFloat = 0
+    private(set) var snackCheekPuff: CGFloat = 0
+    private(set) var milkeeExclusiveIntroRemaining: Int = 0
+    var isDuoInteractionActive: Bool = false
+
     private var soloPlayTimer: CGFloat = 0
     private(set) var soloPlayKind: SoloPlayKind = .happyWave
     private(set) var soloPlayElapsed: CGFloat = 0
@@ -565,9 +593,44 @@ final class CatPhysics {
     private(set) var yarnBallSpin: CGFloat = 0
     private(set) var butterflyPos: CGPoint = CGPoint(x: 184, y: 82)
     private(set) var butterflyWingPhase: CGFloat = 0
-    private var soloPlayQueue: [SoloPlayKind] = [.yarnBall] + SoloPlayKind.allCases.filter { $0 != .yarnBall }.shuffled()
+    private var soloPlayQueue: [SoloPlayKind] = [.yarnBall] + CatPhysics.universalSoloPlayKinds.filter { $0 != .yarnBall }.shuffled()
     private var bigStretchSprung = false
+    private var snackMunchSparklesSpawned = false
+    private var bellySparkleCooldown: CGFloat = 0
+    private var milkeeIdlePlayCooldown: CGFloat = CGFloat.random(in: 65.0...110.0)
+    private var lastSpontaneousMilkeeKind: SoloPlayKind = .bellyUpCute
     var isSoloPlaying: Bool { soloPlayTimer > 0.01 }
+
+    func applySettingsCoat(_ coat: CatCoatTheme) {
+        isSyncingSettingsCoat = true
+        assignedCoat = coat
+        isSyncingSettingsCoat = false
+    }
+
+    private func handleAssignedCoatChanged(from oldCoat: CatCoatTheme, to newCoat: CatCoatTheme) {
+        if newCoat == .silverShaded {
+            milkeeExclusiveIntroRemaining = 2
+            soloPlayQueue = [.snackMunch, .bellyUpCute] + Self.universalSoloPlayKinds.shuffled()
+            milkeeIdlePlayCooldown = CGFloat.random(in: 65.0...110.0)
+        } else {
+            milkeeExclusiveIntroRemaining = 0
+            soloPlayQueue.removeAll { $0 == .snackMunch || $0 == .bellyUpCute }
+            if soloPlayQueue.isEmpty {
+                soloPlayQueue = [.yarnBall] + Self.universalSoloPlayKinds.filter { $0 != .yarnBall }.shuffled()
+            }
+            if isSoloPlaying && (soloPlayKind == .snackMunch || soloPlayKind == .bellyUpCute) {
+                cancelSoloPlay()
+            }
+        }
+    }
+
+    func cancelSoloPlay() {
+        soloPlayTimer = 0
+        soloPlayElapsed = 0
+        bellyUpBlend = 0
+        snackMunchPhase = 0
+        snackCheekPuff = 0
+    }
 
     // Recent key memory so fast single taps linger visibly (~140ms)
     private var recentLeftKey: (key: PhysicalKey, time: CFTimeInterval)?
@@ -597,6 +660,7 @@ final class CatPhysics {
     var isDeeplySettled: Bool {
         !isMarqueeAnimating
             && !isSoloPlaying
+            && bellyUpBlend <= 0.005 && snackCheekPuff <= 0.005
             && keyGlow.isEmpty && floatingKeycaps.isEmpty && sparkles.isEmpty
             && musicHeadphoneIntensity.value <= 0.01 && musicNotes.isEmpty
             && !isBlinking && !isYawning && petHeadIntensity <= 0.01 && petBodyIntensity <= 0.01
@@ -628,22 +692,51 @@ final class CatPhysics {
         hasYawnedThisIdle = false
     }
 
-    /// Triggered on solo double-click or body stroke: rotates through 6 playful solo animations without repeats!
+    /// Triggered on solo double-click or body stroke: rotates through playful solo animations without repeats!
+    /// Milkee (`silverShaded`) gets two exclusive signature plays (`.snackMunch` & `.bellyUpCute`) queued first!
     func triggerSoloPlayInteraction() {
+        if duoRole == .solo && !hasExplicitAssignedCoat {
+            applySettingsCoat(CatSettings.shared.coatTheme)
+        }
+
+        if assignedCoat == .silverShaded {
+            if soloPlayQueue.isEmpty {
+                var nextBatch = SoloPlayKind.allCases.shuffled()
+                if nextBatch.first == soloPlayKind, nextBatch.count > 1 {
+                    nextBatch.swapAt(0, nextBatch.count - 1)
+                }
+                soloPlayQueue = nextBatch
+            }
+            if milkeeExclusiveIntroRemaining > 0 {
+                milkeeExclusiveIntroRemaining -= 1
+            }
+        } else {
+            soloPlayQueue.removeAll { $0 == .snackMunch || $0 == .bellyUpCute }
+            if soloPlayQueue.isEmpty {
+                var nextBatch = Self.universalSoloPlayKinds.shuffled()
+                if nextBatch.first == soloPlayKind, nextBatch.count > 1 {
+                    nextBatch.swapAt(0, nextBatch.count - 1)
+                }
+                soloPlayQueue = nextBatch
+            }
+        }
+
+        let kind = soloPlayQueue.removeFirst()
+        startSoloPlay(kind)
+    }
+
+    private func startSoloPlay(_ kind: SoloPlayKind) {
         sleepiness = 0
         isYawning = false
         hasYawnedThisIdle = false
         dizzyTimer = 0
         bigStretchSprung = false
+        snackMunchSparklesSpawned = false
+        bellySparkleCooldown = 0.28
+        bellyUpBlend = 0
+        snackMunchPhase = 0
+        snackCheekPuff = 0
 
-        if soloPlayQueue.isEmpty {
-            var nextBatch = SoloPlayKind.allCases.shuffled()
-            if nextBatch.first == soloPlayKind, nextBatch.count > 1 {
-                nextBatch.swapAt(0, nextBatch.count - 1)
-            }
-            soloPlayQueue = nextBatch
-        }
-        let kind = soloPlayQueue.removeFirst()
         soloPlayKind = kind
 
         switch kind {
@@ -653,10 +746,15 @@ final class CatPhysics {
         case .tailChase:      soloPlayDuration = 3.2
         case .butterflyChase: soloPlayDuration = 3.5
         case .happyWave:      soloPlayDuration = 2.0
+        case .snackMunch:     soloPlayDuration = 3.6
+        case .bellyUpCute:    soloPlayDuration = 4.2
         }
 
         soloPlayElapsed = 0
         soloPlayTimer = soloPlayDuration
+        if kind == .snackMunch || kind == .bellyUpCute {
+            milkeeIdlePlayCooldown = CGFloat.random(in: 65.0...110.0)
+        }
 
         switch kind {
         case .yarnBall:
@@ -706,6 +804,29 @@ final class CatPhysics {
                 sparkles.append(PurrSparkle(
                     position: CGPoint(x: headX + o.dx + CGFloat.random(in: -4...4), y: headY + o.dy + CGFloat.random(in: -4...4)),
                     velocity: CGPoint(x: o.vx + CGFloat.random(in: -4...4), y: o.vy + CGFloat.random(in: -4...4)),
+                    isSleepZ: false
+                ))
+            }
+
+        case .snackMunch:
+            // Milkee eagerly scoops a pawful of kibble to its mouth, chewing happily with puffed cheeks!
+            bodySquash.velocity -= 1.5
+            earTwitch.velocity += 3.4
+            rightPaw.y.velocity -= 65
+            petBodyIntensity = max(petBodyIntensity, 0.76)
+            snackMunchPhase = 0.35
+            snackCheekPuff = 0.16
+
+        case .bellyUpCute:
+            // Milkee rolls cozily onto its back exposing its fluffy white belly, wiggling all 4 paws!
+            bodySquash.velocity -= 1.6
+            earTwitch.velocity += 3.6
+            tailAgility.target = 1.0
+            let headX = CatPhysics.seatAnchor.x + bodyShiftX.value
+            for dx: CGFloat in [-28, 28] {
+                sparkles.append(PurrSparkle(
+                    position: CGPoint(x: headX + dx + CGFloat.random(in: -4...4), y: 94 + CGFloat.random(in: -4...4)),
+                    velocity: CGPoint(x: dx * 0.35, y: -26),
                     isSleepZ: false
                 ))
             }
@@ -765,8 +886,12 @@ final class CatPhysics {
         headTilt.velocity += (useLeftPaw ? -1.4 : 1.4)
         pupilScale.target = 1.16
 
-        // Wake up immediately
+        // Wake up immediately & roll smoothly upright if typing interrupts bellyUpCute
         sleepiness = 0
+        if isSoloPlaying && soloPlayKind == .bellyUpCute && soloPlayTimer > 0.45 {
+            soloPlayTimer = 0.45
+            soloPlayElapsed = max(soloPlayElapsed, soloPlayDuration - 0.45)
+        }
 
         // Spawn floating keycap badge (in shared keyboard coordinates)
         if spawnBadge && CatSettings.shared.showKeyBadges {
@@ -814,6 +939,9 @@ final class CatPhysics {
             sleepiness = 0
             dizzyTimer = 0
             fastMouseDuration = 0
+            if isSoloPlaying {
+                cancelSoloPlay()
+            }
 
             // Detect rapid horizontal shake reversals while dragging
             if abs(dragDx) >= 4.0 {
@@ -976,6 +1104,10 @@ final class CatPhysics {
         let dt = min(rawDt, 1.0 / 25.0)
         time += dt
 
+        if duoRole == .solo && !hasExplicitAssignedCoat {
+            applySettingsCoat(CatSettings.shared.coatTheme)
+        }
+
         let engine = InputEngine.shared
         if scripted == nil && pollGlobalMouse {
             engine.pollMouse(dt: dt)
@@ -1000,8 +1132,22 @@ final class CatPhysics {
         let soloProgress: CGFloat = soloPlayTimer > 0.01 ? soloPlayProgress : 0
         let soloEnv: CGFloat = {
             guard soloPlayTimer > 0.01 else { return 0 }
-            let fadeIn: CGFloat = soloPlayKind == .happyWave ? 0.14 : 0.10
-            let fadeOutStart: CGFloat = soloPlayKind == .happyWave ? 0.72 : 0.86
+            let fadeIn: CGFloat
+            let fadeOutStart: CGFloat
+            switch soloPlayKind {
+            case .happyWave:
+                fadeIn = 0.14
+                fadeOutStart = 0.72
+            case .bellyUpCute:
+                fadeIn = 0.10
+                fadeOutStart = (4.2 - 0.45) / 4.2
+            case .snackMunch:
+                fadeIn = 0.08
+                fadeOutStart = 0.86
+            default:
+                fadeIn = 0.10
+                fadeOutStart = 0.86
+            }
             if soloProgress < fadeIn {
                 let u = soloProgress / fadeIn
                 return u * u * (3 - 2 * u)
@@ -1016,6 +1162,9 @@ final class CatPhysics {
             let t = soloPlayElapsed
             switch soloPlayKind {
             case .yarnBall:
+                bellyUpBlend = 0
+                snackMunchPhase = 0
+                snackCheekPuff = 0
                 let phase = t * 2.55
                 let ballX = 184.0 + sin(phase) * 62.0
                 let hop = abs(sin(phase * 2.0))
@@ -1024,21 +1173,92 @@ final class CatPhysics {
                 yarnBallPos = CGPoint(x: ballX, y: ballY)
                 yarnBallSpin += (vx / 13.5) * dt
             case .butterflyChase:
+                bellyUpBlend = 0
+                snackMunchPhase = 0
+                snackCheekPuff = 0
                 butterflyPos = CGPoint(
                     x: 184.0 + sin(t * 2.6) * 54.0,
                     y: 74.0 + sin(t * 5.2) * 14.0
                 )
                 butterflyWingPhase += dt * 26.0
             case .bigStretch:
+                bellyUpBlend = 0
+                snackMunchPhase = 0
+                snackCheekPuff = 0
                 if soloProgress >= 0.65 && !bigStretchSprung {
                     bigStretchSprung = true
                     bodySquash.velocity += 2.4
                     headOffsetY.velocity -= 28
                     earTwitch.velocity += 4.2
                 }
+            case .snackMunch:
+                bellyUpBlend = 0
+                snackMunchPhase += dt * 11.0
+                let chewPulse = abs(sin(snackMunchPhase))
+                let puffEnv: CGFloat
+                if t < 0.36 {
+                    let u = max(0, min(1, t / 0.36))
+                    puffEnv = u * u * (3 - 2 * u)
+                } else if soloPlayTimer < 0.48 {
+                    let u = max(0, min(1, soloPlayTimer / 0.48))
+                    puffEnv = u * u * (3 - 2 * u)
+                } else {
+                    puffEnv = 1.0
+                }
+                snackCheekPuff = max(0, min(1, puffEnv * (0.76 + 0.24 * chewPulse)))
+
+                if soloProgress >= 0.78 && !snackMunchSparklesSpawned {
+                    snackMunchSparklesSpawned = true
+                    earTwitch.velocity += 3.5
+                    bodySquash.velocity -= 1.2
+                    let headX = CatPhysics.seatAnchor.x + bodyShiftX.value
+                    let headY = 86 + headOffsetY.value
+                    let offsets: [(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat)] = [
+                        (-34, 2, -14, -26),
+                        (0, -14, 0, -32),
+                        (34, 2, 14, -26)
+                    ]
+                    for o in offsets {
+                        sparkles.append(PurrSparkle(
+                            position: CGPoint(x: headX + o.dx + CGFloat.random(in: -3...3), y: headY + o.dy + CGFloat.random(in: -3...3)),
+                            velocity: CGPoint(x: o.vx, y: o.vy),
+                            isSleepZ: false
+                        ))
+                    }
+                }
+            case .bellyUpCute:
+                snackMunchPhase = 0
+                snackCheekPuff = 0
+                if t < 0.42 {
+                    let u = max(0, min(1, t / 0.42))
+                    bellyUpBlend = u * u * (3 - 2 * u)
+                } else if soloPlayTimer < 0.45 {
+                    let u = max(0, min(1, soloPlayTimer / 0.45))
+                    bellyUpBlend = u * u * (3 - 2 * u)
+                } else {
+                    bellyUpBlend = 1.0
+                }
+
+                bellySparkleCooldown -= dt
+                if bellyUpBlend > 0.45 && bellySparkleCooldown <= 0 {
+                    bellySparkleCooldown = 0.62
+                    let sx = CatPhysics.seatAnchor.x + bodyShiftX.value + CGFloat.random(in: -40...40)
+                    let sy = 94 + CGFloat.random(in: -12...14)
+                    sparkles.append(PurrSparkle(
+                        position: CGPoint(x: sx, y: sy),
+                        velocity: CGPoint(x: CGFloat.random(in: -9...9), y: -24),
+                        isSleepZ: false
+                    ))
+                }
             default:
-                break
+                bellyUpBlend = 0
+                snackMunchPhase = 0
+                snackCheekPuff = 0
             }
+        } else {
+            bellyUpBlend = 0
+            snackMunchPhase = 0
+            snackCheekPuff = 0
         }
 
         if now - lastPetTime > 0.28 {
@@ -1062,13 +1282,31 @@ final class CatPhysics {
                 ))
             }
         }
-        if isSoloPlaying && soloPlayKind == .pawLick && soloEnv > 0.05 {
-            petBodyIntensity = max(petBodyIntensity, 0.72 * soloEnv)
+        if isSoloPlaying && (soloPlayKind == .pawLick || soloPlayKind == .snackMunch) && soloEnv > 0.05 {
+            petBodyIntensity = max(petBodyIntensity, 0.75 * soloEnv)
         }
 
         // 2. Sleepy idle detection (+ cute yawn right before drifting off to sleep!)
         let lastAnyActivity = max(curLastKeyTime, max(curLastMouseMove, lastPetTime))
         let idleSeconds = lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
+
+        // Gentle spontaneous Milkee idle trigger: when Milkee is awake & quietly idle (> 18s),
+        // spontaneously pull out kibble or roll belly-up every 65...110s!
+        if assignedCoat == .silverShaded && !isSoloPlaying && sleepiness < 0.5 && scripted == nil {
+            milkeeIdlePlayCooldown -= dt
+            if milkeeIdlePlayCooldown <= 0
+                && sleepiness < 0.25
+                && idleSeconds > 18.0
+                && activeKeys.isEmpty
+                && !isDuoInteractionActive
+                && !isScruffDragging
+                && dizzyTimer <= 0 {
+                let nextKind: SoloPlayKind = (lastSpontaneousMilkeeKind == .snackMunch) ? .bellyUpCute : .snackMunch
+                lastSpontaneousMilkeeKind = nextKind
+                milkeeIdlePlayCooldown = CGFloat.random(in: 65.0...110.0)
+                startSoloPlay(nextKind)
+            }
+        }
         if activeKeys.isEmpty && idleSeconds > 42 && !isYawning && !hasYawnedThisIdle {
             isYawning = true
             hasYawnedThisIdle = true
@@ -1148,6 +1386,8 @@ final class CatPhysics {
                 huntIntensity.target = max(huntIntensity.target, 0.80 * soloEnv)
             case .butterflyChase:
                 huntIntensity.target = max(huntIntensity.target, 0.92 * soloEnv)
+            case .bellyUpCute:
+                huntIntensity.target = max(huntIntensity.target, 0.72 * soloEnv)
             default:
                 break
             }
@@ -1487,6 +1727,18 @@ final class CatPhysics {
                     y: CatPhysics.leftPawRest.y - (38.0 + abs(soloWaveL) * 14.0) * soloEnv
                 )
                 leftPawTyping = true
+            case .snackMunch:
+                leftPaw.target = CGPoint(
+                    x: CatPhysics.leftPawRest.x + 5.0 * soloEnv,
+                    y: CatPhysics.leftPawRest.y - (12.0 + abs(sin(snackMunchPhase * 0.5)) * 3.5) * soloEnv
+                )
+                leftPawTyping = true
+            case .bellyUpCute:
+                leftPaw.target = CGPoint(
+                    x: CatPhysics.leftPawRest.x - 6.0 * soloEnv,
+                    y: CatPhysics.leftPawRest.y - (42.0 + sin(time * 6.5) * 8.0) * soloEnv
+                )
+                leftPawTyping = true
             }
         } else if mouseRecent && sleepiness < 0.3 {
             leftPaw.target = CGPoint(x: liveMouseCenter.x + 2, y: liveMouseCenter.y - 3)
@@ -1575,6 +1827,39 @@ final class CatPhysics {
                     y: CatPhysics.rightPawRest.y - (38.0 + abs(soloWaveR) * 14.0) * soloEnv
                 )
                 rightPawTyping = true
+            case .snackMunch:
+                // 3–4 eager scoops from desk (x: 205, y: 236) up to mouth (x: 184, y: 158)
+                let u = max(0, min(1, (soloProgress - 0.02) / 0.87))
+                let rawCycle = u * 3.0
+                let f = rawCycle - floor(rawCycle)
+                let lift: CGFloat
+                if f < 0.20 {
+                    let s = f / 0.20
+                    lift = s * s * (3 - 2 * s)
+                } else if f < 0.80 {
+                    lift = 1.0
+                } else {
+                    let s = (1.0 - f) / 0.20
+                    lift = s * s * (3 - 2 * s)
+                }
+                let deskX = soloSeatX + 21.0
+                let deskY: CGFloat = 236.0
+                let mouthX = soloSeatX + sin(snackMunchPhase * 0.5) * 2.2
+                let mouthY: CGFloat = 158.0 + sin(snackMunchPhase) * 3.2
+                let scoopArcX = sin(lift * .pi) * 5.5
+                let targetX = deskX + (mouthX - deskX) * lift + scoopArcX
+                let targetY = deskY + (mouthY - deskY) * lift
+                rightPaw.target = CGPoint(
+                    x: CatPhysics.rightPawRest.x + (targetX - CatPhysics.rightPawRest.x) * soloEnv,
+                    y: CatPhysics.rightPawRest.y + (targetY - CatPhysics.rightPawRest.y) * soloEnv
+                )
+                rightPawTyping = true
+            case .bellyUpCute:
+                rightPaw.target = CGPoint(
+                    x: CatPhysics.rightPawRest.x + 6.0 * soloEnv,
+                    y: CatPhysics.rightPawRest.y - (42.0 - sin(time * 6.5) * 8.0) * soloEnv
+                )
+                rightPawTyping = true
             }
         } else {
             rightPaw.target = CatPhysics.rightPawRest
@@ -1625,6 +1910,16 @@ final class CatPhysics {
                 )
                 tailCurl.target = sin(soloPlayElapsed * 7.0) * 24.0 * soloEnv
                 tailAgility.target = max(tailAgility.target, 0.9 * soloEnv)
+            } else if soloPlayKind == .bellyUpCute {
+                tailFlick.target = CGPoint(
+                    x: sin(time * 6.8) * 18.0 * soloEnv,
+                    y: cos(time * 6.8) * 10.0 * soloEnv
+                )
+                tailCurl.target = 14.0 * soloEnv
+                tailAgility.target = max(tailAgility.target, 0.85 * soloEnv)
+            } else if soloPlayKind == .snackMunch {
+                tailCurl.target = 10.0 * soloEnv
+                tailAgility.target = max(tailAgility.target, 0.55 * soloEnv)
             }
         }
         tailFlick.step(dt: dt, stiffness: 150, damping: 12)
@@ -1653,7 +1948,8 @@ final class CatPhysics {
         bodyShiftX.target = max(-16, min(16, targetShiftX)) + duoBodyShiftOffset
         bodyTilt.target = max(-0.12, min(0.12, targetBodyTilt)) + scruffSwing.value * scruff
         // Keep body sleek & natural during lie/dizzy (zero fat distortion; renderer handles smooth rigid fall & forward sprawl!)
-        var targetBodySquash: CGFloat = 1.0 - hunt * 0.11 + scruff * 0.16
+        let crouchHunt = (isSoloPlaying && soloPlayKind == .bellyUpCute) ? 0 : hunt
+        var targetBodySquash: CGFloat = 1.0 - crouchHunt * 0.11 + scruff * 0.16
         if isSoloPlaying && soloPlayKind == .bigStretch && soloProgress < 0.65 {
             let u = min(1.0, soloProgress / 0.25)
             let ease = u * u * (3 - 2 * u)
@@ -1681,6 +1977,10 @@ final class CatPhysics {
                 soloHeadY = 2.5 * soloEnv
             case .tailChase:
                 soloHeadY = 2.0 * soloEnv
+            case .snackMunch:
+                soloHeadY = (2.5 + sin(snackMunchPhase) * 1.8) * soloEnv
+            case .bellyUpCute:
+                soloHeadY = 4.0 * soloEnv
             }
         }
         if isSoloPlaying && soloPlayKind == .bigStretch && soloProgress < 0.65 {
@@ -1775,6 +2075,16 @@ final class CatPhysics {
                 headPitch.target = -0.78 * soloEnv
                 soloTiltOverride = bdx * 0.18 * soloEnv
                 soloEyeGazeOverride = CGPoint(x: bdx * 0.95 * soloEnv, y: -0.82 * soloEnv)
+            case .snackMunch:
+                headYaw.target = 0.08 * soloEnv
+                headPitch.target = (0.18 + sin(snackMunchPhase) * 0.09) * soloEnv
+                soloTiltOverride = sin(soloPlayElapsed * 4.8) * 0.07 * soloEnv
+                soloEyeGazeOverride = CGPoint(x: 0.08 * soloEnv, y: 0.22 * soloEnv)
+            case .bellyUpCute:
+                headYaw.target = sin(soloPlayElapsed * 2.4) * 0.14 * soloEnv
+                headPitch.target = -0.08 * soloEnv
+                soloTiltOverride = sin(soloPlayElapsed * 2.8) * 0.14 * soloEnv
+                soloEyeGazeOverride = CGPoint(x: sin(soloPlayElapsed * 2.4) * 0.16 * soloEnv, y: -0.05 * soloEnv)
             case .happyWave:
                 break
             }

@@ -326,6 +326,158 @@ enum CatRenderer {
         ] as CFArray,
         locations: [0.0, 1.0]
     )
+    private static let referenceHazelCollarGradient: CGGradient? = {
+        func collarColor(t: CGFloat, alpha: CGFloat = 1.0) -> CGColor {
+            let mix = t * t * (3.0 - 2.0 * t)
+            return RGBA(
+                (218.0 - 77.0 * mix) / 255.0,
+                (178.0 - 33.0 * mix) / 255.0,
+                (87.0 + 41.0 * mix) / 255.0,
+                alpha
+            ).cgColor
+        }
+        let colors: [CGColor] = [
+            collarColor(t: 1.0, alpha: 1.0),
+            collarColor(t: 0.75, alpha: 1.0),
+            collarColor(t: 0.50, alpha: 1.0),
+            collarColor(t: 0.25, alpha: 1.0),
+            collarColor(t: 0.0, alpha: 0.0)
+        ]
+        let locations: [CGFloat] = [0.0, 0.25, 0.50, 0.75, 1.0]
+        return CGGradient(colorsSpace: sharedRGBSpace, colors: colors as CFArray, locations: locations)
+    }()
+
+    // Pre-rendered @4x (104x104 BGRA8888) unclipped iris base sprite cache keyed by EyeColorTheme
+    private static var irisSpriteCache: [EyeColorTheme: CGImage] = [:]
+
+    private static func cachedIrisSprite(for theme: EyeColorTheme) -> CGImage? {
+        if let hit = irisSpriteCache[theme] { return hit }
+        let pxSize = 104 // 26x26pt @4x Retina
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let bctx = CGContext(
+            data: nil,
+            width: pxSize,
+            height: pxSize,
+            bitsPerComponent: 8,
+            bytesPerRow: pxSize * 4,
+            space: sharedRGBSpace,
+            bitmapInfo: bitmapInfo
+        ) else { return nil }
+
+        let half = CGFloat(pxSize) * 0.5
+        bctx.translateBy(x: half, y: half)
+        bctx.scaleBy(x: half, y: -half)
+        bctx.setAllowsAntialiasing(true)
+        bctx.setShouldAntialias(true)
+
+        eyePrimaryRGBA(theme).setFill(in: bctx)
+        bctx.fill(CGRect(x: -1.0, y: -1.0, width: 2.0, height: 2.0))
+
+        if theme == .siameseBlue, let irisGrad = siameseIrisGradient {
+            bctx.drawLinearGradient(
+                irisGrad,
+                start: CGPoint(x: 0, y: -1.0),
+                end: CGPoint(x: 0, y: 1.0),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        } else if theme == .wuhuaEmerald, let irisGrad = wuhuaIrisGradient {
+            bctx.drawLinearGradient(
+                irisGrad,
+                start: CGPoint(x: 0, y: -1.0),
+                end: CGPoint(x: 0, y: 1.0),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+            if let limbalGrad = emeraldLimbalGradient {
+                bctx.saveGState()
+                bctx.scaleBy(x: 1.0, y: 12.0 / 11.5)
+                bctx.drawRadialGradient(
+                    limbalGrad,
+                    startCenter: .zero, startRadius: 0,
+                    endCenter: .zero, endRadius: 1.0,
+                    options: [.drawsAfterEndLocation]
+                )
+                bctx.restoreGState()
+            }
+        } else if theme == .emeraldSilver, let irisGrad = emeraldIrisGradient {
+            bctx.drawLinearGradient(
+                irisGrad,
+                start: CGPoint(x: 0, y: -1.0),
+                end: CGPoint(x: 0, y: 1.0),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+            if let limbalGrad = emeraldLimbalGradient {
+                bctx.saveGState()
+                bctx.scaleBy(x: 1.0, y: 12.2 / 11.5)
+                bctx.drawRadialGradient(
+                    limbalGrad,
+                    startCenter: .zero, startRadius: 0,
+                    endCenter: .zero, endRadius: 1.0,
+                    options: [.drawsAfterEndLocation]
+                )
+                bctx.restoreGState()
+            }
+        }
+
+        guard let img = bctx.makeImage() else { return nil }
+        irisSpriteCache[theme] = img
+        return img
+    }
+
+    // Pre-cached static CoatMark head/skull metadata & depths (zero per-frame heap array allocations!)
+    private struct PreparedCoatMark {
+        let mark: CoatMark
+        let minY: CGFloat
+        let depths: [CGFloat]
+    }
+
+    private struct PreparedCoatPattern {
+        let marks: [PreparedCoatMark]
+        let bibIndex: Int?
+    }
+
+    private static let preparedCoatPatterns: [CatCoatTheme: PreparedCoatPattern] = {
+        var dict: [CatCoatTheme: PreparedCoatPattern] = [:]
+        for coat in CatCoatTheme.allCases {
+            let rawMarks = CoatPatterns.marks(for: coat)
+            guard !rawMarks.isEmpty else { continue }
+            var bibIdx: Int? = nil
+            var prepared: [PreparedCoatMark] = []
+            prepared.reserveCapacity(rawMarks.count)
+            for (idx, m) in rawMarks.enumerated() {
+                if bibIdx == nil && m.head && !m.skull && m.rgb == 0xF2EEE4 && m.points.contains(where: { abs($0.x) > 46 }) {
+                    bibIdx = idx
+                }
+                var minY: CGFloat = .greatestFiniteMagnitude
+                for pt in m.points where pt.y < minY {
+                    minY = pt.y
+                }
+                if minY == .greatestFiniteMagnitude { minY = 0 }
+
+                var depths: [CGFloat] = []
+                if m.head && !m.skull && !m.clipToBib {
+                    let whiteSurface = (m.rgb == 0xF2EEE4)
+                    depths.reserveCapacity(m.points.count)
+                    for pt in m.points {
+                        if coat == .orangeWhite {
+                            let radius = max(0, 1.0 - (pt.x / 46.0) * (pt.x / 46.0) - (pt.y / 40.0) * (pt.y / 40.0))
+                            let surface = whiteSurface ? radius * radius * (3.0 - 2.0 * radius) : sqrt(radius)
+                            depths.append(29.6 * surface)
+                        } else {
+                            depths.append(27.5)
+                        }
+                    }
+                }
+                prepared.append(PreparedCoatMark(mark: m, minY: minY, depths: depths))
+            }
+            dict[coat] = PreparedCoatPattern(marks: prepared, bibIndex: bibIdx)
+        }
+        return dict
+    }()
+
+    private static let tabbyTailRings: [CGFloat]        = [0.30, 0.50, 0.68, 0.85]
+    private static let wuhuaTailRings: [CGFloat]        = [0.54, 0.76]
+    private static let silverShadedTailRings: [CGFloat] = [0.46, 0.68, 0.86]
+    private static let defaultTailRings: [CGFloat]      = [0.50, 0.78]
 
     // Pre-rendered 64x64 grayscale radial falloff mask for zero-allocation radial glows of any color/radius
     private static let radialGlowMask: CGImage? = {
@@ -565,35 +717,29 @@ enum CatRenderer {
         return (.none, false)
     }
 
-    /// Main 60fps draw routine in flipped active logical coordinate space (360x320 solo, 448x320 duo).
-    static func draw(
+    /// Draws ONLY mini mouse + angled 65% mechanical keyboard in active logical canvas coordinates
+    /// (`360x320` solo, `448x320` duo), handling `flipped` mirror and `kbOffsetX` identically to `draw`.
+    static func drawDeskLayer(
         in ctx: CGContext,
         physics: CatPhysics,
-        showPermissionPill: Bool,
-        permissionPillText: String = L10n.permissionPillNeedsPermission,
-        partnerPhysics: CatPhysics? = nil,
-        duoSparks: [DuoSpark] = []
+        isDuo: Bool,
+        flipped: Bool
     ) {
         ctx.saveGState()
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
 
         let settings = CatSettings.shared
-        let isDuo = settings.duoMode && partnerPhysics != nil
-        let canvasSize = isDuo ? CatPhysics.duoCanvasSize : CatPhysics.soloCanvasSize
-
-        let flipped = settings.flipHorizontal
+        let canvasWidth = isDuo ? CatPhysics.duoCanvasSize.width : CatPhysics.soloCanvasSize.width
         if flipped {
-            ctx.saveGState()
-            ctx.translateBy(x: canvasSize.width, y: 0)
+            ctx.translateBy(x: canvasWidth, y: 0)
             ctx.scaleBy(x: -1, y: 1)
         }
 
         let kbOffsetX: CGFloat = isDuo ? 44.0 : 0.0
-
-        // 1 & 2. Mini Mouse + Mini Angled 65% Mechanical Keyboard (centered at +44 in Duo Mode)
-        ctx.saveGState()
-        if kbOffsetX != 0 { ctx.translateBy(x: kbOffsetX, y: 0) }
+        if kbOffsetX != 0 {
+            ctx.translateBy(x: kbOffsetX, y: 0)
+        }
         drawMouse(in: ctx, physics: physics, theme: settings.keyboardTheme)
         drawKeyboard(
             in: ctx,
@@ -605,78 +751,175 @@ enum CatRenderer {
             marquee: physics.isMarqueeAnimating
         )
         ctx.restoreGState()
+    }
 
-        if isDuo, let rightPhysics = partnerPhysics {
-            // Always draw Left Buddy first, then Right Buddy second for 100% stable body/head z-order.
-            // Any paw with an active `duoPawOverride` is deferred to an overlay pass so a reaching paw
-            // smoothly crosses in front of the other buddy without swapping whole-body z-layers.
+    /// Draws ONE buddy (`drawBuddy`) at `xOffset` (`0` solo; `4.0` left, `84.0` right in duo)
+    /// in active logical canvas coordinates, respecting `flipped` mirror identically to `draw`.
+    static func drawBuddyLayer(
+        in ctx: CGContext,
+        physics: CatPhysics,
+        coat: CatCoatTheme,
+        eyeTheme: EyeColorTheme,
+        xOffset: CGFloat,
+        canvasWidth: CGFloat,
+        flipped: Bool,
+        skipOverriddenPaws: Bool
+    ) {
+        ctx.saveGState()
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+
+        if flipped {
+            ctx.translateBy(x: canvasWidth, y: 0)
+            ctx.scaleBy(x: -1, y: 1)
+        }
+        if xOffset != 0 {
+            ctx.translateBy(x: xOffset, y: 0)
+        }
+        drawBuddy(
+            in: ctx,
+            physics: physics,
+            coat: coat,
+            eyeTheme: eyeTheme,
+            isFlipped: flipped,
+            skipOverriddenPaws: skipOverriddenPaws
+        )
+        ctx.restoreGState()
+    }
+
+    /// Draws ONLY foreground overlay elements: overridden Duo paws, `duoSparks`, `floatingKeycaps`,
+    /// `drawEditOverlay` (when `isEditMode`), and `drawPermissionPill` (when `showPermissionPill`).
+    static func drawOverlayLayer(
+        in ctx: CGContext,
+        leftPhysics: CatPhysics,
+        rightPhysics: CatPhysics?,
+        duoSparks: [DuoSpark],
+        showPermissionPill: Bool,
+        permissionPillText: String = L10n.permissionPillNeedsPermission
+    ) {
+        ctx.saveGState()
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+
+        let settings = CatSettings.shared
+        let isDuo = settings.duoMode && rightPhysics != nil
+        let canvasSize = isDuo ? CatPhysics.duoCanvasSize : CatPhysics.soloCanvasSize
+        let flipped = settings.flipHorizontal
+        let kbOffsetX: CGFloat = isDuo ? 44.0 : 0.0
+
+        let hasOverriddenPaws = isDuo && (
+            leftPhysics.duoPawOverride.left != nil
+            || leftPhysics.duoPawOverride.right != nil
+            || (rightPhysics?.duoPawOverride.left != nil)
+            || (rightPhysics?.duoPawOverride.right != nil)
+        )
+        let hasMirroredOverlay = hasOverriddenPaws || !duoSparks.isEmpty || !leftPhysics.floatingKeycaps.isEmpty
+
+        if hasMirroredOverlay {
             ctx.saveGState()
-            ctx.translateBy(x: 4.0, y: 0)
-            drawBuddy(
-                in: ctx,
-                physics: physics,
-                coat: settings.coatTheme,
-                eyeTheme: settings.eyeTheme,
-                isFlipped: flipped,
-                skipOverriddenPaws: true
-            )
-            ctx.restoreGState()
-
-            ctx.saveGState()
-            ctx.translateBy(x: 84.0, y: 0)
-            drawBuddy(
-                in: ctx,
-                physics: rightPhysics,
-                coat: settings.partnerCoatTheme,
-                eyeTheme: settings.partnerEyeTheme,
-                isFlipped: flipped,
-                skipOverriddenPaws: true
-            )
-            ctx.restoreGState()
-
-            if physics.duoPawOverride.left != nil || physics.duoPawOverride.right != nil {
-                ctx.saveGState()
-                ctx.translateBy(x: 4.0, y: 0)
-                drawOverriddenDuoPaws(in: ctx, physics: physics, coat: settings.coatTheme)
-                ctx.restoreGState()
+            if flipped {
+                ctx.translateBy(x: canvasSize.width, y: 0)
+                ctx.scaleBy(x: -1, y: 1)
             }
-            if rightPhysics.duoPawOverride.left != nil || rightPhysics.duoPawOverride.right != nil {
-                ctx.saveGState()
-                ctx.translateBy(x: 84.0, y: 0)
-                drawOverriddenDuoPaws(in: ctx, physics: rightPhysics, coat: settings.partnerCoatTheme)
-                ctx.restoreGState()
+
+            if isDuo, let rightPhysics {
+                if leftPhysics.duoPawOverride.left != nil || leftPhysics.duoPawOverride.right != nil {
+                    ctx.saveGState()
+                    ctx.translateBy(x: 4.0, y: 0)
+                    drawOverriddenDuoPaws(in: ctx, physics: leftPhysics, coat: settings.coatTheme)
+                    ctx.restoreGState()
+                }
+                if rightPhysics.duoPawOverride.left != nil || rightPhysics.duoPawOverride.right != nil {
+                    ctx.saveGState()
+                    ctx.translateBy(x: 84.0, y: 0)
+                    drawOverriddenDuoPaws(in: ctx, physics: rightPhysics, coat: settings.partnerCoatTheme)
+                    ctx.restoreGState()
+                }
             }
 
             if !duoSparks.isEmpty {
                 drawDuoSparks(in: ctx, sparks: duoSparks)
             }
-        } else {
-            drawBuddy(in: ctx, physics: physics, coat: settings.coatTheme, eyeTheme: settings.eyeTheme, isFlipped: flipped)
-        }
 
-        // 8. Floating Mechanical Keycap Badges (shared keyboard space: +44 in Duo Mode)
-        if !physics.floatingKeycaps.isEmpty {
-            ctx.saveGState()
-            if kbOffsetX != 0 { ctx.translateBy(x: kbOffsetX, y: 0) }
-            drawFloatingKeycaps(in: ctx, physics: physics)
+            if !leftPhysics.floatingKeycaps.isEmpty {
+                ctx.saveGState()
+                if kbOffsetX != 0 { ctx.translateBy(x: kbOffsetX, y: 0) }
+                drawFloatingKeycaps(in: ctx, physics: leftPhysics)
+                ctx.restoreGState()
+            }
+
             ctx.restoreGState()
         }
 
-        if flipped {
-            ctx.restoreGState()
-        }
-
-        // 10. Interactive Resize & Flip Edit Box (drawn unflipped on top)
         if settings.isEditMode {
             drawEditOverlay(in: ctx, scale: settings.scale)
         }
 
-        // 11. Optional non-intrusive Permission Pill if global monitoring not yet granted
         if showPermissionPill {
             drawPermissionPill(in: ctx, text: permissionPillText)
         }
 
         ctx.restoreGState()
+    }
+
+    /// Main 60fps draw routine in flipped active logical coordinate space (360x320 solo, 448x320 duo).
+    static func draw(
+        in ctx: CGContext,
+        physics: CatPhysics,
+        showPermissionPill: Bool,
+        permissionPillText: String = L10n.permissionPillNeedsPermission,
+        partnerPhysics: CatPhysics? = nil,
+        duoSparks: [DuoSpark] = []
+    ) {
+        let settings = CatSettings.shared
+        let isDuo = settings.duoMode && partnerPhysics != nil
+        let canvasWidth = isDuo ? CatPhysics.duoCanvasSize.width : CatPhysics.soloCanvasSize.width
+        let flipped = settings.flipHorizontal
+
+        drawDeskLayer(in: ctx, physics: physics, isDuo: isDuo, flipped: flipped)
+
+        if isDuo, let rightPhysics = partnerPhysics {
+            drawBuddyLayer(
+                in: ctx,
+                physics: physics,
+                coat: settings.coatTheme,
+                eyeTheme: settings.eyeTheme,
+                xOffset: 4.0,
+                canvasWidth: canvasWidth,
+                flipped: flipped,
+                skipOverriddenPaws: true
+            )
+            drawBuddyLayer(
+                in: ctx,
+                physics: rightPhysics,
+                coat: settings.partnerCoatTheme,
+                eyeTheme: settings.partnerEyeTheme,
+                xOffset: 84.0,
+                canvasWidth: canvasWidth,
+                flipped: flipped,
+                skipOverriddenPaws: true
+            )
+        } else {
+            drawBuddyLayer(
+                in: ctx,
+                physics: physics,
+                coat: settings.coatTheme,
+                eyeTheme: settings.eyeTheme,
+                xOffset: 0.0,
+                canvasWidth: canvasWidth,
+                flipped: flipped,
+                skipOverriddenPaws: false
+            )
+        }
+
+        drawOverlayLayer(
+            in: ctx,
+            leftPhysics: physics,
+            rightPhysics: isDuo ? partnerPhysics : nil,
+            duoSparks: isDuo ? duoSparks : [],
+            showPermissionPill: showPermissionPill,
+            permissionPillText: permissionPillText
+        )
     }
 
     private enum FrontPawDrawFilter {
@@ -723,6 +966,38 @@ enum CatRenderer {
                 drawMusicNotes(in: ctx, physics: physics, eyeTheme: eyeTheme, isFlipped: isFlipped)
             }
             return
+        }
+
+        // Milkee signature Belly-Up Cute pose (.bellyUpCute) with smooth squash/roll transition during bellyUpBlend < 0.25!
+        let bellyBlend = max(0, min(1, physics.bellyUpBlend))
+        if bellyBlend >= 0.25 {
+            drawBellyUpBuddy(
+                in: ctx,
+                seatX: seatX,
+                physics: physics,
+                coat: coat,
+                eyeTheme: eyeTheme,
+                blend: bellyBlend
+            )
+            if !physics.sparkles.isEmpty {
+                drawSparkles(in: ctx, physics: physics, eyeTheme: eyeTheme, isFlipped: isFlipped)
+            }
+            if !physics.musicNotes.isEmpty {
+                drawMusicNotes(in: ctx, physics: physics, eyeTheme: eyeTheme, isFlipped: isFlipped)
+            }
+            return
+        }
+
+        let isRollingIntoBelly = bellyBlend > 0.01
+        if isRollingIntoBelly {
+            let rollT = bellyBlend / 0.25
+            let rollSmooth = rollT * rollT * (3.0 - 2.0 * rollT)
+            ctx.saveGState()
+            ctx.setAlpha(max(0, 1.0 - rollSmooth * 0.92))
+            ctx.translateBy(x: seatX, y: seatY - 24.0)
+            ctx.rotate(by: rollSmooth * 0.14)
+            ctx.scaleBy(x: 1.0 + rollSmooth * 0.10, y: 1.0 - rollSmooth * 0.14)
+            ctx.translateBy(x: -seatX, y: -(seatY - 24.0))
         }
 
         // Rigid-body wobble (pre-dizzy) -> natural sideways collapse onto the keyboard (dizzy >= 0.5)
@@ -788,6 +1063,11 @@ enum CatRenderer {
             drawHeadphones(in: ctx, center: localHeadCenter, physics: physics, eyeTheme: eyeTheme, coat: coat)
         }
 
+        // 7c. Cute pastel cat-food bowl/pouch peeking beside keyboard (behind scooping paw during .snackMunch!)
+        if physics.isSoloPlaying && physics.soloPlayKind == .snackMunch {
+            drawSnackMunchBowl(in: ctx, physics: physics)
+        }
+
         // 8. Front Arms / Paws (over torso & keyboard/mouse with crisp separation outlines / Siamese chocolate socks!)
         drawFrontPaws(
             in: ctx,
@@ -804,6 +1084,18 @@ enum CatRenderer {
         }
 
         ctx.restoreGState()
+
+        if isRollingIntoBelly {
+            ctx.restoreGState()
+            drawBellyUpBuddy(
+                in: ctx,
+                seatX: seatX,
+                physics: physics,
+                coat: coat,
+                eyeTheme: eyeTheme,
+                blend: bellyBlend
+            )
+        }
 
         // Upright orbiting golden dizzy stars floating right above the head (appear FIRST before falling!)
         if dizzy > 0.10 {
@@ -839,9 +1131,9 @@ enum CatRenderer {
             ctx.restoreGState()
         }
 
-        // 8b. Solo Play Pure-Vector Props (Yarn Ball & Butterfly, drawn cleanly above keyboard & buddy)
+        // 8b. Solo Play Pure-Vector Props (Yarn Ball, Butterfly & Milkee Kibble Handful + Crumbs, drawn cleanly above keyboard & buddy)
         if physics.isSoloPlaying {
-            drawSoloPlayProps(in: ctx, physics: physics)
+            drawSoloPlayProps(in: ctx, physics: physics, coat: coat, headCenter: localHeadCenter)
         }
 
         // 9. Subtle Petting Sparkles / Sleep Z & Floating Music Notes (in buddy-local space)
@@ -861,7 +1153,7 @@ enum CatRenderer {
     ) {
         guard physics.duoPawOverride.left != nil || physics.duoPawOverride.right != nil else { return }
         let scruff = max(0, min(1, physics.scruffDrag.value))
-        guard scruff <= 0.15 else { return }
+        guard scruff <= 0.15, physics.bellyUpBlend <= 0.25 else { return }
 
         let breath = physics.breathingOffset
         let lie = max(0, min(1, physics.lieIntensity.value))
@@ -2350,16 +2642,16 @@ enum CatRenderer {
             let ringPositions: [CGFloat]
             if coat == .tabbyMittens {
                 RGBA.hex(0x181716, 0.85).setStroke(in: ctx)
-                ringPositions = [0.30, 0.50, 0.68, 0.85]
+                ringPositions = tabbyTailRings
             } else if coat == .silverWuhua {
                 RGBA.hex(0x888E96, 0.38).setStroke(in: ctx)
-                ringPositions = [0.54, 0.76]
+                ringPositions = wuhuaTailRings
             } else if coat == .silverShaded {
                 RGBA.hex(0x6D737B, 0.46).setStroke(in: ctx)
-                ringPositions = [0.46, 0.68, 0.86]
+                ringPositions = silverShadedTailRings
             } else {
                 RGBA.hex(coat == .shorthair ? 0x55595A : 0xA57543, 0.50).setStroke(in: ctx)
-                ringPositions = [0.50, 0.78]
+                ringPositions = defaultTailRings
             }
             ctx.setLineWidth(coat == .tabbyMittens ? 3.8 : 3.5); ctx.setLineCap(.butt)
             for t in ringPositions {
@@ -2427,15 +2719,17 @@ enum CatRenderer {
         let isChubby = (coat == .silverShaded)
         let isWuhua = (coat == .silverWuhua)
         let isSlim = (coat == .tabbyMittens)
+        let snackPuff = max(0, min(1, physics.snackCheekPuff))
+        let cheekPuffExpand = snackPuff * 4.5
         let cheekShift = yaw * 3.0
         let crownDrop = pitch * 2.0
         // Wuhua: sweet plump apple-round cheeks (45.4) paired with a balanced mochi-soft torso (47.5)!
-        let cheekHalfW: CGFloat = isChubby ? 48.5 : (isWuhua ? 45.4 : (isSlim ? 38.6 : 42.5))
+        let cheekHalfW: CGFloat = (isChubby ? 48.5 : (isWuhua ? 45.4 : (isSlim ? 38.6 : 42.5))) + cheekPuffExpand
         let crownCtrlW: CGFloat = isChubby ? 30.5 : (isWuhua ? 27.8 : (isSlim ? 23.5 : (isSiamese ? 25.0 : 26.0)))
         let crownBaseY: CGFloat = isChubby ? -30.5 : (isWuhua ? -30.2 : (isSiamese ? -29.5 : -30.0))
-        let cheekY: CGFloat = isChubby ? 7.8 : (isWuhua ? 6.8 : (isSlim ? 4.2 : (isSiamese ? 6.5 : 5.0)))
+        let cheekY: CGFloat = (isChubby ? 7.8 : (isWuhua ? 6.8 : (isSlim ? 4.2 : (isSiamese ? 6.5 : 5.0)))) + snackPuff * 1.4
         let neckPinchX: CGFloat = isChubby ? 0.4 : (isWuhua ? 2.6 : (isSlim ? 5.6 : (isSiamese ? 6.5 : 2.5)))
-        let neckCtrlY: CGFloat = isChubby ? 26.5 : (isWuhua ? 25.5 : (isSiamese ? 27.5 : 24.0))
+        let neckCtrlY: CGFloat = (isChubby ? 26.5 : (isWuhua ? 25.5 : (isSiamese ? 27.5 : 24.0))) + snackPuff * 1.2
         let hipHalfW: CGFloat = isChubby ? 56.5 : (isWuhua ? 47.5 : (isSlim ? 41.8 : (isSiamese ? 44.5 : 49.0)))
         let waistCtrlW: CGFloat = isChubby ? 59.5 : (isWuhua ? 49.5 : (isSlim ? 42.0 : (isSiamese ? 41.0 : 51.5)))
         let waistCtrlY: CGFloat = isChubby ? -46.0 : (isSiamese ? -50.0 : -48.0)
@@ -2517,6 +2811,16 @@ enum CatRenderer {
             if patterned(coat) {
                 ctx.saveGState(); ctx.addPath(path); ctx.clip()
                 drawCoatMarks(in: ctx, seatX: seatX, seatY: seatY, head: headCenter, physics: physics, coat: coat)
+                if snackPuff > 0.05 && (coat == .silverShaded || coat == .silverWuhua) {
+                    // Extra plush cream-white cheek-pouch fullness when Milkee stuffs snacks in its cheeks!
+                    RGBA.hex(0xF8F7F3, 0.92 * snackPuff).setFill(in: ctx)
+                    for sign: CGFloat in [-1, 1] {
+                        let pouchPt = H(sign * (38.0 + cheekPuffExpand * 0.55), 17.5)
+                        let rxP: CGFloat = 13.5 + cheekPuffExpand * 0.55
+                        let ryP: CGFloat = 10.5 + snackPuff * 1.5
+                        ctx.fillEllipse(in: CGRect(x: pouchPt.x - rxP, y: pouchPt.y - ryP, width: rxP * 2, height: ryP * 2))
+                    }
+                }
                 ctx.restoreGState()
             }
         } else {
@@ -2626,67 +2930,130 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
-    private static func coatMarkPoint(_ p: CGPoint, headSurface: Bool, skull: Bool, coat: CatCoatTheme, seatX: CGFloat, seatY: CGFloat,
-                                      head: CGPoint, physics: CatPhysics, whiteSurface: Bool = false) -> CGPoint {
-        if headSurface {
-            let radius = max(0, 1 - pow(p.x / 46, 2) - pow(p.y / 40, 2))
-            // A zero-slope depth at the cheek rim keeps the white contour from
-            // folding into a tip as it turns. Other coat patterns stay unchanged.
-            let surface = whiteSurface ? radius * radius * (3 - 2 * radius) : sqrt(radius)
-            let depth: CGFloat = coat == .orangeWhite ? 29.6 * surface : 27.5
-            let projected = skull ? p : projectHead3D(x: p.x, y: p.y, z: depth,
-                                          yawRad: physics.headYaw.value * 0.50,
-                                          pitchRad: physics.headPitch.value * 0.36).pt
-            let c = cos(physics.headTilt.value), s = sin(physics.headTilt.value)
-            return CGPoint(x: head.x + projected.x*c - projected.y*s,
-                           y: head.y + projected.x*s + projected.y*c)
-        }
-        let sy = physics.bodySquash.value, sx = 1 + (1 - sy) * 0.55
-        let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
-        return CGPoint(x: seatX + p.x*sx*c - p.y*sy*s,
-                       y: seatY + p.x*sx*s + p.y*sy*c)
-    }
-    private static func drawCoatMarks(in ctx: CGContext, seatX: CGFloat, seatY: CGFloat,
-                                      head: CGPoint, physics: CatPhysics, coat: CatCoatTheme) {
-        let marks = CoatPatterns.marks(for: coat)
+    private static func drawCoatMarks(
+        in ctx: CGContext,
+        seatX: CGFloat,
+        seatY: CGFloat,
+        head: CGPoint,
+        physics: CatPhysics,
+        coat: CatCoatTheme
+    ) {
+        guard let pattern = preparedCoatPatterns[coat] else { return }
         let overlap = min(1, abs(physics.headYaw.value) * max(0, physics.headPitch.value))
         let coverage = overlap * overlap * (3 - 2 * overlap)
         let sleepCurl = min(1.0, max(0.0, physics.sleepiness))
-        func markPath(_ mark: CoatMark) -> CGMutablePath {
+        let torsoYScale = 1.0 - sleepCurl * 0.42
+
+        // Hoist all per-cat trig & body squash factors once per frame (replaces ~350 trig/sqrt calls per cat!)
+        let yawRad = physics.headYaw.value * 0.50
+        let pitchRad = physics.headPitch.value * 0.36
+        let cy = cos(yawRad), syYaw = sin(yawRad)
+        let cp = cos(pitchRad), sp = sin(pitchRad)
+        let cH = cos(physics.headTilt.value), sH = sin(physics.headTilt.value)
+
+        let syBody = physics.bodySquash.value
+        let sxBody = 1.0 + (1.0 - syBody) * 0.55
+        let cB = cos(physics.bodyTilt.value), sB = sin(physics.bodyTilt.value)
+        let sxBodyC = sxBody * cB
+        let sxBodyS = sxBody * sB
+        let syBodyC = syBody * cB
+        let syBodyS = syBody * sB
+
+        func buildMarkPath(_ pm: PreparedCoatMark) -> CGMutablePath {
+            let mark = pm.mark
             let path = CGMutablePath()
-            for (i, point) in mark.points.enumerated() {
-                var local = point
-                if !mark.head {
-                    local.y *= (1.0 - sleepCurl * 0.42)
+            let pts = mark.points
+            let depths = pm.depths
+
+            if mark.head {
+                if mark.skull {
+                    for i in 0..<pts.count {
+                        let local = pts[i]
+                        let p = CGPoint(
+                            x: head.x + local.x * cH - local.y * sH,
+                            y: head.y + local.x * sH + local.y * cH
+                        )
+                        if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                    }
+                } else if !mark.clipToBib {
+                    for i in 0..<pts.count {
+                        let local = pts[i]
+                        let depth = depths[i]
+                        let x1 = local.x * cy + depth * syYaw
+                        let z1 = -local.x * syYaw + depth * cy
+                        let y2 = local.y * cp + z1 * sp
+                        let p = CGPoint(
+                            x: head.x + x1 * cH - y2 * sH,
+                            y: head.y + x1 * sH + y2 * cH
+                        )
+                        if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                    }
+                } else {
+                    let whiteSurface = (mark.rgb == 0xF2EEE4)
+                    for i in 0..<pts.count {
+                        let point = pts[i]
+                        var lx = point.x
+                        var ly = point.y
+                        let lowerRim = min(1, max(0, (point.y - 20) / 6))
+                        lx *= 1 - 0.5 * lowerRim * (1 - coverage)
+                        if point.y > 20 { ly = 20 + (point.y - 20) * (0.75 + 0.25 * coverage) }
+                        let depth: CGFloat
+                        if coat == .orangeWhite {
+                            let radius = max(0, 1 - (lx / 46) * (lx / 46) - (ly / 40) * (ly / 40))
+                            let surface = whiteSurface ? radius * radius * (3 - 2 * radius) : sqrt(radius)
+                            depth = 29.6 * surface
+                        } else {
+                            depth = 27.5
+                        }
+                        let x1 = lx * cy + depth * syYaw
+                        let z1 = -lx * syYaw + depth * cy
+                        let y2 = ly * cp + z1 * sp
+                        let p = CGPoint(
+                            x: head.x + x1 * cH - y2 * sH,
+                            y: head.y + x1 * sH + y2 * cH
+                        )
+                        if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                    }
                 }
-                if mark.clipToBib {
-                    let lowerRim = min(1, max(0, (point.y - 20) / 6))
-                    local.x *= 1 - 0.5 * lowerRim * (1 - coverage)
-                    if point.y > 20 { local.y = 20 + (point.y - 20) * (0.75 + 0.25 * coverage) }
+            } else {
+                for i in 0..<pts.count {
+                    let point = pts[i]
+                    let ly = point.y * torsoYScale
+                    let p = CGPoint(
+                        x: seatX + point.x * sxBodyC - ly * syBodyS,
+                        y: seatY + point.x * sxBodyS + ly * syBodyC
+                    )
+                    if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
                 }
-                let p = coatMarkPoint(local, headSurface: mark.head, skull: mark.skull, coat: coat, seatX: seatX, seatY: seatY, head: head, physics: physics, whiteSurface: mark.rgb == 0xF2EEE4)
-                if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
             }
             if mark.width == 0 { path.closeSubpath() }
             return path
         }
-        let bib = marks.first { $0.head && !$0.skull && $0.rgb == 0xF2EEE4 && $0.points.contains { abs($0.x) > 46 } }
-        for mark in marks {
-            // No extra white coverage in the front view or while looking up.
+
+        var cachedBibPath: CGMutablePath? = nil
+        for pm in pattern.marks {
+            let mark = pm.mark
             if mark.clipToBib && coverage == 0 { continue }
             let sleepTorsoFade: CGFloat
             if mark.head {
                 sleepTorsoFade = 1.0
             } else {
-                let minY = mark.points.map(\.y).min() ?? 0
-                sleepTorsoFade = minY < -20
+                sleepTorsoFade = pm.minY < -20
                     ? max(0.0, 1.0 - max(0.0, (sleepCurl - 0.12) / 0.45))
                     : max(0.25, 1.0 - sleepCurl * 0.55)
             }
             if sleepTorsoFade <= 0.01 { continue }
             ctx.saveGState()
-            if mark.clipToBib, let bib = bib { ctx.addPath(markPath(bib)); ctx.clip() }
-            let path = markPath(mark)
+            if mark.clipToBib, let bibIdx = pattern.bibIndex {
+                if cachedBibPath == nil {
+                    cachedBibPath = buildMarkPath(pattern.marks[bibIdx])
+                }
+                if let bibPath = cachedBibPath {
+                    ctx.addPath(bibPath)
+                    ctx.clip()
+                }
+            }
+            let path = buildMarkPath(pm)
             let color = RGBA.hex(mark.rgb, mark.alpha * sleepTorsoFade)
             if mark.width == 0 {
                 path.closeSubpath(); color.setFill(in: ctx); ctx.addPath(path); ctx.fillPath()
@@ -2786,6 +3153,31 @@ enum CatRenderer {
         let yawRad = yaw * 0.50              // ~±28.5° authentic head turn
         let pitchRad = pitch * 0.36          // ~±20.5° authentic head nod
 
+        let isSnackMunch = (physics.isSoloPlaying && physics.soloPlayKind == .snackMunch)
+        let snackPuff = max(0, min(1, physics.snackCheekPuff))
+        let munchMouthActive = isSnackMunch && physics.yawnAmount < 0.15
+
+        // Soft rosy cheek blush ovals on puffed cheeks during Milkee's .snackMunch!
+        if snackPuff > 0.04 {
+            let blushAlpha = min(1.0, snackPuff * 1.35)
+            for sign: CGFloat in [-1, 1] {
+                let bPt = projectHead3D(x: sign * (27.5 + snackPuff * 1.8), y: 8.6, z: 25.2, yawRad: yawRad, pitchRad: pitchRad).pt
+                ctx.saveGState()
+                ctx.translateBy(x: bPt.x, y: bPt.y)
+                RGBA.hex(0xFF9EB5, 0.44 * blushAlpha).setFill(in: ctx)
+                ctx.fillEllipse(in: CGRect(x: -7.6, y: -4.2, width: 15.2, height: 8.4))
+                RGBA.hex(0xFF7597, 0.42 * blushAlpha).setStroke(in: ctx)
+                ctx.setLineWidth(1.05)
+                ctx.setLineCap(.round)
+                for dx: CGFloat in [-2.2, 1.8] {
+                    ctx.move(to: CGPoint(x: dx - 1.1, y: 1.8))
+                    ctx.addLine(to: CGPoint(x: dx + 1.1, y: -1.8))
+                }
+                ctx.strokePath()
+                ctx.restoreGState()
+            }
+        }
+
         // 1. 3D-Projected Eyes with authentic spherical foreshortening & parallax!
         drawEye3D(in: ctx, isLeft: true, yawRad: yawRad, pitchRad: pitchRad, physics: physics, eyeTheme: eyeTheme, coat: coat)
         drawEye3D(in: ctx, isLeft: false, yawRad: yawRad, pitchRad: pitchRad, physics: physics, eyeTheme: eyeTheme, coat: coat)
@@ -2807,8 +3199,8 @@ enum CatRenderer {
             ctx.setFillColor(red: 0.14, green: 0.09, blue: 0.08, alpha: 0.95)
             ctx.addPath(nPath)
             ctx.fillPath()
-            // Delicate light-mocha `ω` kitty mouth (hidden while mouth is open yawning)
-            if physics.yawnAmount < 0.15 {
+            // Delicate light-mocha `ω` kitty mouth (hidden while mouth is open yawning or munching)
+            if physics.yawnAmount < 0.15 && !munchMouthActive {
                 ctx.setStrokeColor(red: 0.78, green: 0.66, blue: 0.56, alpha: 0.55)
                 ctx.setLineWidth(1.05)
                 ctx.setLineCap(.round)
@@ -2820,7 +3212,19 @@ enum CatRenderer {
             ctx.restoreGState()
         }
 
-        if patterned(coat) { drawPatternedMuzzle(in: ctx, yawRad: yawRad, pitchRad: pitchRad, coat: coat, yawn: physics.yawnAmount) }
+        if patterned(coat) {
+            drawPatternedMuzzle(
+                in: ctx,
+                yawRad: yawRad,
+                pitchRad: pitchRad,
+                coat: coat,
+                yawn: physics.yawnAmount,
+                suppressClosedMouth: munchMouthActive
+            )
+        }
+        if munchMouthActive {
+            drawSnackMunchMouth(in: ctx, yawRad: yawRad, pitchRad: pitchRad, physics: physics, coat: coat)
+        }
         if physics.yawnAmount > 0.03 {
             drawYawnMouth(in: ctx, yawRad: yawRad, pitchRad: pitchRad, yawn: physics.yawnAmount, coat: coat)
         }
@@ -2967,88 +3371,105 @@ enum CatRenderer {
 
     // Small opaque nose and soft mouth on the existing white muzzle, below whiskers.
     // All control points share the head's yaw/pitch projection; the caller applies roll.
-    private static func drawPatternedMuzzle(in ctx: CGContext, yawRad: CGFloat, pitchRad: CGFloat, coat: CatCoatTheme, yawn: CGFloat) {
-        let p = patternedMuzzleLocal.map { projectHead3D(x: $0.x, y: $0.y, z: 30, yawRad: yawRad, pitchRad: pitchRad).pt }
-        ctx.saveGState()
-        let nose = CGMutablePath()
-        nose.move(to: p[0])
-        nose.addCurve(to: p[3], control1: p[1], control2: p[2])
-        nose.addCurve(to: p[6], control1: p[4], control2: p[5])
-        nose.addCurve(to: p[9], control1: p[7], control2: p[8])
-        nose.closeSubpath()
-        if coat == .silverWuhua {
-            // Wuhua's sweet coral-peach pink nose + distinct dark charcoal nostril wings (photo 1, 2, 4, 5!)
-            RGBA.hex(0xE48B86).setFill(in: ctx)
-            ctx.addPath(nose); ctx.fillPath()
-            RGBA.hex(0x2B2827, 0.86).setStroke(in: ctx)
-            ctx.setLineWidth(0.95); ctx.addPath(nose); ctx.strokePath()
-            // Prominent dark nostril wing curves on left & right lower edges
-            ctx.setLineWidth(1.35); ctx.setLineCap(.round)
-            let nWingL = projectHead3D(x: -3.6, y: 9.8, z: 29.8, yawRad: yawRad, pitchRad: pitchRad).pt
-            let nWingR = projectHead3D(x:  3.6, y: 9.8, z: 29.8, yawRad: yawRad, pitchRad: pitchRad).pt
-            ctx.move(to: nWingL); ctx.addLine(to: p[8])
-            ctx.move(to: nWingR); ctx.addLine(to: p[4])
-            ctx.strokePath()
-            // Subtle whisker-pad follicle dots on plump white peanut cheeks (photo 1, 3, 4, 5!)
-            RGBA.hex(0x8E8B87, 0.36).setFill(in: ctx)
-            for sign: CGFloat in [-1, 1] {
-                for (dx, dy): (CGFloat, CGFloat) in [(8.5, 11.8), (12.2, 12.6), (10.2, 14.8)] {
-                    let wp = projectHead3D(x: sign * dx, y: dy, z: 28.6, yawRad: yawRad, pitchRad: pitchRad).pt
-                    ctx.fillEllipse(in: CGRect(x: wp.x - 0.85, y: wp.y - 0.75, width: 1.7, height: 1.5))
+    private static func drawPatternedMuzzle(
+        in ctx: CGContext,
+        yawRad: CGFloat,
+        pitchRad: CGFloat,
+        coat: CatCoatTheme,
+        yawn: CGFloat,
+        suppressClosedMouth: Bool = false
+    ) {
+        let cy = cos(yawRad), sy = sin(yawRad)
+        let cp = cos(pitchRad), sp = sin(pitchRad)
+        withUnsafeTemporaryAllocation(of: CGPoint.self, capacity: 18) { p in
+            for i in 0..<18 {
+                let lp = patternedMuzzleLocal[i]
+                let x1 = lp.x * cy + 30.0 * sy
+                let z1 = -lp.x * sy + 30.0 * cy
+                let y2 = lp.y * cp + z1 * sp
+                p[i] = CGPoint(x: x1, y: y2)
+            }
+            ctx.saveGState()
+            let nose = CGMutablePath()
+            nose.move(to: p[0])
+            nose.addCurve(to: p[3], control1: p[1], control2: p[2])
+            nose.addCurve(to: p[6], control1: p[4], control2: p[5])
+            nose.addCurve(to: p[9], control1: p[7], control2: p[8])
+            nose.closeSubpath()
+            if coat == .silverWuhua {
+                // Wuhua's sweet coral-peach pink nose + distinct dark charcoal nostril wings (photo 1, 2, 4, 5!)
+                RGBA.hex(0xE48B86).setFill(in: ctx)
+                ctx.addPath(nose); ctx.fillPath()
+                RGBA.hex(0x2B2827, 0.86).setStroke(in: ctx)
+                ctx.setLineWidth(0.95); ctx.addPath(nose); ctx.strokePath()
+                // Prominent dark nostril wing curves on left & right lower edges
+                ctx.setLineWidth(1.35); ctx.setLineCap(.round)
+                let nWingL = projectHead3D(x: -3.6, y: 9.8, z: 29.8, yawRad: yawRad, pitchRad: pitchRad).pt
+                let nWingR = projectHead3D(x:  3.6, y: 9.8, z: 29.8, yawRad: yawRad, pitchRad: pitchRad).pt
+                ctx.move(to: nWingL); ctx.addLine(to: p[8])
+                ctx.move(to: nWingR); ctx.addLine(to: p[4])
+                ctx.strokePath()
+                // Subtle whisker-pad follicle dots on plump white peanut cheeks (photo 1, 3, 4, 5!)
+                RGBA.hex(0x8E8B87, 0.36).setFill(in: ctx)
+                for sign: CGFloat in [-1, 1] {
+                    for (dx, dy): (CGFloat, CGFloat) in [(8.5, 11.8), (12.2, 12.6), (10.2, 14.8)] {
+                        let wp = projectHead3D(x: sign * dx, y: dy, z: 28.6, yawRad: yawRad, pitchRad: pitchRad).pt
+                        ctx.fillEllipse(in: CGRect(x: wp.x - 0.85, y: wp.y - 0.75, width: 1.7, height: 1.5))
+                    }
+                }
+            } else if coat == .silverShaded {
+                // Classic British Silver Shaded terracotta-rose nose with crisp dark charcoal nose liner!
+                RGBA.hex(0xCE7272).setFill(in: ctx)
+                ctx.addPath(nose); ctx.fillPath()
+                RGBA.hex(0x36393E, 0.85).setStroke(in: ctx)
+                ctx.setLineWidth(0.95); ctx.addPath(nose); ctx.strokePath()
+            } else if coat == .tabbyMittens {
+                // Dragon Li warm brick-terracotta nose with dark tabby nose rim!
+                RGBA.hex(0x885245).setFill(in: ctx)
+                ctx.addPath(nose); ctx.fillPath()
+                RGBA.hex(0x201E1C, 0.88).setStroke(in: ctx)
+                ctx.setLineWidth(0.95); ctx.addPath(nose); ctx.strokePath()
+            } else {
+                RGBA.hex(0xD98F9B).setFill(in: ctx)
+                ctx.addPath(nose); ctx.fillPath()
+            }
+            if yawn < 0.15 && !suppressClosedMouth {
+                if coat == .silverWuhua {
+                    // Wuhua's sweet plump peanut-cheek 'ω' curves + tiny dark parted center lip cleft (photos 1, 2, 3, 5 — sweet & curious, never frowning!)
+                    let lipCenter = projectHead3D(x: 0, y: 14.8, z: 29.9, yawRad: yawRad, pitchRad: pitchRad).pt
+                    let cleftL = projectHead3D(x: -2.4, y: 16.8, z: 29.5, yawRad: yawRad, pitchRad: pitchRad).pt
+                    let cleftR = projectHead3D(x:  2.4, y: 16.8, z: 29.5, yawRad: yawRad, pitchRad: pitchRad).pt
+                    let lowerPeek = projectHead3D(x: 0, y: 17.2, z: 29.4, yawRad: yawRad, pitchRad: pitchRad).pt
+
+                    // Tiny parted dark-rose center mouth triangle under philtrum
+                    let cleft = CGMutablePath()
+                    cleft.move(to: lipCenter)
+                    cleft.addLine(to: cleftR)
+                    cleft.addQuadCurve(to: cleftL, control: lowerPeek)
+                    cleft.closeSubpath()
+                    RGBA.hex(0x4A3638, 0.78).setFill(in: ctx)
+                    ctx.addPath(cleft); ctx.fillPath()
+
+                    // Soft rounded peanut-pad 'ω' smile curves sweeping gently outward & up!
+                    RGBA.hex(0x464240, 0.76).setStroke(in: ctx)
+                    ctx.setLineWidth(1.20); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+                    ctx.move(to: p[17]); ctx.addLine(to: lipCenter)
+                    ctx.move(to: p[10]); ctx.addCurve(to: lipCenter, control1: p[11], control2: p[12])
+                    ctx.addCurve(to: p[16], control1: p[14], control2: p[15])
+                    ctx.strokePath()
+                } else {
+                    let mouthCol: RGBA = (coat == .tabbyMittens)
+                        ? RGBA.hex(0x3D3732, 0.78)
+                        : (coat == .silverShaded ? RGBA.hex(0x6D7278, 0.76) : RGBA.hex(0x8B8C86, 0.78))
+                    mouthCol.setStroke(in: ctx)
+                    ctx.setLineWidth(1.15); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+                    ctx.move(to: p[17]); ctx.addLine(to: p[13])
+                    ctx.move(to: p[10]); ctx.addCurve(to: p[13], control1: p[11], control2: p[12])
+                    ctx.addCurve(to: p[16], control1: p[14], control2: p[15]); ctx.strokePath()
                 }
             }
-        } else if coat == .silverShaded {
-            // Classic British Silver Shaded terracotta-rose nose with crisp dark charcoal nose liner!
-            RGBA.hex(0xCE7272).setFill(in: ctx)
-            ctx.addPath(nose); ctx.fillPath()
-            RGBA.hex(0x36393E, 0.85).setStroke(in: ctx)
-            ctx.setLineWidth(0.95); ctx.addPath(nose); ctx.strokePath()
-        } else if coat == .tabbyMittens {
-            // Dragon Li warm brick-terracotta nose with dark tabby nose rim!
-            RGBA.hex(0x885245).setFill(in: ctx)
-            ctx.addPath(nose); ctx.fillPath()
-            RGBA.hex(0x201E1C, 0.88).setStroke(in: ctx)
-            ctx.setLineWidth(0.95); ctx.addPath(nose); ctx.strokePath()
-        } else {
-            RGBA.hex(0xD98F9B).setFill(in: ctx)
-            ctx.addPath(nose); ctx.fillPath()
+            ctx.restoreGState()
         }
-        if yawn < 0.15 {
-            if coat == .silverWuhua {
-                // Wuhua's sweet plump peanut-cheek 'ω' curves + tiny dark parted center lip cleft (photos 1, 2, 3, 5 — sweet & curious, never frowning!)
-                let lipCenter = projectHead3D(x: 0, y: 14.8, z: 29.9, yawRad: yawRad, pitchRad: pitchRad).pt
-                let cleftL = projectHead3D(x: -2.4, y: 16.8, z: 29.5, yawRad: yawRad, pitchRad: pitchRad).pt
-                let cleftR = projectHead3D(x:  2.4, y: 16.8, z: 29.5, yawRad: yawRad, pitchRad: pitchRad).pt
-                let lowerPeek = projectHead3D(x: 0, y: 17.2, z: 29.4, yawRad: yawRad, pitchRad: pitchRad).pt
-
-                // Tiny parted dark-rose center mouth triangle under philtrum
-                let cleft = CGMutablePath()
-                cleft.move(to: lipCenter)
-                cleft.addLine(to: cleftR)
-                cleft.addQuadCurve(to: cleftL, control: lowerPeek)
-                cleft.closeSubpath()
-                RGBA.hex(0x4A3638, 0.78).setFill(in: ctx)
-                ctx.addPath(cleft); ctx.fillPath()
-
-                // Soft rounded peanut-pad 'ω' smile curves sweeping gently outward & up!
-                RGBA.hex(0x464240, 0.76).setStroke(in: ctx)
-                ctx.setLineWidth(1.20); ctx.setLineCap(.round); ctx.setLineJoin(.round)
-                ctx.move(to: p[17]); ctx.addLine(to: lipCenter)
-                ctx.move(to: p[10]); ctx.addCurve(to: lipCenter, control1: p[11], control2: p[12])
-                ctx.addCurve(to: p[16], control1: p[14], control2: p[15])
-                ctx.strokePath()
-            } else {
-                let mouthCol: RGBA = (coat == .tabbyMittens)
-                    ? RGBA.hex(0x3D3732, 0.78)
-                    : (coat == .silverShaded ? RGBA.hex(0x6D7278, 0.76) : RGBA.hex(0x8B8C86, 0.78))
-                mouthCol.setStroke(in: ctx)
-                ctx.setLineWidth(1.15); ctx.setLineCap(.round); ctx.setLineJoin(.round)
-                ctx.move(to: p[17]); ctx.addLine(to: p[13])
-                ctx.move(to: p[10]); ctx.addCurve(to: p[13], control1: p[11], control2: p[12])
-                ctx.addCurve(to: p[16], control1: p[14], control2: p[15]); ctx.strokePath()
-            }
-        }
-        ctx.restoreGState()
     }
 
     private static func drawEar3D(
@@ -3213,6 +3634,34 @@ enum CatRenderer {
 
         let isDarkEyeArea = (coat == .classicBlack || coat == .siamese || coat == .tabbyMittens)
 
+        // Mode 0b: Milkee .snackMunch happy `> <` & blissful curved foodie eyes during bites!
+        if physics.isSoloPlaying && physics.soloPlayKind == .snackMunch && physics.snackCheekPuff > 0.16 {
+            if isDarkEyeArea {
+                eyeRGBA.setStroke(in: ctx)
+            } else {
+                RGBA.hex(0x2B2928, 0.94).setStroke(in: ctx)
+            }
+            ctx.setLineWidth(2.55)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            let bitePulse = abs(sin(physics.snackMunchPhase))
+            if physics.snackCheekPuff > 0.34 && bitePulse > 0.42 {
+                // Happy `> <` chomping eyes!
+                let outerX = sign * 10.6
+                let innerX = -sign * 6.8
+                ctx.move(to: CGPoint(x: outerX, y: -4.4))
+                ctx.addQuadCurve(to: CGPoint(x: innerX, y: 0.6), control: CGPoint(x: (outerX + innerX) * 0.5, y: -1.6))
+                ctx.addQuadCurve(to: CGPoint(x: outerX, y: 5.2), control: CGPoint(x: (outerX + innerX) * 0.5, y: 2.8))
+            } else {
+                // Blissful upward-curved `⁀ ⁀` crescent foodie eyes!
+                ctx.move(to: CGPoint(x: -11.2, y: 2.2))
+                ctx.addQuadCurve(to: CGPoint(x: 11.2, y: 2.2), control: CGPoint(x: 0, y: -6.4))
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
+            return
+        }
+
         // Mode 1: Happy closed eyes (petting head & Duo snuggle!)
         if physics.isHappyClosedEyes {
             if isDarkEyeArea {
@@ -3316,47 +3765,16 @@ enum CatRenderer {
                 ctx.clip()
             }
 
-        // Luminous iris
-        eyeRGBA.setFill(in: ctx)
-        ctx.fill(eyeRect)
-        if eyeTheme == .siameseBlue, let irisGrad = siameseIrisGradient {
-            ctx.drawLinearGradient(
-                irisGrad,
-                start: CGPoint(x: 0, y: -ry),
-                end: CGPoint(x: 0, y: ry),
-                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-            )
-        } else if eyeTheme == .wuhuaEmerald, let irisGrad = wuhuaIrisGradient {
-            ctx.drawLinearGradient(
-                irisGrad,
-                start: CGPoint(x: 0, y: -ry),
-                end: CGPoint(x: 0, y: ry),
-                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-            )
-            if let limbalGrad = emeraldLimbalGradient {
-                ctx.drawRadialGradient(
-                    limbalGrad,
-                    startCenter: .zero, startRadius: 0,
-                    endCenter: .zero, endRadius: max(rx, ry),
-                    options: [.drawsAfterEndLocation]
-                )
-            }
-        } else if eyeTheme == .emeraldSilver, let irisGrad = emeraldIrisGradient {
-            ctx.drawLinearGradient(
-                irisGrad,
-                start: CGPoint(x: 0, y: -ry),
-                end: CGPoint(x: 0, y: ry),
-                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-            )
-            // Authentic dark outer limbal ring giving deep glass-marble dimensionality!
-            if let limbalGrad = emeraldLimbalGradient {
-                ctx.drawRadialGradient(
-                    limbalGrad,
-                    startCenter: .zero, startRadius: 0,
-                    endCenter: .zero, endRadius: max(rx, ry),
-                    options: [.drawsAfterEndLocation]
-                )
-            }
+        // Luminous iris (blitted from @4x 104x104 BGRA8888 sprite cache!)
+        if let irisSprite = cachedIrisSprite(for: eyeTheme) {
+            ctx.saveGState()
+            ctx.translateBy(x: -rx, y: ry)
+            ctx.scaleBy(x: 1.0, y: -1.0)
+            ctx.draw(irisSprite, in: CGRect(x: 0, y: 0, width: rx * 2.0, height: ry * 2.0))
+            ctx.restoreGState()
+        } else {
+            eyeRGBA.setFill(in: ctx)
+            ctx.fill(eyeRect)
         }
 
         // Pupil morphs smoothly from vertical almond/oval -> HUGE round black boba pupil when hunting!
@@ -3378,21 +3796,25 @@ enum CatRenderer {
             RGBA.hex(0x6D6A49, 0.55).setFill(in: ctx)
             ctx.fillEllipse(in: pupilRect.insetBy(dx: -1.4, dy: -1.2))
         }
-        // Photo-sampled hazel: #DAB257 outside, a narrow #8D9180 ring by the pupil.
-        // Paint inside the existing lid clip and follow the animated pupil position/size.
-        if eyeTheme == .referenceHazel {
-            for i in 0...24 {
-                let t = CGFloat(i) / 24
-                let mix = t * t * (3 - 2 * t)
-                ctx.setFillColor(
-                    red: (218.0 - 77.0 * mix) / 255.0,
-                    green: (178.0 - 33.0 * mix) / 255.0,
-                    blue: (87.0 + 41.0 * mix) / 255.0,
-                    alpha: 1.0
-                )
-                let rim = (1 - t) * 2.2
-                ctx.fillEllipse(in: pupilRect.insetBy(dx: -rim, dy: -rim))
-            }
+        // Photo-sampled hazel: #DAB257 outside, a narrow #8D9180 ring by the pupil (fast pre-cached radial gradient).
+        if eyeTheme == .referenceHazel, let collarGrad = referenceHazelCollarGradient {
+            let inRx = max(0.5, pupilW * 0.5)
+            let inRy = max(0.5, pupilH * 0.5)
+            let outRx = inRx + 2.2
+            let outRy = inRy + 2.2
+            let innerFrac = min(0.95, (inRx / outRx + inRy / outRy) * 0.5)
+            ctx.saveGState()
+            ctx.translateBy(x: px, y: py)
+            ctx.scaleBy(x: outRx, y: outRy)
+            ctx.drawRadialGradient(
+                collarGrad,
+                startCenter: .zero,
+                startRadius: innerFrac,
+                endCenter: .zero,
+                endRadius: 1.0,
+                options: [.drawsBeforeStartLocation]
+            )
+            ctx.restoreGState()
         }
         catBlackRGBA.setFill(in: ctx)
         ctx.fillEllipse(in: pupilRect)
@@ -3819,179 +4241,184 @@ enum CatRenderer {
         coat: CatCoatTheme
     ) {
         let steps = 14
-        var leftEdge: [CGPoint] = []
-        var rightEdge: [CGPoint] = []
-        leftEdge.reserveCapacity(steps + 1)
-        rightEdge.reserveCapacity(steps + 1)
-
-        for i in 0...steps {
-            let t = CGFloat(i) / CGFloat(steps)
-            let p = quadPoint(start, control, end, t: t)
-            let tan = quadTangent(start, control, end, t: t)
-            let len = max(0.001, hypot(tan.x, tan.y))
-            let nx = -tan.y / len
-            let ny = tan.x / len
-            let halfW = (startWidth + (endWidth - startWidth) * t) * 0.5
-            leftEdge.append(CGPoint(x: p.x + nx * halfW, y: p.y + ny * halfW))
-            rightEdge.append(CGPoint(x: p.x - nx * halfW, y: p.y - ny * halfW))
-        }
-
-        let limbPath = CGMutablePath()
-        limbPath.move(to: leftEdge[0])
-        for pt in leftEdge.dropFirst() { limbPath.addLine(to: pt) }
-        for pt in rightEdge.reversed() { limbPath.addLine(to: pt) }
-        let tangent = quadTangent(start, control, end, t: 0)
-        let length = max(0.001, hypot(tangent.x, tangent.y))
-        limbPath.addQuadCurve(to: leftEdge[0], control: CGPoint(
-            x: start.x - tangent.x/length*startWidth*0.5,
-            y: start.y - tangent.y/length*startWidth*0.5))
-        limbPath.closeSubpath()
-
-        let pawR = endWidth * 0.58
-        let pawRect = CGRect(x: end.x - pawR, y: end.y - pawR * 0.85, width: pawR * 2, height: pawR * 1.7)
-
-        ctx.saveGState()
-        if coat == .classicBlack {
-            blackOutlineRGBA.setStroke(in: ctx)
-            ctx.setLineWidth(blackOutlineWidth * 2.0)
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-            let startIdx = 2
-            if leftEdge.count > startIdx + 1 {
-                ctx.move(to: leftEdge[startIdx])
-                for idx in (startIdx + 1)..<leftEdge.count { ctx.addLine(to: leftEdge[idx]) }
-                ctx.strokePath()
+        let count = steps + 1
+        withUnsafeTemporaryAllocation(of: CGPoint.self, capacity: count * 2) { buf in
+            for i in 0...steps {
+                let t = CGFloat(i) / CGFloat(steps)
+                let p = quadPoint(start, control, end, t: t)
+                let tan = quadTangent(start, control, end, t: t)
+                let len = max(0.001, hypot(tan.x, tan.y))
+                let nx = -tan.y / len
+                let ny = tan.x / len
+                let halfW = (startWidth + (endWidth - startWidth) * t) * 0.5
+                buf[i] = CGPoint(x: p.x + nx * halfW, y: p.y + ny * halfW)
+                buf[count + i] = CGPoint(x: p.x - nx * halfW, y: p.y - ny * halfW)
             }
-            if rightEdge.count > startIdx + 1 {
-                ctx.move(to: rightEdge[startIdx])
-                for idx in (startIdx + 1)..<rightEdge.count { ctx.addLine(to: rightEdge[idx]) }
-                ctx.strokePath()
-            }
-            ctx.strokeEllipse(in: pawRect)
-        }
-        if isCustomHomeCat(coat) {
-            // Custom home cats (.silverWuhua, .silverShaded, .tabbyMittens):
-            // Upper arm melts seamlessly from alpha=0 at shoulder into chest fur, keeping stripes & white cuffs crisp below.
-            let customGrad: CGGradient? = (coat == .silverWuhua)
-                ? silverWuhuaLimbGradient
-                : (coat == .silverShaded ? silverShadedLimbGradient : tabbyMittensLimbGradient)
+
+            let limbPath = CGMutablePath()
+            limbPath.move(to: buf[0])
+            for idx in 1..<count { limbPath.addLine(to: buf[idx]) }
+            for idx in stride(from: count - 1, through: 0, by: -1) { limbPath.addLine(to: buf[count + idx]) }
+            let tangent = quadTangent(start, control, end, t: 0)
+            let length = max(0.001, hypot(tangent.x, tangent.y))
+            limbPath.addQuadCurve(to: buf[0], control: CGPoint(
+                x: start.x - tangent.x / length * startWidth * 0.5,
+                y: start.y - tangent.y / length * startWidth * 0.5
+            ))
+            limbPath.closeSubpath()
+
+            let pawR = endWidth * 0.58
+            let pawRect = CGRect(x: end.x - pawR, y: end.y - pawR * 0.85, width: pawR * 2, height: pawR * 1.7)
+
             ctx.saveGState()
-            ctx.addPath(limbPath)
-            ctx.clip()
-            if let grad = customGrad {
-                ctx.drawLinearGradient(grad, start: start, end: end, options: [.drawsAfterEndLocation])
-            }
-            if coat == .tabbyMittens {
-                // Tabby arm stripes along the opaque lower-mid sleeve before the white mitten cuff
-                RGBA.hex(0x191816, 0.86).setStroke(in: ctx)
-                ctx.setLineWidth(3.1)
-                for idx in [5, 8] where idx < leftEdge.count {
-                    ctx.move(to: leftEdge[idx])
-                    ctx.addLine(to: rightEdge[idx])
-                }
-                ctx.strokePath()
-            }
-            ctx.restoreGState()
-
-            let cuff = CGMutablePath()
-            let first = Int(CGFloat(steps) * (coat == .tabbyMittens ? 0.65 : 0.72))
-            cuff.move(to: leftEdge[first])
-            for pt in leftEdge.dropFirst(first + 1) { cuff.addLine(to: pt) }
-            for pt in rightEdge.dropFirst(first).reversed() { cuff.addLine(to: pt) }
-            cuff.closeSubpath()
-            pawRGBA(coat).setFill(in: ctx); ctx.addPath(cuff); ctx.fillPath()
-            ctx.fillEllipse(in: pawRect)
-
-            if coat == .silverWuhua {
-                // Subtle soft silver-grey contour around Wuhua's snow-white arm (starting below shoulder fade) & paw
-                RGBA.hex(0x9EA4AE, 0.55).setStroke(in: ctx)
-                ctx.setLineWidth(1.1)
+            if coat == .classicBlack {
+                blackOutlineRGBA.setStroke(in: ctx)
+                ctx.setLineWidth(blackOutlineWidth * 2.0)
                 ctx.setLineCap(.round)
-                let outerEdge = outlineOnLeftSide ? rightEdge : leftEdge
-                if outerEdge.count > 5 {
-                    ctx.move(to: outerEdge[4])
-                    for idx in 5..<outerEdge.count { ctx.addLine(to: outerEdge[idx]) }
+                ctx.setLineJoin(.round)
+                let startIdx = 2
+                if count > startIdx + 1 {
+                    ctx.move(to: buf[startIdx])
+                    for idx in (startIdx + 1)..<count { ctx.addLine(to: buf[idx]) }
+                    ctx.strokePath()
+                    ctx.move(to: buf[count + startIdx])
+                    for idx in (startIdx + 1)..<count { ctx.addLine(to: buf[count + idx]) }
                     ctx.strokePath()
                 }
                 ctx.strokeEllipse(in: pawRect)
-
-                // Preserve Wuhua's cute mangosteen toe-clefts at all paw positions!
-                RGBA.hex(0x9DA3AC, 0.48).setStroke(in: ctx)
-                ctx.setLineWidth(1.0)
-                ctx.setLineCap(.round)
-                for dx: CGFloat in [-2.3, 2.3] {
-                    ctx.move(to: CGPoint(x: end.x + dx, y: end.y + 0.5))
-                    ctx.addLine(to: CGPoint(x: end.x + dx, y: end.y + 4.5))
-                }
-                ctx.strokePath()
             }
-        } else if coat != .siamese {
-            let useDarkArmSleeve = (coat == .tabbyMittens || coat == .silverShaded || !patterned(coat))
-            (useDarkArmSleeve ? limbRGBA(coat) : pawRGBA(coat)).setFill(in: ctx)
-            ctx.addPath(limbPath)
-            ctx.fillPath()
-            if !patterned(coat) { ctx.fillEllipse(in: pawRect) }
-            if patterned(coat) {
+            if isCustomHomeCat(coat) {
+                // Custom home cats (.silverWuhua, .silverShaded, .tabbyMittens):
+                // Upper arm melts seamlessly from alpha=0 at shoulder into chest fur, keeping stripes & white cuffs crisp below.
+                let customGrad: CGGradient? = (coat == .silverWuhua)
+                    ? silverWuhuaLimbGradient
+                    : (coat == .silverShaded ? silverShadedLimbGradient : tabbyMittensLimbGradient)
+                ctx.saveGState()
+                ctx.addPath(limbPath)
+                ctx.clip()
+                if let grad = customGrad {
+                    ctx.drawLinearGradient(grad, start: start, end: end, options: [.drawsAfterEndLocation])
+                }
+                if coat == .tabbyMittens {
+                    // Tabby arm stripes along the opaque lower-mid sleeve before the white mitten cuff
+                    RGBA.hex(0x191816, 0.86).setStroke(in: ctx)
+                    ctx.setLineWidth(3.1)
+                    for idx in [5, 8] where idx < count {
+                        ctx.move(to: buf[idx])
+                        ctx.addLine(to: buf[count + idx])
+                    }
+                    ctx.strokePath()
+                }
+                ctx.restoreGState()
+
                 let cuff = CGMutablePath()
-                let first = Int(CGFloat(steps) * 0.72)
-                cuff.move(to: leftEdge[first])
-                for pt in leftEdge.dropFirst(first + 1) { cuff.addLine(to: pt) }
-                for pt in rightEdge.dropFirst(first).reversed() { cuff.addLine(to: pt) }
+                let first = Int(CGFloat(steps) * (coat == .tabbyMittens ? 0.65 : 0.72))
+                cuff.move(to: buf[first])
+                for idx in (first + 1)..<count { cuff.addLine(to: buf[idx]) }
+                for idx in stride(from: count - 1, through: first, by: -1) { cuff.addLine(to: buf[count + idx]) }
                 cuff.closeSubpath()
                 pawRGBA(coat).setFill(in: ctx); ctx.addPath(cuff); ctx.fillPath()
                 ctx.fillEllipse(in: pawRect)
-            }
-        } else {
-            // Siamese chocolate-dipped socks gradient along the limb!
-            // Starts transparent at shoulder (0.0) so it melts 100% seamlessly into the creamy chest!
-            ctx.saveGState()
-            ctx.addPath(limbPath)
-            ctx.clip()
-            if let grad = siameseLimbGradient {
-                ctx.drawLinearGradient(grad, start: start, end: end, options: [.drawsAfterEndLocation])
-            }
-            ctx.restoreGState()
 
-            // Solid rich espresso-chocolate rounded paw tip (no winding-rule overlap artifacts!)
-            siamesePointRGBA.setFill(in: ctx)
-            ctx.fillEllipse(in: pawRect)
+                if coat == .silverShaded && end.y < start.y - 6.0 {
+                    // Crisp soft plush contour when Milkee lifts its white mitten paw up over its white chest/chin!
+                    RGBA.hex(0x838A94, 0.58).setStroke(in: ctx)
+                    ctx.setLineWidth(1.1)
+                    ctx.setLineCap(.round)
+                    ctx.strokeEllipse(in: pawRect)
+                }
 
-            // Clean outer edge outline on Siamese arm (fading in below shoulder) so it reads crisply over light backgrounds
-            siameseOutlineRGBA.withAlpha(0.72).setStroke(in: ctx)
-            ctx.setLineWidth(1.25)
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-            let outerEdge = outlineOnLeftSide ? rightEdge : leftEdge
-            if outerEdge.count > 4 {
-                ctx.move(to: outerEdge[3])
-                for idx in 4..<(outerEdge.count - 1) { ctx.addLine(to: outerEdge[idx]) }
+                if coat == .silverWuhua {
+                    // Subtle soft silver-grey contour around Wuhua's snow-white arm (starting below shoulder fade) & paw
+                    RGBA.hex(0x9EA4AE, 0.55).setStroke(in: ctx)
+                    ctx.setLineWidth(1.1)
+                    ctx.setLineCap(.round)
+                    let outerBase = outlineOnLeftSide ? count : 0
+                    if count > 5 {
+                        ctx.move(to: buf[outerBase + 4])
+                        for idx in 5..<count { ctx.addLine(to: buf[outerBase + idx]) }
+                        ctx.strokePath()
+                    }
+                    ctx.strokeEllipse(in: pawRect)
+
+                    // Preserve Wuhua's cute mangosteen toe-clefts at all paw positions!
+                    RGBA.hex(0x9DA3AC, 0.48).setStroke(in: ctx)
+                    ctx.setLineWidth(1.0)
+                    ctx.setLineCap(.round)
+                    for dx: CGFloat in [-2.3, 2.3] {
+                        ctx.move(to: CGPoint(x: end.x + dx, y: end.y + 0.5))
+                        ctx.addLine(to: CGPoint(x: end.x + dx, y: end.y + 4.5))
+                    }
+                    ctx.strokePath()
+                }
+            } else if coat != .siamese {
+                let useDarkArmSleeve = (coat == .tabbyMittens || coat == .silverShaded || !patterned(coat))
+                (useDarkArmSleeve ? limbRGBA(coat) : pawRGBA(coat)).setFill(in: ctx)
+                ctx.addPath(limbPath)
+                ctx.fillPath()
+                if !patterned(coat) { ctx.fillEllipse(in: pawRect) }
+                if patterned(coat) {
+                    let cuff = CGMutablePath()
+                    let first = Int(CGFloat(steps) * 0.72)
+                    cuff.move(to: buf[first])
+                    for idx in (first + 1)..<count { cuff.addLine(to: buf[idx]) }
+                    for idx in stride(from: count - 1, through: first, by: -1) { cuff.addLine(to: buf[count + idx]) }
+                    cuff.closeSubpath()
+                    pawRGBA(coat).setFill(in: ctx); ctx.addPath(cuff); ctx.fillPath()
+                    ctx.fillEllipse(in: pawRect)
+                }
+            } else {
+                // Siamese chocolate-dipped socks gradient along the limb!
+                // Starts transparent at shoulder (0.0) so it melts 100% seamlessly into the creamy chest!
+                ctx.saveGState()
+                ctx.addPath(limbPath)
+                ctx.clip()
+                if let grad = siameseLimbGradient {
+                    ctx.drawLinearGradient(grad, start: start, end: end, options: [.drawsAfterEndLocation])
+                }
+                ctx.restoreGState()
+
+                // Solid rich espresso-chocolate rounded paw tip (no winding-rule overlap artifacts!)
+                siamesePointRGBA.setFill(in: ctx)
+                ctx.fillEllipse(in: pawRect)
+
+                // Clean outer edge outline on Siamese arm (fading in below shoulder) so it reads crisply over light backgrounds
+                siameseOutlineRGBA.withAlpha(0.72).setStroke(in: ctx)
+                ctx.setLineWidth(1.25)
+                ctx.setLineCap(.round)
+                ctx.setLineJoin(.round)
+                let outerBase = outlineOnLeftSide ? count : 0
+                if count > 4 {
+                    ctx.move(to: buf[outerBase + 3])
+                    for idx in 4..<(count - 1) { ctx.addLine(to: buf[outerBase + idx]) }
+                    ctx.strokePath()
+                }
+            }
+
+            // Crisp separation stroke along upper-to-mid arm where it crosses the torso
+            let highlightBase = outlineOnLeftSide ? 0 : count
+            if count > 6 && coat != .classicBlack {
+                let strokeRGBA: RGBA
+                if coat == .siamese {
+                    strokeRGBA = siameseOutlineRGBA.withAlpha(siameseOutlineRGBA.a * outlineAlpha * 0.78)
+                } else {
+                    let base = creaseRGBA(coat)
+                    strokeRGBA = base.withAlpha(base.a * outlineAlpha * 0.9)
+                }
+                strokeRGBA.setStroke(in: ctx)
+                ctx.setLineWidth(1.35)
+                ctx.setLineCap(.round)
+                ctx.setLineJoin(.round)
+                let startIdx = isCustomHomeCat(coat) ? 4 : 2
+                let endIdx = Int(CGFloat(count - 1) * 0.68)
+                ctx.move(to: buf[highlightBase + startIdx])
+                for idx in (startIdx + 1)...endIdx {
+                    ctx.addLine(to: buf[highlightBase + idx])
+                }
                 ctx.strokePath()
             }
+            ctx.restoreGState()
         }
-
-        // Crisp separation stroke along upper-to-mid arm where it crosses the torso
-        let highlightEdge = outlineOnLeftSide ? leftEdge : rightEdge
-        if highlightEdge.count > 6 && coat != .classicBlack {
-            let strokeRGBA: RGBA
-            if coat == .siamese {
-                strokeRGBA = siameseOutlineRGBA.withAlpha(siameseOutlineRGBA.a * outlineAlpha * 0.78)
-            } else {
-                let base = creaseRGBA(coat)
-                strokeRGBA = base.withAlpha(base.a * outlineAlpha * 0.9)
-            }
-            strokeRGBA.setStroke(in: ctx)
-            ctx.setLineWidth(1.35)
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-            let startIdx = isCustomHomeCat(coat) ? 4 : 2
-            let endIdx = Int(CGFloat(highlightEdge.count - 1) * 0.68)
-            ctx.move(to: highlightEdge[startIdx])
-            for idx in (startIdx + 1)...endIdx {
-                ctx.addLine(to: highlightEdge[idx])
-            }
-            ctx.strokePath()
-        }
-        ctx.restoreGState()
     }
 
     // MARK: - Floating Mechanical Keycap Popups
@@ -4065,14 +4492,1026 @@ enum CatRenderer {
         return 1.0
     }
 
-    private static func drawSoloPlayProps(in ctx: CGContext, physics: CatPhysics) {
+    private static func drawSoloPlayProps(
+        in ctx: CGContext,
+        physics: CatPhysics,
+        coat: CatCoatTheme,
+        headCenter: CGPoint
+    ) {
         switch physics.soloPlayKind {
         case .yarnBall:
             drawSoloYarnBall(in: ctx, physics: physics)
         case .butterflyChase:
             drawSoloButterfly(in: ctx, physics: physics)
+        case .snackMunch:
+            drawSoloSnackMunch(in: ctx, physics: physics, coat: coat, headCenter: headCenter)
         default:
             break
+        }
+    }
+
+    // MARK: - Milkee Exclusive 1: .snackMunch (掏出一把猫粮塞嘴里吃)
+
+    private static func drawSnackMunchMouth(
+        in ctx: CGContext,
+        yawRad: CGFloat,
+        pitchRad: CGFloat,
+        physics: CatPhysics,
+        coat: CatCoatTheme
+    ) {
+        let chew = abs(sin(physics.snackMunchPhase))
+        let puff = max(0, min(1, physics.snackCheekPuff))
+
+        let philtrumTop = projectHead3D(x: 0, y: 12.1, z: 30.0, yawRad: yawRad, pitchRad: pitchRad).pt
+        let lipCenter   = projectHead3D(x: 0, y: 14.3 - chew * 0.5, z: 30.1, yawRad: yawRad, pitchRad: pitchRad).pt
+        let lipLeft     = projectHead3D(x: -(6.2 + puff * 1.3), y: 14.2 - chew * 0.7, z: 29.5, yawRad: yawRad, pitchRad: pitchRad).pt
+        let lipRight    = projectHead3D(x:  (6.2 + puff * 1.3), y: 14.2 - chew * 0.7, z: 29.5, yawRad: yawRad, pitchRad: pitchRad).pt
+        let ctrlLeft    = projectHead3D(x: -(3.2 + puff * 0.7), y: 17.6 - chew * 0.4, z: 29.8, yawRad: yawRad, pitchRad: pitchRad).pt
+        let ctrlRight   = projectHead3D(x:  (3.2 + puff * 0.7), y: 17.6 - chew * 0.4, z: 29.8, yawRad: yawRad, pitchRad: pitchRad).pt
+
+        let mouthCenter = projectHead3D(x: 0, y: 15.8 + chew * 1.4, z: 30.0, yawRad: yawRad, pitchRad: pitchRad).pt
+        let rx: CGFloat = 2.8 + chew * 2.9 + puff * 0.7
+        let ry: CGFloat = 0.8 + chew * 3.5
+
+        ctx.saveGState()
+
+        // Animated open `nom-nom` mouth cavity + tiny pink tongue + crunchy kibble bit!
+        if ry > 1.05 {
+            let cavity = CGMutablePath()
+            cavity.move(to: CGPoint(x: mouthCenter.x - rx, y: mouthCenter.y - ry * 0.35))
+            cavity.addQuadCurve(
+                to: CGPoint(x: mouthCenter.x + rx, y: mouthCenter.y - ry * 0.35),
+                control: CGPoint(x: mouthCenter.x, y: mouthCenter.y - ry * 0.92)
+            )
+            cavity.addCurve(
+                to: CGPoint(x: mouthCenter.x - rx, y: mouthCenter.y - ry * 0.35),
+                control1: CGPoint(x: mouthCenter.x + rx * 0.92, y: mouthCenter.y + ry * 1.35),
+                control2: CGPoint(x: mouthCenter.x - rx * 0.92, y: mouthCenter.y + ry * 1.35)
+            )
+            cavity.closeSubpath()
+
+            RGBA.hex(0x882332, 0.96).setFill(in: ctx)
+            ctx.addPath(cavity)
+            ctx.fillPath()
+
+            ctx.saveGState()
+            ctx.addPath(cavity)
+            ctx.clip()
+
+            // Tiny sweet pink tongue bobbing inside
+            RGBA.hex(0xFF8DA3, 0.95).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(
+                x: mouthCenter.x - rx * 0.68,
+                y: mouthCenter.y + ry * 0.05,
+                width: rx * 1.36,
+                height: ry * 1.15
+            ))
+
+            // Tiny crunchy golden kibble morsel peeking mid-bite!
+            if chew > 0.44 {
+                RGBA.hex(0xC68642, 0.95).setFill(in: ctx)
+                ctx.fillEllipse(in: CGRect(
+                    x: mouthCenter.x + 0.4,
+                    y: mouthCenter.y - ry * 0.42,
+                    width: 2.8,
+                    height: 2.2
+                ))
+            }
+            ctx.restoreGState()
+
+            RGBA.hex(0x521C25, 0.78).setStroke(in: ctx)
+            ctx.setLineWidth(0.85)
+            ctx.addPath(cavity)
+            ctx.strokePath()
+        }
+
+        // Cute bouncy `ω` upper peanut-cheek smile curves above the chomping jaw
+        let lipCol: RGBA = (coat == .classicBlack)
+            ? RGBA(0.80, 0.82, 0.85, 0.72)
+            : (coat == .tabbyMittens ? RGBA.hex(0x3D3732, 0.84) : RGBA.hex(0x56595F, 0.84))
+        lipCol.setStroke(in: ctx)
+        ctx.setLineWidth(1.22)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.move(to: philtrumTop)
+        ctx.addLine(to: lipCenter)
+        ctx.move(to: lipLeft)
+        ctx.addQuadCurve(to: lipCenter, control: ctrlLeft)
+        ctx.addQuadCurve(to: lipRight, control: ctrlRight)
+        ctx.strokePath()
+
+        ctx.restoreGState()
+    }
+
+    private static func drawKibblePiece(
+        in ctx: CGContext,
+        center: CGPoint,
+        size: CGFloat,
+        rotation: CGFloat,
+        kind: Int
+    ) {
+        ctx.saveGState()
+        ctx.translateBy(x: center.x, y: center.y)
+        ctx.rotate(by: rotation)
+
+        let outline = RGBA.hex(0x744519, 0.88)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+
+        if kind == 0 {
+            // Cute mini golden fish-cracker (小鱼干饼干)!
+            let fish = CGMutablePath()
+            fish.move(to: CGPoint(x: -size * 1.15, y: 0))
+            fish.addQuadCurve(to: CGPoint(x: size * 0.55, y: -size * 0.62), control: CGPoint(x: -size * 0.35, y: -size * 0.88))
+            fish.addLine(to: CGPoint(x: size * 1.22, y: -size * 0.68))
+            fish.addLine(to: CGPoint(x: size * 0.88, y: 0))
+            fish.addLine(to: CGPoint(x: size * 1.22, y: size * 0.68))
+            fish.addLine(to: CGPoint(x: size * 0.55, y: size * 0.62))
+            fish.addQuadCurve(to: CGPoint(x: -size * 1.15, y: 0), control: CGPoint(x: -size * 0.35, y: size * 0.88))
+            fish.closeSubpath()
+
+            RGBA.hex(0xD38E43).setFill(in: ctx)
+            ctx.addPath(fish)
+            ctx.fillPath()
+
+            outline.setStroke(in: ctx)
+            ctx.setLineWidth(0.82)
+            ctx.addPath(fish)
+            ctx.strokePath()
+
+            RGBA.hex(0xF6C683, 0.72).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -size * 0.55, y: -size * 0.32, width: size * 0.65, height: size * 0.30))
+        } else if kind == 1 {
+            // Crunchy 4-lobed star/clover kibble pellet
+            let star = CGMutablePath()
+            for k in 0..<8 {
+                let rad = (k % 2 == 0) ? size * 0.96 : size * 0.56
+                let ang = CGFloat(k) * (.pi * 0.25)
+                let pt = CGPoint(x: cos(ang) * rad, y: sin(ang) * rad)
+                if k == 0 { star.move(to: pt) } else { star.addLine(to: pt) }
+            }
+            star.closeSubpath()
+
+            RGBA.hex(0xC68642).setFill(in: ctx)
+            ctx.addPath(star)
+            ctx.fillPath()
+
+            outline.setStroke(in: ctx)
+            ctx.setLineWidth(0.80)
+            ctx.addPath(star)
+            ctx.strokePath()
+
+            RGBA.hex(0xE8AF6B, 0.65).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -size * 0.35, y: -size * 0.38, width: size * 0.52, height: size * 0.42))
+        } else {
+            // Plump roasted round/oval kibble pellet (#A86B2D / #C68642)
+            let rect = CGRect(x: -size * 0.92, y: -size * 0.76, width: size * 1.84, height: size * 1.52)
+            RGBA.hex(kind % 2 == 0 ? 0xA86B2D : 0xBF7E3A).setFill(in: ctx)
+            ctx.fillEllipse(in: rect)
+
+            outline.setStroke(in: ctx)
+            ctx.setLineWidth(0.80)
+            ctx.strokeEllipse(in: rect)
+
+            RGBA.hex(0xE6AD6C, 0.62).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -size * 0.45, y: -size * 0.42, width: size * 0.68, height: size * 0.40))
+        }
+
+        ctx.restoreGState()
+    }
+
+    private static func drawSnackMunchBowl(in ctx: CGContext, physics: CatPhysics) {
+        let alpha = soloPropAlpha(progress: physics.soloPlayProgress, fadeIn: 0.08, fadeOut: 0.12)
+        guard alpha > 0.01 else { return }
+
+        let pawPt = physics.rightPaw.point
+        let dipProximity = max(0, 1.0 - hypot(pawPt.x - 210.0, pawPt.y - 236.0) / 22.0)
+        let jiggleRot = sin(physics.snackMunchPhase * 1.4) * 0.06 * dipProximity
+        let popScale = 0.86 + 0.14 * alpha
+        let cx: CGFloat = 223.5
+        let cy: CGFloat = 241.5 + dipProximity * 1.1
+
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+
+        // Soft desk shadow under snack pouch/bowl
+        RGBA(0.05, 0.04, 0.06, 0.20).setFill(in: ctx)
+        ctx.fillEllipse(in: CGRect(x: cx - 16.5 * popScale, y: cy + 5.2, width: 33.0 * popScale, height: 7.4 * popScale))
+
+        ctx.translateBy(x: cx, y: cy)
+        ctx.scaleBy(x: popScale, y: popScale)
+        ctx.rotate(by: 0.08 + jiggleRot)
+
+        // Back inner rim of pastel sakura-cream cat-food bowl
+        RGBA.hex(0xD98B9E).setFill(in: ctx)
+        ctx.fillEllipse(in: CGRect(x: -13.5, y: -6.8, width: 27.0, height: 8.4))
+
+        // Heaped mound of crunchy golden kibble & fish-crackers inside bowl!
+        let moundOffsets: [(CGFloat, CGFloat, CGFloat, CGFloat, Int)] = [
+            (-7.2, -3.6, 2.8, -0.3, 2),
+            (-2.4, -5.2, 3.0,  0.4, 1),
+            ( 3.2, -4.8, 3.1, -0.2, 0),
+            ( 7.6, -3.2, 2.7,  0.6, 3),
+            (-4.6, -1.8, 2.9,  0.2, 0),
+            ( 0.8, -2.0, 2.9, -0.5, 2),
+            ( 5.4, -1.6, 2.7,  0.1, 1)
+        ]
+        for (ox, oy, sz, rot, kind) in moundOffsets {
+            drawKibblePiece(in: ctx, center: CGPoint(x: ox, y: oy), size: sz, rotation: rot, kind: kind)
+        }
+
+        // Cute flared ceramic pastel treat bowl front body
+        let bowl = CGMutablePath()
+        bowl.move(to: CGPoint(x: -13.8, y: -2.4))
+        bowl.addQuadCurve(to: CGPoint(x: 13.8, y: -2.4), control: CGPoint(x: 0, y: 1.6))
+        bowl.addLine(to: CGPoint(x: 15.6, y: 7.6))
+        bowl.addQuadCurve(to: CGPoint(x: -15.6, y: 7.6), control: CGPoint(x: 0, y: 11.4))
+        bowl.closeSubpath()
+
+        RGBA.hex(0xFFE6EE).setFill(in: ctx)
+        ctx.addPath(bowl)
+        ctx.fillPath()
+
+        // Pastel rose upper lip band
+        let rim = CGMutablePath()
+        rim.move(to: CGPoint(x: -14.2, y: -2.5))
+        rim.addQuadCurve(to: CGPoint(x: 14.2, y: -2.5), control: CGPoint(x: 0, y: 1.5))
+        RGBA.hex(0xF4A6B8).setStroke(in: ctx)
+        ctx.setLineWidth(2.2)
+        ctx.setLineCap(.round)
+        ctx.addPath(rim)
+        ctx.strokePath()
+
+        RGBA.hex(0xBA7286, 0.82).setStroke(in: ctx)
+        ctx.setLineWidth(1.0)
+        ctx.addPath(bowl)
+        ctx.strokePath()
+
+        // Tiny cute pink fish emblem on front of the bowl
+        RGBA.hex(0xF28CA4, 0.90).setFill(in: ctx)
+        ctx.fillEllipse(in: CGRect(x: -3.2, y: 2.6, width: 5.2, height: 3.1))
+        let tail = CGMutablePath()
+        tail.move(to: CGPoint(x: 1.6, y: 4.15))
+        tail.addLine(to: CGPoint(x: 4.0, y: 2.5))
+        tail.addLine(to: CGPoint(x: 4.0, y: 5.8))
+        tail.closeSubpath()
+        ctx.addPath(tail)
+        ctx.fillPath()
+
+        ctx.restoreGState()
+    }
+
+    private static func drawSoloSnackMunch(
+        in ctx: CGContext,
+        physics: CatPhysics,
+        coat: CatCoatTheme,
+        headCenter: CGPoint
+    ) {
+        let alpha = soloPropAlpha(progress: physics.soloPlayProgress, fadeIn: 0.07, fadeOut: 0.12)
+        guard alpha > 0.01 else { return }
+
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+
+        // 1. Handful of 5–6 crunchy golden kibble pellets & fish-crackers held right on Milkee's scooping rightPaw!
+        let pawPt = physics.rightPaw.point
+        let remainingFrac = max(0, min(1, (0.94 - physics.soloPlayProgress) / 0.20))
+        if remainingFrac > 0.05 {
+            let wobbleX = sin(physics.snackMunchPhase * 1.5) * 0.7
+            let wobbleY = cos(physics.snackMunchPhase * 1.5) * 0.6
+            // Keep kibble cluster slightly lower-outer on the palm when near mouth so the nom-nom mouth & pink tongue stay visible!
+            let nearMouth = max(0, min(1, (182.0 - pawPt.y) / 26.0))
+            let holdCenter = CGPoint(
+                x: pawPt.x - 1.2 + nearMouth * 3.2 + wobbleX,
+                y: pawPt.y - 2.4 + nearMouth * 4.2 + wobbleY
+            )
+
+            ctx.saveGState()
+            ctx.setAlpha(alpha * min(1.0, remainingFrac * 1.25))
+
+            let kibbleCluster: [(CGFloat, CGFloat, CGFloat, CGFloat, Int)] = [
+                (-4.8, -2.6, 3.5, -0.38, 0), // Mini golden fish-cracker
+                ( 3.0, -3.8, 3.2,  0.25, 2), // Roasted round kibble
+                (-0.6, -5.8, 3.3,  0.52, 1), // Star/clover kibble
+                ( 5.2,  0.3, 3.4,  0.44, 0), // Second fish-cracker
+                (-5.2,  1.3, 3.0, -0.20, 3), // Plump oval kibble
+                ( 0.5,  0.6, 3.2,  0.12, 1)  // Center crunchy star kibble
+            ]
+            let visibleCount = max(2, Int(ceil(CGFloat(kibbleCluster.count) * remainingFrac)))
+            for idx in 0..<visibleCount {
+                let item = kibbleCluster[idx]
+                drawKibblePiece(
+                    in: ctx,
+                    center: CGPoint(x: holdCenter.x + item.0, y: holdCenter.y + item.1),
+                    size: item.2,
+                    rotation: item.3 + sin(physics.snackMunchPhase * 0.5 + CGFloat(idx)) * 0.12,
+                    kind: item.4
+                )
+            }
+
+            // Cute snow-white mitten paw fingers cupping the bottom of the kibble handful!
+            let pawCol = pawRGBA(coat)
+            let rimCol = (coat == .classicBlack) ? blackOutlineRGBA.withAlpha(0.75) : RGBA.hex(0x888F98, 0.58)
+            for (dx, dy, rxT, ryT): (CGFloat, CGFloat, CGFloat, CGFloat) in [
+                (-4.2, 3.4, 2.9, 2.3),
+                ( 0.0, 4.1, 3.1, 2.4),
+                ( 4.2, 3.3, 2.9, 2.3)
+            ] {
+                let toeRect = CGRect(x: holdCenter.x + dx - rxT, y: holdCenter.y + dy - ryT, width: rxT * 2, height: ryT * 2)
+                pawCol.setFill(in: ctx)
+                ctx.fillEllipse(in: toeRect)
+                rimCol.setStroke(in: ctx)
+                ctx.setLineWidth(0.85)
+                ctx.strokeEllipse(in: toeRect)
+            }
+
+            ctx.restoreGState()
+        }
+
+        // 2. 4 tiny golden kibble crumbs bouncing playfully off Milkee's chin/whiskers synchronized with snackMunchPhase!
+        if physics.snackCheekPuff > 0.14 {
+            let crumbFade = min(1.0, (physics.snackCheekPuff - 0.14) / 0.25)
+            let chinOrigin = CGPoint(
+                x: headCenter.x + physics.headYaw.value * 4.0,
+                y: headCenter.y + 16.2 + physics.headPitch.value * 2.5
+            )
+            let baseCycle = physics.snackMunchPhase / (.pi * 1.15)
+            for i in 0..<4 {
+                let rawU = (baseCycle + CGFloat(i) * 0.25).truncatingRemainder(dividingBy: 1.0)
+                let u = rawU < 0 ? rawU + 1.0 : rawU
+                let cAlpha = sin(u * .pi) * crumbFade
+                guard cAlpha > 0.04 else { continue }
+
+                let sign: CGFloat = (i % 2 == 0) ? -1.0 : 1.0
+                let spread: CGFloat = (i < 2) ? 1.0 : 0.72
+                let cx = chinOrigin.x + sign * (5.5 + u * 22.0 * spread)
+                let cy = chinOrigin.y - u * (9.5 * spread) + u * u * 27.0
+                let r: CGFloat = (1.9 - u * 0.45) * ((i % 2 == 0) ? 1.05 : 0.90)
+
+                ctx.saveGState()
+                ctx.setAlpha(alpha * cAlpha)
+                ctx.translateBy(x: cx, y: cy)
+                ctx.rotate(by: u * 5.2 * sign + CGFloat(i))
+
+                let cRect = CGRect(x: -r, y: -r * 0.82, width: r * 2.0, height: r * 1.64)
+                (i % 2 == 0 ? RGBA.hex(0xC68642) : RGBA.hex(0xE0A25B)).setFill(in: ctx)
+                ctx.fillEllipse(in: cRect)
+                RGBA.hex(0x744519, 0.80).setStroke(in: ctx)
+                ctx.setLineWidth(0.65)
+                ctx.strokeEllipse(in: cRect)
+                ctx.restoreGState()
+            }
+        }
+
+        ctx.restoreGState()
+    }
+
+    // MARK: - Milkee Exclusive 2: .bellyUpCute (肚皮朝上对着我卖萌)
+
+    private static func drawBellyUpBuddy(
+        in ctx: CGContext,
+        seatX: CGFloat,
+        physics: CatPhysics,
+        coat: CatCoatTheme,
+        eyeTheme: EyeColorTheme,
+        blend: CGFloat
+    ) {
+        let b = max(0, min(1, blend))
+        let fadeAlpha: CGFloat = b < 0.25 ? {
+            let u = max(0, (b - 0.02) / 0.23)
+            return u * u * (3.0 - 2.0 * u)
+        }() : 1.0
+        guard fadeAlpha > 0.01 else { return }
+
+        let bs = b * b * (3.0 - 2.0 * b)
+        let t = physics.time
+        let breathScale = 1.0 + sin(t * 2.6) * 0.018
+        let happyRock = sin(t * 2.75) * 0.042 * bs
+        let rollInTilt = (1.0 - bs) * -0.16
+        let popScaleX = (0.92 + 0.08 * bs) * (1.0 + (1.0 - bs) * 0.06)
+        let popScaleY = 0.88 + 0.12 * bs
+
+        let center = CGPoint(x: seatX, y: 179.0)
+        let isDarkRim = (coat == .classicBlack)
+        let outerRimCol: RGBA = coat == .siamese
+            ? siameseOutlineRGBA
+            : (coat == .silverWuhua ? RGBA.hex(0x9EA4AE, 0.50) : RGBA.hex(0x838A94, 0.52))
+
+        ctx.saveGState()
+        ctx.setAlpha(fadeAlpha)
+        ctx.translateBy(x: center.x, y: center.y)
+        ctx.rotate(by: rollInTilt + happyRock)
+        ctx.scaleBy(x: popScaleX, y: popScaleY)
+        ctx.translateBy(x: -center.x, y: -center.y)
+
+        // 1. Cozy soft shadow beneath Milkee's plush back right behind the keyboard
+        RGBA(0.05, 0.05, 0.07, 0.15).setFill(in: ctx)
+        ctx.fillEllipse(in: CGRect(x: seatX - 50.0, y: 215.0, width: 100.0, height: 22.0))
+
+        // 2. Happily wagging striped silver tail sweeping out visibly beside the round rump!
+        let tailDir: CGFloat = physics.mirrorTail ? -1.0 : 1.0
+        let tailWag = sin(t * 6.2) * 14.0
+        let tailLift = cos(t * 6.2) * 7.5
+        let tRoot = CGPoint(x: seatX + tailDir * 18.0, y: 221.0)
+        let tC1   = CGPoint(x: seatX + tailDir * 48.0 + tailWag * 0.25, y: 229.0 + tailLift * 0.3)
+        let tC2   = CGPoint(x: seatX + tailDir * 68.0 + tailWag * 0.65, y: 214.0 - tailLift * 0.5)
+        let tTip  = CGPoint(x: seatX + tailDir * 75.0 + tailWag * 0.75, y: 194.0 + tailLift)
+        let tailW: CGFloat = 13.0
+
+        ctx.saveGState()
+        if isDarkRim {
+            blackOutlineRGBA.setStroke(in: ctx)
+            ctx.setLineWidth(tailW + blackOutlineWidth * 2.0)
+            ctx.setLineCap(.round)
+            ctx.move(to: tRoot)
+            ctx.addCurve(to: tTip, control1: tC1, control2: tC2)
+            ctx.strokePath()
+        }
+        earTailRGBA(coat).setStroke(in: ctx)
+        ctx.setLineWidth(tailW)
+        ctx.setLineCap(.round)
+        ctx.move(to: tRoot)
+        ctx.addCurve(to: tTip, control1: tC1, control2: tC2)
+        let tailStrokeBase = ctx.path
+        ctx.strokePath()
+
+        if patterned(coat), let line = tailStrokeBase {
+            ctx.saveGState()
+            ctx.addPath(line.copy(strokingWithWidth: tailW, lineCap: .round, lineJoin: .round, miterLimit: 10))
+            ctx.clip()
+            let rings = (coat == .tabbyMittens) ? tabbyTailRings : (coat == .silverWuhua ? wuhuaTailRings : silverShadedTailRings)
+            let ringCol: RGBA = (coat == .tabbyMittens)
+                ? RGBA.hex(0x181716, 0.85)
+                : (coat == .silverWuhua ? RGBA.hex(0x888E96, 0.38) : RGBA.hex(0x6D737B, 0.48))
+            ringCol.setStroke(in: ctx)
+            ctx.setLineWidth(3.6)
+            ctx.setLineCap(.butt)
+            for rt in rings {
+                let u = 1.0 - rt
+                let p = CGPoint(
+                    x: u*u*u*tRoot.x + 3*u*u*rt*tC1.x + 3*u*rt*rt*tC2.x + rt*rt*rt*tTip.x,
+                    y: u*u*u*tRoot.y + 3*u*u*rt*tC1.y + 3*u*rt*rt*tC2.y + rt*rt*rt*tTip.y
+                )
+                let dx = 3*u*u*(tC1.x-tRoot.x) + 6*u*rt*(tC2.x-tC1.x) + 3*rt*rt*(tTip.x-tC2.x)
+                let dy = 3*u*u*(tC1.y-tRoot.y) + 6*u*rt*(tC2.y-tC1.y) + 3*rt*rt*(tTip.y-tC2.y)
+                let len = max(0.001, hypot(dx, dy))
+                let nx = -dy / len * 9.0, ny = dx / len * 9.0
+                ctx.move(to: CGPoint(x: p.x + nx, y: p.y + ny))
+                ctx.addLine(to: CGPoint(x: p.x - nx, y: p.y - ny))
+                ctx.strokePath()
+            }
+            let tipCol: RGBA = (coat == .tabbyMittens)
+                ? RGBA.hex(0x181716, 0.92)
+                : (coat == .silverWuhua ? RGBA.hex(0x787E87, 0.48) : RGBA.hex(0x636870, 0.56))
+            tipCol.setFill(in: ctx)
+            let capR = tailW * 0.62
+            ctx.fillEllipse(in: CGRect(x: tTip.x - capR, y: tTip.y - capR, width: capR * 2, height: capR * 2))
+            ctx.restoreGState()
+        }
+        ctx.restoreGState()
+
+        // 3. Soft chinchilla-grey outer back/sides cradling a big, round, ultra-fluffy snow-white belly (#FAF9F6)!
+        let torsoW: CGFloat = 53.5 * breathScale
+        let shoulderW: CGFloat = 45.5 * breathScale
+        let torsoTopY: CGFloat = 126.0
+        let torsoBotY: CGFloat = 230.0
+
+        let cradlePath = CGMutablePath()
+        cradlePath.move(to: CGPoint(x: seatX, y: torsoTopY))
+        cradlePath.addCurve(
+            to: CGPoint(x: seatX + torsoW, y: 182.0),
+            control1: CGPoint(x: seatX + shoulderW, y: torsoTopY + 2.0),
+            control2: CGPoint(x: seatX + torsoW * 1.04, y: 150.0)
+        )
+        cradlePath.addCurve(
+            to: CGPoint(x: seatX, y: torsoBotY),
+            control1: CGPoint(x: seatX + torsoW * 0.98, y: 214.0),
+            control2: CGPoint(x: seatX + 30.0, y: torsoBotY)
+        )
+        cradlePath.addCurve(
+            to: CGPoint(x: seatX - torsoW, y: 182.0),
+            control1: CGPoint(x: seatX - 30.0, y: torsoBotY),
+            control2: CGPoint(x: seatX - torsoW * 0.98, y: 214.0)
+        )
+        cradlePath.addCurve(
+            to: CGPoint(x: seatX, y: torsoTopY),
+            control1: CGPoint(x: seatX - torsoW * 1.04, y: 150.0),
+            control2: CGPoint(x: seatX - shoulderW, y: torsoTopY + 2.0)
+        )
+        cradlePath.closeSubpath()
+
+        if isDarkRim {
+            blackOutlineRGBA.setStroke(in: ctx)
+            ctx.setLineWidth(blackOutlineWidth * 2.0)
+            ctx.addPath(cradlePath)
+            ctx.strokePath()
+        }
+
+        ctx.saveGState()
+        ctx.addPath(cradlePath)
+        ctx.clip()
+        if (coat == .silverShaded || coat == .silverWuhua),
+           let grad = (coat == .silverWuhua ? wuhuaBodyGradient : silverShadedBodyGradient) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: seatX, y: torsoTopY),
+                end: CGPoint(x: seatX, y: torsoBotY),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        } else if coat == .siamese, let grad = siameseBodyGradient {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: seatX, y: torsoTopY),
+                end: CGPoint(x: seatX, y: torsoBotY),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        } else {
+            bodyRGBA(coat).setFill(in: ctx)
+            ctx.fill(CGRect(x: seatX - 65, y: torsoTopY - 6, width: 130, height: 120))
+        }
+
+        // Diffused silver-tipped outer flank shading along left & right sides
+        if coat == .silverShaded || coat == .silverWuhua {
+            RGBA.hex(0x8D929B, 0.26).setStroke(in: ctx)
+            ctx.setLineWidth(5.0)
+            ctx.setLineCap(.round)
+            for sign: CGFloat in [-1, 1] {
+                for ry: CGFloat in [162.0, 182.0, 200.0] {
+                    ctx.move(to: CGPoint(x: seatX + sign * (torsoW + 2.0), y: ry))
+                    ctx.addQuadCurve(
+                        to: CGPoint(x: seatX + sign * (torsoW - 12.0), y: ry + 3.0),
+                        control: CGPoint(x: seatX + sign * (torsoW - 5.0), y: ry - 1.5)
+                    )
+                }
+            }
+            ctx.strokePath()
+        }
+
+        // Big, round, ultra-fluffy snow-white belly (#FAF9F6) in the center!
+        let bellyRx: CGFloat = 39.5 * breathScale
+        let bellyRy: CGFloat = 42.0 * breathScale
+        let bellyCY: CGFloat = 181.5
+        if coat != .classicBlack {
+            // Soft outer cream-pearl Transition Halo so white belly melts like plush cotton into silver sides
+            RGBA.hex(0xF3F2EE, 0.72).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(
+                x: seatX - bellyRx * 1.07,
+                y: bellyCY - bellyRy * 1.05,
+                width: bellyRx * 2.14,
+                height: bellyRy * 2.10
+            ))
+            RGBA.hex(0xFAF9F6, 0.98).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(
+                x: seatX - bellyRx,
+                y: bellyCY - bellyRy,
+                width: bellyRx * 2.0,
+                height: bellyRy * 2.0
+            ))
+
+            // Subtle soft grey fur tufts along upper chest & fluffy outer belly rim (keeps center mochi tummy pure & round!)
+            RGBA.hex(0xAEB4BE, 0.42).setStroke(in: ctx)
+            ctx.setLineWidth(1.30)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            // Upper chest fluff W-tuft
+            ctx.move(to: CGPoint(x: seatX - 7.0, y: 150.5))
+            ctx.addQuadCurve(to: CGPoint(x: seatX - 1.2, y: 154.5), control: CGPoint(x: seatX - 4.0, y: 154.2))
+            ctx.addQuadCurve(to: CGPoint(x: seatX + 1.8, y: 151.2), control: CGPoint(x: seatX + 0.4, y: 152.6))
+            ctx.addQuadCurve(to: CGPoint(x: seatX + 7.0, y: 150.5), control: CGPoint(x: seatX + 4.5, y: 154.2))
+            // Soft outer-rim fur tufts where snow-white belly meets silver sides
+            for sign: CGFloat in [-1, 1] {
+                ctx.move(to: CGPoint(x: seatX + sign * (bellyRx - 1.5), y: 173.0))
+                ctx.addQuadCurve(
+                    to: CGPoint(x: seatX + sign * (bellyRx + 4.0), y: 178.5),
+                    control: CGPoint(x: seatX + sign * (bellyRx + 3.2), y: 174.5)
+                )
+                ctx.move(to: CGPoint(x: seatX + sign * (bellyRx - 3.5), y: 188.0))
+                ctx.addQuadCurve(
+                    to: CGPoint(x: seatX + sign * (bellyRx + 2.5), y: 193.5),
+                    control: CGPoint(x: seatX + sign * (bellyRx + 1.8), y: 189.5)
+                )
+            }
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+
+        if !isDarkRim {
+            outerRimCol.setStroke(in: ctx)
+            ctx.setLineWidth(1.12)
+            ctx.addPath(cradlePath)
+            ctx.strokePath()
+        }
+
+        // 4. Pillowy tilted head resting cozily near the top shoulders, ears splayed out wide & relaxed!
+        let headCenter = CGPoint(x: seatX - 1.5 + sin(t * 2.75) * 1.8, y: 118.5)
+        let headRoll: CGFloat = 0.105 + sin(t * 2.75) * 0.035
+        let earTwitch = physics.earTwitch.value * 0.04
+
+        ctx.saveGState()
+        ctx.translateBy(x: headCenter.x, y: headCenter.y)
+        ctx.rotate(by: headRoll)
+
+        // Wide-splayed relaxed ears (fold ~ 0.68 so ears splay out cutely like a cat lying on its back!)
+        drawEar3D(in: ctx, isLeft: true, yawRad: 0, pitchRad: -0.06, fold: 0.68, twitch: earTwitch, coat: coat, outlineOnly: isDarkRim)
+        drawEar3D(in: ctx, isLeft: false, yawRad: 0, pitchRad: -0.06, fold: 0.68, twitch: -earTwitch, coat: coat, outlineOnly: isDarkRim)
+        if isDarkRim {
+            drawEar3D(in: ctx, isLeft: true, yawRad: 0, pitchRad: -0.06, fold: 0.68, twitch: earTwitch, coat: coat, outlineOnly: false)
+            drawEar3D(in: ctx, isLeft: false, yawRad: 0, pitchRad: -0.06, fold: 0.68, twitch: -earTwitch, coat: coat, outlineOnly: false)
+        }
+
+        // Plump chubby British Shorthair apple head resting on the fluffy chest ruff
+        let hW: CGFloat = 48.0
+        let hTop: CGFloat = -30.5
+        let hBot: CGFloat = 26.5
+        let headPath = CGMutablePath()
+        headPath.move(to: CGPoint(x: 0, y: hTop))
+        headPath.addCurve(
+            to: CGPoint(x: hW, y: 6.5),
+            control1: CGPoint(x: 31.0, y: hTop),
+            control2: CGPoint(x: hW + 1.5, y: -13.5)
+        )
+        headPath.addCurve(
+            to: CGPoint(x: 0, y: hBot),
+            control1: CGPoint(x: hW - 1.5, y: 20.5),
+            control2: CGPoint(x: 24.0, y: hBot)
+        )
+        headPath.addCurve(
+            to: CGPoint(x: -hW, y: 6.5),
+            control1: CGPoint(x: -24.0, y: hBot),
+            control2: CGPoint(x: -hW + 1.5, y: 20.5)
+        )
+        headPath.addCurve(
+            to: CGPoint(x: 0, y: hTop),
+            control1: CGPoint(x: -hW - 1.5, y: -13.5),
+            control2: CGPoint(x: -31.0, y: hTop)
+        )
+        headPath.closeSubpath()
+
+        if isDarkRim {
+            blackOutlineRGBA.setStroke(in: ctx)
+            ctx.setLineWidth(blackOutlineWidth * 2.0)
+            ctx.addPath(headPath)
+            ctx.strokePath()
+        }
+
+        ctx.saveGState()
+        ctx.addPath(headPath)
+        ctx.clip()
+        if (coat == .silverShaded || coat == .silverWuhua),
+           let grad = (coat == .silverWuhua ? wuhuaBodyGradient : silverShadedBodyGradient) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: 0, y: hTop - 2.0),
+                end: CGPoint(x: 0, y: hBot + 4.0),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+            // Plush snow-cream lower cheeks, peanut whisker pads & chin
+            RGBA.hex(0xFAF9F6, 0.96).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -44.0, y: 1.5, width: 88.0, height: 30.0))
+
+            // Milkee's signature soft misty silver forehead brow wisps
+            RGBA.hex(0x6F7378, 0.44).setStroke(in: ctx)
+            ctx.setLineWidth(3.0)
+            ctx.setLineCap(.round)
+            ctx.move(to: CGPoint(x: 0, y: -28.0))
+            ctx.addLine(to: CGPoint(x: 0, y: -11.0))
+            ctx.strokePath()
+
+            RGBA.hex(0x7D8187, 0.28).setStroke(in: ctx)
+            ctx.setLineWidth(2.3)
+            for sign: CGFloat in [-1, 1] {
+                ctx.move(to: CGPoint(x: sign * 10.2, y: -27.0))
+                ctx.addLine(to: CGPoint(x: sign * 8.2, y: -14.5))
+                ctx.move(to: CGPoint(x: sign * 19.0, y: -24.0))
+                ctx.addLine(to: CGPoint(x: sign * 16.2, y: -14.0))
+            }
+            ctx.strokePath()
+        } else {
+            bodyRGBA(coat).setFill(in: ctx)
+            ctx.fill(CGRect(x: -55, y: -38, width: 110, height: 72))
+        }
+        ctx.restoreGState()
+
+        // Upper crown & cheek contour stroke (leaving bottom chin open so head melts into fluffy white neck ruff!)
+        if !isDarkRim {
+            let crownArc = CGMutablePath()
+            crownArc.move(to: CGPoint(x: -42.5, y: 16.5))
+            crownArc.addCurve(
+                to: CGPoint(x: -hW, y: 6.5),
+                control1: CGPoint(x: -45.5, y: 13.5),
+                control2: CGPoint(x: -hW + 0.5, y: 10.5)
+            )
+            crownArc.addCurve(
+                to: CGPoint(x: 0, y: hTop),
+                control1: CGPoint(x: -hW - 1.5, y: -13.5),
+                control2: CGPoint(x: -31.0, y: hTop)
+            )
+            crownArc.addCurve(
+                to: CGPoint(x: hW, y: 6.5),
+                control1: CGPoint(x: 31.0, y: hTop),
+                control2: CGPoint(x: hW + 1.5, y: -13.5)
+            )
+            crownArc.addCurve(
+                to: CGPoint(x: 42.5, y: 16.5),
+                control1: CGPoint(x: hW - 0.5, y: 10.5),
+                control2: CGPoint(x: 45.5, y: 13.5)
+            )
+            outerRimCol.setStroke(in: ctx)
+            ctx.setLineWidth(1.08)
+            ctx.setLineCap(.round)
+            ctx.addPath(crownArc)
+            ctx.strokePath()
+        }
+
+        // Warm pink cheek blushes (#FF9EB5 alpha 0.42)!
+        for sign: CGFloat in [-1, 1] {
+            let bx = sign * 27.5
+            let by: CGFloat = 8.4
+            drawRadialGlow(in: ctx, center: CGPoint(x: bx, y: by), radius: 11.5, color: RGBA.hex(0xFF9EB5, 0.24))
+            RGBA.hex(0xFF9EB5, 0.42).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: bx - 7.8, y: by - 4.3, width: 15.6, height: 8.6))
+        }
+
+        // Huge round glossy boba eyes blinking sweetly at the user!
+        let closure = max(0, min(1, physics.effectiveEyeClosure))
+        let gaze = physics.eyeGaze.point
+        for isLeft in [true, false] {
+            let sign: CGFloat = isLeft ? -1.0 : 1.0
+            ctx.saveGState()
+            ctx.translateBy(x: sign * 17.6, y: -1.8)
+
+            if physics.isHappyClosedEyes || closure >= 0.82 {
+                // Sweet curved happy/blinking eyelids
+                (coat == .classicBlack ? eyePrimaryRGBA(eyeTheme) : RGBA.hex(0x2F2D2B, 0.92)).setStroke(in: ctx)
+                ctx.setLineWidth(2.4)
+                ctx.setLineCap(.round)
+                ctx.move(to: CGPoint(x: -11.2, y: 1.2))
+                ctx.addQuadCurve(to: CGPoint(x: 11.2, y: 1.2), control: CGPoint(x: 0, y: physics.isHappyClosedEyes ? -5.2 : 5.6))
+                ctx.strokePath()
+            } else {
+                let rx: CGFloat = 12.8
+                let ry: CGFloat = 12.3
+                let eyeRect = CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2)
+
+                // Crisp dark British eyeliner rim
+                if coat != .classicBlack {
+                    ctx.saveGState()
+                    if closure > 0 {
+                        ctx.clip(to: CGRect(x: -rx - 3, y: -ry - 2 + (2 * ry + 4) * closure,
+                                            width: 2 * rx + 6, height: (2 * ry + 4) * (1 - closure)))
+                    }
+                    RGBA.hex(0x1C1D1A, 0.92).setFill(in: ctx)
+                    ctx.fillEllipse(in: eyeRect.insetBy(dx: -1.5, dy: -1.4))
+                    ctx.restoreGState()
+                }
+
+                ctx.saveGState()
+                ctx.addEllipse(in: eyeRect)
+                ctx.clip()
+                if closure > 0 {
+                    ctx.clip(to: CGRect(x: -rx - 2, y: -ry + 2 * ry * closure,
+                                        width: 2 * rx + 4, height: 2 * ry * (1 - closure)))
+                }
+
+                if let irisSprite = cachedIrisSprite(for: eyeTheme) {
+                    ctx.saveGState()
+                    ctx.translateBy(x: -rx, y: ry)
+                    ctx.scaleBy(x: 1.0, y: -1.0)
+                    ctx.draw(irisSprite, in: CGRect(x: 0, y: 0, width: rx * 2.0, height: ry * 2.0))
+                    ctx.restoreGState()
+                } else {
+                    eyePrimaryRGBA(eyeTheme).setFill(in: ctx)
+                    ctx.fill(eyeRect)
+                }
+
+                // Huge round glossy boba pupil!
+                let px = gaze.x * 2.0
+                let py = gaze.y * 1.8
+                let bobaR: CGFloat = 8.9
+                let pupilRect = CGRect(x: px - bobaR, y: py - bobaR, width: bobaR * 2.0, height: bobaR * 2.0)
+                if eyeTheme == .emeraldSilver {
+                    RGBA.hex(0x6D6A49, 0.50).setFill(in: ctx)
+                    ctx.fillEllipse(in: pupilRect.insetBy(dx: -1.2, dy: -1.2))
+                }
+                catBlackRGBA.setFill(in: ctx)
+                ctx.fillEllipse(in: pupilRect)
+
+                // Twin glossy boba catchlights + watery lower gleam!
+                ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.96)
+                ctx.fillEllipse(in: CGRect(x: px - 5.2, y: py - 5.8, width: 4.8, height: 4.6))
+                ctx.setFillColor(red: 1.0, green: 0.98, blue: 0.99, alpha: 0.72)
+                ctx.fillEllipse(in: CGRect(x: px + 2.2, y: py + 2.0, width: 2.5, height: 2.5))
+                ctx.restoreGState()
+            }
+            ctx.restoreGState()
+        }
+
+        // Terracotta-rose nose + sweet `:3` smile!
+        let nosePath = CGMutablePath()
+        nosePath.move(to: CGPoint(x: -2.8, y: 7.4))
+        nosePath.addQuadCurve(to: CGPoint(x: 2.8, y: 7.4), control: CGPoint(x: 0, y: 6.7))
+        nosePath.addQuadCurve(to: CGPoint(x: 0, y: 10.6), control: CGPoint(x: 2.2, y: 9.6))
+        nosePath.addQuadCurve(to: CGPoint(x: -2.8, y: 7.4), control: CGPoint(x: -2.2, y: 9.6))
+        nosePath.closeSubpath()
+        (coat == .classicBlack ? RGBA(0.18, 0.13, 0.13, 0.95) : RGBA.hex(0xCE7272)).setFill(in: ctx)
+        ctx.addPath(nosePath)
+        ctx.fillPath()
+        if coat != .classicBlack {
+            RGBA.hex(0x36393E, 0.85).setStroke(in: ctx)
+            ctx.setLineWidth(0.92)
+            ctx.addPath(nosePath)
+            ctx.strokePath()
+        }
+
+        // Tiny rosy happy mouth peek under the `:3` center cleft
+        let smilePeek = CGMutablePath()
+        smilePeek.move(to: CGPoint(x: -2.5, y: 13.6))
+        smilePeek.addQuadCurve(to: CGPoint(x: 2.5, y: 13.6), control: CGPoint(x: 0, y: 16.8))
+        smilePeek.closeSubpath()
+        RGBA.hex(0xF08297, 0.90).setFill(in: ctx)
+        ctx.addPath(smilePeek)
+        ctx.fillPath()
+
+        // Upturned sweet `:3` (`ω`) smile curves
+        (coat == .classicBlack ? RGBA(0.82, 0.84, 0.86, 0.72) : RGBA.hex(0x52555B, 0.84)).setStroke(in: ctx)
+        ctx.setLineWidth(1.25)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.move(to: CGPoint(x: 0, y: 10.6))
+        ctx.addLine(to: CGPoint(x: 0, y: 12.8))
+        ctx.move(to: CGPoint(x: -6.8, y: 12.6))
+        ctx.addQuadCurve(to: CGPoint(x: 0, y: 12.8), control: CGPoint(x: -3.4, y: 16.2))
+        ctx.addQuadCurve(to: CGPoint(x: 6.8, y: 12.6), control: CGPoint(x: 3.4, y: 16.2))
+        ctx.strokePath()
+
+        // Soft cheek whiskers
+        let whiskerCol: RGBA = (coat == .classicBlack || coat == .tabbyMittens)
+            ? RGBA(0.96, 0.97, 0.97, 0.82)
+            : RGBA.hex(0x787E86, 0.56)
+        whiskerCol.setStroke(in: ctx)
+        ctx.setLineWidth(1.0)
+        for sign: CGFloat in [-1, 1] {
+            for (y0, xEnd, yEnd): (CGFloat, CGFloat, CGFloat) in [
+                (9.2, 41.5, 6.8),
+                (12.6, 43.0, 12.4),
+                (16.0, 40.5, 17.8)
+            ] {
+                ctx.move(to: CGPoint(x: sign * 25.0, y: y0))
+                ctx.addQuadCurve(
+                    to: CGPoint(x: sign * xEnd, y: yEnd),
+                    control: CGPoint(x: sign * ((25.0 + xEnd) * 0.5), y: (y0 + yEnd) * 0.5 - 0.8)
+                )
+            }
+        }
+        ctx.strokePath()
+        ctx.restoreGState() // End tilted head space
+
+        // Optional 2.5D Music Headphones if system music is playing while belly-up!
+        if physics.musicHeadphoneIntensity.value > 0.02 {
+            ctx.saveGState()
+            ctx.translateBy(x: headCenter.x, y: headCenter.y)
+            ctx.rotate(by: headRoll - physics.headTilt.value)
+            ctx.translateBy(x: -headCenter.x, y: -headCenter.y)
+            drawHeadphones(in: ctx, center: headCenter, physics: physics, eyeTheme: eyeTheme, coat: coat)
+            ctx.restoreGState()
+        }
+
+        // 5. All 4 snow-white mitten paws curled up in the air with pink toe-beans (#F4A6B8),
+        //    gently paddling/wiggling out of phase (sin(physics.time * 6.5))!
+        let pawFill = (coat == .classicBlack) ? catBlackRGBA : RGBA.hex(0xFAF9F6)
+        let pawRim = isDarkRim ? blackOutlineRGBA : RGBA.hex(0x838A94, 0.58)
+        let beanPink = RGBA.hex(0xF4A6B8, 0.95)
+        let beanShade = RGBA.hex(0xDE8398, 0.55)
+        let padPhase = t * 6.5
+
+        // 5a. Front "bunny paws / 兔兔手" folded adorably inward on left & right of upper chest
+        for isLeft in [true, false] {
+            let sign: CGFloat = isLeft ? -1.0 : 1.0
+            let wave = sin(padPhase + (isLeft ? 0.0 : .pi))
+            let shoulderPt = CGPoint(x: seatX + sign * 42.0, y: 152.0)
+            let wristPt = CGPoint(x: seatX + sign * 28.5, y: 155.5 + wave * 4.4)
+
+            ctx.saveGState()
+            // Short plush chinchilla-silver foreleg curving inward from shoulder
+            limbRGBA(coat).setStroke(in: ctx)
+            ctx.setLineWidth(15.5)
+            ctx.setLineCap(.round)
+            ctx.move(to: shoulderPt)
+            ctx.addQuadCurve(
+                to: wristPt,
+                control: CGPoint(x: seatX + sign * 39.0, y: 147.5 + wave * 2.2)
+            )
+            ctx.strokePath()
+
+            // Curled snow-white bunny mitten paw showing pink toe-beans!
+            ctx.translateBy(x: wristPt.x, y: wristPt.y)
+            ctx.rotate(by: sign * (-0.28 + wave * 0.13))
+
+            let mittenRect = CGRect(x: -9.6, y: -7.8, width: 19.2, height: 16.4)
+            pawFill.setFill(in: ctx)
+            ctx.fillEllipse(in: mittenRect)
+            pawRim.setStroke(in: ctx)
+            ctx.setLineWidth(isDarkRim ? 1.5 : 1.05)
+            ctx.strokeEllipse(in: mittenRect)
+
+            // Cute pink palm pad + 3 plump pink toe-beans (#F4A6B8)!
+            beanShade.setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -3.3, y: -0.4, width: 6.6, height: 4.8))
+            beanPink.setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -3.0, y: -0.6, width: 6.0, height: 4.3))
+            for (bx, by): (CGFloat, CGFloat) in [(-4.4, -3.6), (0.0, -4.6), (4.4, -3.6)] {
+                ctx.fillEllipse(in: CGRect(x: bx - 1.55, y: by - 1.45, width: 3.1, height: 2.9))
+            }
+            ctx.restoreGState()
+        }
+
+        // 5b. Cute upturned hind bean-paws (后jiojio 肉垫) wiggling happily on left & right of lower belly!
+        for isLeft in [true, false] {
+            let sign: CGFloat = isLeft ? -1.0 : 1.0
+            let kick = sin(padPhase + (isLeft ? 1.35 : 4.49))
+            let haunchPt = CGPoint(x: seatX + sign * 38.5, y: 214.0)
+            let footPt = CGPoint(x: seatX + sign * 35.5, y: 207.0 + kick * 4.0)
+
+            ctx.saveGState()
+            // Plush chubby drumstick haunch cushion
+            limbRGBA(coat).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: haunchPt.x - 12.5, y: haunchPt.y - 9.5, width: 25.0, height: 19.0))
+
+            ctx.translateBy(x: footPt.x, y: footPt.y)
+            ctx.rotate(by: sign * (0.26 + kick * 0.11))
+
+            let footRect = CGRect(x: -9.8, y: -12.0, width: 19.6, height: 24.0)
+            pawFill.setFill(in: ctx)
+            ctx.fillEllipse(in: footRect)
+            pawRim.setStroke(in: ctx)
+            ctx.setLineWidth(isDarkRim ? 1.5 : 1.10)
+            ctx.strokeEllipse(in: footRect)
+
+            // Signature pink hind toe-beans (#F4A6B8): plump central pad + 4 oval toe beans!
+            beanShade.setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -4.1, y: 0.8, width: 8.2, height: 6.0))
+            beanPink.setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -3.7, y: 0.6, width: 7.4, height: 5.4))
+            for (bx, by, rotB): (CGFloat, CGFloat, CGFloat) in [
+                (-5.0, -3.4, -0.28),
+                (-1.7, -5.8, -0.08),
+                ( 1.7, -5.8,  0.08),
+                ( 5.0, -3.4,  0.28)
+            ] {
+                ctx.saveGState()
+                ctx.translateBy(x: bx, y: by)
+                ctx.rotate(by: rotB)
+                ctx.fillEllipse(in: CGRect(x: -1.65, y: -2.05, width: 3.3, height: 4.1))
+                ctx.restoreGState()
+            }
+            ctx.restoreGState()
+        }
+
+        ctx.restoreGState() // End body roll/scale transform
+
+        // 6. Floating pastel-pink hearts rising gently above Belly-Up Milkee's head & ears!
+        let heartConfigs: [(dx: CGFloat, baseY: CGFloat, rise: CGFloat, phaseOff: CGFloat, scale: CGFloat)] = [
+            (-30.0, 78.0, 38.0, 0.00, 0.88),
+            ( 28.0, 76.0, 40.0, 0.34, 0.96),
+            ( -2.0, 70.0, 36.0, 0.67, 0.78)
+        ]
+        for hc in heartConfigs {
+            let rawP = (t * 0.62 + hc.phaseOff).truncatingRemainder(dividingBy: 1.0)
+            let p = rawP < 0 ? rawP + 1.0 : rawP
+            let hAlpha = sin(p * .pi) * fadeAlpha * bs * 0.92
+            guard hAlpha > 0.03 else { continue }
+
+            let hx = seatX + hc.dx + sin(p * .pi * 2.2 + hc.phaseOff * 6.0) * 5.5
+            let hy = hc.baseY - p * hc.rise
+            let hScale = hc.scale * (0.72 + 0.32 * sin(min(1.0, p * 2.2) * .pi * 0.5))
+            let hSway = sin(p * .pi * 2.0 + hc.phaseOff * 4.0) * 0.15
+
+            ctx.saveGState()
+            ctx.setAlpha(hAlpha)
+            ctx.translateBy(x: hx, y: hy)
+            ctx.rotate(by: hSway)
+            ctx.scaleBy(x: hScale, y: hScale)
+
+            let heart = CGMutablePath()
+            heart.move(to: CGPoint(x: 0, y: 5.4))
+            heart.addCurve(to: CGPoint(x: -6.6, y: -1.6), control1: CGPoint(x: -3.6, y: 3.0), control2: CGPoint(x: -6.8, y: 0.9))
+            heart.addCurve(to: CGPoint(x: 0, y: -3.2), control1: CGPoint(x: -6.6, y: -5.1), control2: CGPoint(x: -2.1, y: -5.6))
+            heart.addCurve(to: CGPoint(x: 6.6, y: -1.6), control1: CGPoint(x: 2.1, y: -5.6), control2: CGPoint(x: 6.6, y: -5.1))
+            heart.addCurve(to: CGPoint(x: 0, y: 5.4), control1: CGPoint(x: 6.8, y: 0.9), control2: CGPoint(x: 3.6, y: 3.0))
+            heart.closeSubpath()
+
+            RGBA.hex(0xFF6B98).setFill(in: ctx)
+            ctx.addPath(heart)
+            ctx.fillPath()
+
+            RGBA.hex(0xFFDCE6, 0.85).setStroke(in: ctx)
+            ctx.setLineWidth(0.9)
+            ctx.addPath(heart)
+            ctx.strokePath()
+
+            RGBA.white.withAlpha(0.84).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -3.9, y: -3.2, width: 2.1, height: 1.5))
+            ctx.restoreGState()
         }
     }
 
