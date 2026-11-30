@@ -283,6 +283,66 @@ enum L10n {
         )
     }
 
+    static var duoSpacing: String {
+        t(
+            en: "Spacing",
+            zhHans: "间距",
+            zhHant: "間距",
+            ja: "距離",
+            ko: "간격",
+            es: "Distancia",
+            fr: "Espacement",
+            de: "Abstand"
+        )
+    }
+
+    static var duoSpacingCozy: String {
+        t(
+            en: "Cozy",
+            zhHans: "贴贴",
+            zhHant: "貼貼",
+            ja: "ぴったり",
+            ko: "가깝게",
+            es: "Cerca",
+            fr: "Serré",
+            de: "Nah"
+        )
+    }
+
+    static var duoSpacingBalanced: String {
+        t(
+            en: "Balanced",
+            zhHans: "适中",
+            zhHant: "適中",
+            ja: "標準",
+            ko: "보통",
+            es: "Normal",
+            fr: "Normal",
+            de: "Mittel"
+        )
+    }
+
+    static var duoSpacingRoomy: String {
+        t(
+            en: "Roomy",
+            zhHans: "稍宽",
+            zhHant: "稍寬",
+            ja: "ゆったり",
+            ko: "넓게",
+            es: "Amplio",
+            fr: "Large",
+            de: "Weit"
+        )
+    }
+
+    static func duoSpacingOption(_ spacing: DuoSpacing) -> String {
+        switch spacing {
+        case .cozy:     return duoSpacingCozy
+        case .balanced: return duoSpacingBalanced
+        case .roomy:    return duoSpacingRoomy
+        }
+    }
+
     static var activity: String {
         t(
             en: "Activity",

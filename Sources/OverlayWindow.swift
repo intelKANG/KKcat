@@ -118,6 +118,7 @@ private struct DeskPose {
         let eyeTheme: EyeColorTheme
         let showLegends: Bool
         let duoMode: Bool
+        let duoSpacing: DuoSpacing
         let flipped: Bool
         let size: CGSize
         let pixelW: Int
@@ -149,6 +150,7 @@ private struct DeskPose {
             eyeTheme: settings.eyeTheme,
             showLegends: settings.showKeyLegends,
             duoMode: settings.duoMode,
+            duoSpacing: settings.duoSpacing,
             flipped: settings.flipHorizontal,
             size: size,
             pixelW: pixelSize.0,
@@ -188,6 +190,7 @@ private struct DeskPose {
 private struct BuddyPose {
     struct StaticState: Equatable {
         let duoMode: Bool
+        let duoSpacing: DuoSpacing
         let isRightBuddy: Bool
         let coat: CatCoatTheme
         let eyeTheme: EyeColorTheme
@@ -241,6 +244,7 @@ private struct BuddyPose {
         coat: CatCoatTheme,
         eyeTheme: EyeColorTheme,
         duoMode: Bool,
+        duoSpacing: DuoSpacing,
         isRightBuddy: Bool,
         flipped: Bool,
         size: CGSize,
@@ -249,6 +253,7 @@ private struct BuddyPose {
     ) {
         staticState = StaticState(
             duoMode: duoMode,
+            duoSpacing: duoSpacing,
             isRightBuddy: isRightBuddy,
             coat: coat,
             eyeTheme: eyeTheme,
@@ -266,7 +271,7 @@ private struct BuddyPose {
             isBlissfulSquint: physics.isBlissfulSquint
         )
 
-        let activeSize = duoMode ? CatPhysics.duoCanvasSize : CatPhysics.soloCanvasSize
+        let activeSize = duoMode ? CGSize(width: 368.0 + duoSpacing.points, height: 320.0) : CatPhysics.soloCanvasSize
         viewScale = max(size.width / activeSize.width, size.height / activeSize.height)
 
         let effectiveAnger = physics.angerIntensity.value + physics.duoAngerBoost
@@ -358,6 +363,7 @@ private struct BuddyPose {
 private struct OverlayPose {
     struct StaticState: Equatable {
         let duoMode: Bool
+        let duoSpacing: DuoSpacing
         let flipped: Bool
         let coat: CatCoatTheme
         let partnerCoat: CatCoatTheme
@@ -404,6 +410,7 @@ private struct OverlayPose {
         let isDuo = settings.duoMode
         staticState = StaticState(
             duoMode: isDuo,
+            duoSpacing: settings.duoSpacing,
             flipped: settings.flipHorizontal,
             coat: settings.coatTheme,
             partnerCoat: settings.partnerCoatTheme,
@@ -490,15 +497,20 @@ final class CatCanvasView: NSView {
         return sub
     }
 
-    private static func buddyCanvasSubRect(isDuo: Bool, isRightBuddy: Bool, flipped: Bool) -> CGRect {
+    private static func buddyCanvasSubRect(
+        isDuo: Bool,
+        spacing: CGFloat,
+        isRightBuddy: Bool,
+        flipped: Bool
+    ) -> CGRect {
         guard isDuo else {
             return CGRect(origin: .zero, size: CatPhysics.soloCanvasSize)
         }
-        let w = CatPhysics.duoCanvasSize.width
-        let h = CatPhysics.duoCanvasSize.height
-        let subW: CGFloat = 290
-        let unflippedX: CGFloat = isRightBuddy ? (w - subW) : 0 // [0, 0, 290, 320] left; [158, 0, 290, 320] right
-        let x = flipped ? (w - unflippedX - subW) : unflippedX
+        let canvasWidth: CGFloat = 368.0 + spacing
+        let h: CGFloat = 320.0
+        let subW: CGFloat = 310.0
+        let unflippedX: CGFloat = isRightBuddy ? (canvasWidth - subW) : 0.0 // [0, 0, 310, 320] left; [canvasWidth - 310, 0, 310, 320] right
+        let x = flipped ? (canvasWidth - unflippedX - subW) : unflippedX
         return CGRect(x: x, y: 0, width: subW, height: h)
     }
 
@@ -582,7 +594,12 @@ final class CatCanvasView: NSView {
 
     override func updateLayer() {
         guard let rootLayer = self.layer else { return }
-        let canvasSize = CatPhysics.activeCanvasSize
+        let settings = CatSettings.shared
+        let isDuo = settings.duoMode
+        let duoSpacing = settings.duoSpacing
+        let spacing = duoSpacing.points
+        let canvasWidth = isDuo ? (368.0 + spacing) : CatPhysics.soloCanvasSize.width
+        let canvasSize = isDuo ? CGSize(width: canvasWidth, height: 320.0) : CatPhysics.soloCanvasSize
         guard canvasSize.width > 0, canvasSize.height > 0, bounds.width > 0, bounds.height > 0 else { return }
 
         let metrics = currentRenderContextMetrics()
@@ -592,13 +609,13 @@ final class CatCanvasView: NSView {
         let colorSpace = metrics.colorSpace
         let csName = metrics.csName
 
-        let settings = CatSettings.shared
         let status = InputEngine.shared.status
-        let isDuo = settings.duoMode
         let flipped = settings.flipHorizontal
         let viewSize = bounds.size
         let leftPhysics = duoEngine.leftPhysics
         let rightPhysics = duoEngine.rightPhysics
+        let leftDuoX: CGFloat = 4.0
+        let rightDuoX: CGFloat = 4.0 + spacing
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -640,7 +657,7 @@ final class CatCanvasView: NSView {
         }
 
         // 2. Left Buddy Sublayer — tight sub-rect in Duo Mode, only redraws when leftPhysics pose changes!
-        let leftSubRect = Self.buddyCanvasSubRect(isDuo: isDuo, isRightBuddy: false, flipped: flipped)
+        let leftSubRect = Self.buddyCanvasSubRect(isDuo: isDuo, spacing: spacing, isRightBuddy: false, flipped: flipped)
         let leftGeo = SublayerSliceGeometry.compute(
             subRect: leftSubRect,
             canvasSize: canvasSize,
@@ -655,6 +672,7 @@ final class CatCanvasView: NSView {
             coat: settings.coatTheme,
             eyeTheme: settings.eyeTheme,
             duoMode: isDuo,
+            duoSpacing: duoSpacing,
             isRightBuddy: false,
             flipped: flipped,
             size: viewSize,
@@ -668,8 +686,8 @@ final class CatCanvasView: NSView {
                     physics: leftPhysics,
                     coat: settings.coatTheme,
                     eyeTheme: settings.eyeTheme,
-                    xOffset: isDuo ? 4.0 : 0.0,
-                    canvasWidth: canvasSize.width,
+                    xOffset: isDuo ? leftDuoX : 0.0,
+                    canvasWidth: canvasWidth,
                     flipped: flipped,
                     skipOverriddenPaws: isDuo
                 )
@@ -684,7 +702,7 @@ final class CatCanvasView: NSView {
             lastRightBuddyPose = nil
             rightBuddyBitmapPool.releaseBuffers()
         } else {
-            let rightSubRect = Self.buddyCanvasSubRect(isDuo: true, isRightBuddy: true, flipped: flipped)
+            let rightSubRect = Self.buddyCanvasSubRect(isDuo: true, spacing: spacing, isRightBuddy: true, flipped: flipped)
             let rightGeo = SublayerSliceGeometry.compute(
                 subRect: rightSubRect,
                 canvasSize: canvasSize,
@@ -700,6 +718,7 @@ final class CatCanvasView: NSView {
                 coat: settings.partnerCoatTheme,
                 eyeTheme: settings.partnerEyeTheme,
                 duoMode: true,
+                duoSpacing: duoSpacing,
                 isRightBuddy: true,
                 flipped: flipped,
                 size: viewSize,
@@ -713,8 +732,8 @@ final class CatCanvasView: NSView {
                         physics: rightPhysics,
                         coat: settings.partnerCoatTheme,
                         eyeTheme: settings.partnerEyeTheme,
-                        xOffset: 84.0,
-                        canvasWidth: canvasSize.width,
+                        xOffset: rightDuoX,
+                        canvasWidth: canvasWidth,
                         flipped: flipped,
                         skipOverriddenPaws: true
                     )
@@ -765,7 +784,12 @@ final class CatCanvasView: NSView {
     }
 
     func poseNeedsDisplay() -> Bool {
-        let canvasSize = CatPhysics.activeCanvasSize
+        let settings = CatSettings.shared
+        let isDuo = settings.duoMode
+        let duoSpacing = settings.duoSpacing
+        let spacing = duoSpacing.points
+        let canvasWidth = isDuo ? (368.0 + spacing) : CatPhysics.soloCanvasSize.width
+        let canvasSize = isDuo ? CGSize(width: canvasWidth, height: 320.0) : CatPhysics.soloCanvasSize
         guard canvasSize.width > 0, canvasSize.height > 0, bounds.width > 0, bounds.height > 0 else { return false }
 
         let metrics = currentRenderContextMetrics()
@@ -774,9 +798,7 @@ final class CatCanvasView: NSView {
         let backingScale = metrics.backingScale
         let csName = metrics.csName
 
-        let settings = CatSettings.shared
         let status = InputEngine.shared.status
-        let isDuo = settings.duoMode
         let flipped = settings.flipHorizontal
         let viewSize = bounds.size
         let leftPhysics = duoEngine.leftPhysics
@@ -801,7 +823,7 @@ final class CatCanvasView: NSView {
         if curDesk.visiblyDiffers(from: prevDesk) { return true }
 
         let leftGeo = SublayerSliceGeometry.compute(
-            subRect: Self.buddyCanvasSubRect(isDuo: isDuo, isRightBuddy: false, flipped: flipped),
+            subRect: Self.buddyCanvasSubRect(isDuo: isDuo, spacing: spacing, isRightBuddy: false, flipped: flipped),
             canvasSize: canvasSize,
             fullPW: fullPW,
             fullPH: fullPH,
@@ -813,6 +835,7 @@ final class CatCanvasView: NSView {
             coat: settings.coatTheme,
             eyeTheme: settings.eyeTheme,
             duoMode: isDuo,
+            duoSpacing: duoSpacing,
             isRightBuddy: false,
             flipped: flipped,
             size: viewSize,
@@ -824,7 +847,7 @@ final class CatCanvasView: NSView {
         if isDuo {
             if rightBuddyLayer.isHidden { return true }
             let rightGeo = SublayerSliceGeometry.compute(
-                subRect: Self.buddyCanvasSubRect(isDuo: true, isRightBuddy: true, flipped: flipped),
+                subRect: Self.buddyCanvasSubRect(isDuo: true, spacing: spacing, isRightBuddy: true, flipped: flipped),
                 canvasSize: canvasSize,
                 fullPW: fullPW,
                 fullPH: fullPH,
@@ -836,6 +859,7 @@ final class CatCanvasView: NSView {
                 coat: settings.partnerCoatTheme,
                 eyeTheme: settings.partnerEyeTheme,
                 duoMode: true,
+                duoSpacing: duoSpacing,
                 isRightBuddy: true,
                 flipped: flipped,
                 size: viewSize,
@@ -955,9 +979,11 @@ final class CatCanvasView: NSView {
             rightPhysics: duoEngine.rightPhysics,
             showPermissionPill: showPill
         )
+        let leftDuoX: CGFloat = 4.0
+        let rightDuoX: CGFloat = 4.0 + settings.duoSpacing.points
         if settings.duoMode {
-            duoEngine.leftPhysics.updateTailHover(canvasPoint: CGPoint(x: catPt.x - 4.0, y: catPt.y))
-            duoEngine.rightPhysics.updateTailHover(canvasPoint: CGPoint(x: catPt.x - 84.0, y: catPt.y))
+            duoEngine.leftPhysics.updateTailHover(canvasPoint: CGPoint(x: catPt.x - leftDuoX, y: catPt.y))
+            duoEngine.rightPhysics.updateTailHover(canvasPoint: CGPoint(x: catPt.x - rightDuoX, y: catPt.y))
         } else {
             duoEngine.leftPhysics.updateTailHover(canvasPoint: catPt)
         }
@@ -973,7 +999,7 @@ final class CatCanvasView: NSView {
                     let targetPhysics = isPartner ? duoEngine.rightPhysics : duoEngine.leftPhysics
                     let localPt: CGPoint
                     if settings.duoMode {
-                        localPt = CGPoint(x: catPt.x - (isPartner ? 84.0 : 4.0), y: catPt.y)
+                        localPt = CGPoint(x: catPt.x - (isPartner ? rightDuoX : leftDuoX), y: catPt.y)
                     } else {
                         localPt = catPt
                     }

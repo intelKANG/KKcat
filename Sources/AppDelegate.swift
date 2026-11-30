@@ -585,6 +585,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func makeDuoSpacingMenuItem(selected: DuoSpacing) -> NSMenuItem {
+        let spacingMenu = NSMenu()
+        let spacingOptions: [DuoSpacing] = [.cozy, .balanced, .roomy]
+        for option in spacingOptions {
+            let item = NSMenuItem(
+                title: L10n.duoSpacingOption(option),
+                action: #selector(selectDuoSpacing(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = (selected == option) ? .on : .off
+            spacingMenu.addItem(item)
+        }
+        let parent = NSMenuItem(title: L10n.duoSpacing, action: nil, keyEquivalent: "")
+        parent.submenu = spacingMenu
+        return parent
+    }
+
     private func buildMenu(isContextMenu: Bool) -> NSMenu {
         let menu = NSMenu()
         let engine = InputEngine.shared
@@ -655,6 +674,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
             swapItem.target = self
             companionsMenu.addItem(swapItem)
+
+            companionsMenu.addItem(makeDuoSpacingMenuItem(selected: settings.duoSpacing))
 
             let freqMenu = NSMenu()
             let freqOptions: [DuoActivityFrequency] = [.quiet, .normal, .lively]
@@ -876,6 +897,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 )
                 topPlayItem.target = self
                 menu.addItem(topPlayItem)
+
+                menu.addItem(makeDuoSpacingMenuItem(selected: settings.duoSpacing))
             }
 
             let topEditItem = NSMenuItem(
@@ -1416,6 +1439,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func swapDuoSides() {
         CatSettings.shared.swapDuoBuddies()
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func selectDuoSpacing(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let spacing = DuoSpacing(rawValue: raw) else { return }
+        CatSettings.shared.duoSpacing = spacing
+        overlayWindow.syncCanvasSizeForDuoMode()
         overlayWindow.catView.needsDisplay = true
         wakeRenderLoopIfNeeded(forceActive: true)
     }

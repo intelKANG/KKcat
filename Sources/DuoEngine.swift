@@ -71,6 +71,12 @@ final class DuoEngine {
     private var lastKeyDownTime: CFTimeInterval = 0
     private var rapidKeyBurstCount: Int = 0
 
+    // Independent per-buddy activity timestamps (decoupled sleep & Partner Glance)
+    private(set) var leftLastActiveTime: CFTimeInterval
+    private(set) var rightLastActiveTime: CFTimeInterval
+    private var leftLastKeyTime: CFTimeInterval = 0
+    private var rightLastKeyTime: CFTimeInterval = 0
+
     private static func randomCooldown(for frequency: DuoActivityFrequency) -> CGFloat {
         switch frequency {
         case .quiet:  return CGFloat.random(in: 95.0...150.0)
@@ -80,6 +86,10 @@ final class DuoEngine {
     }
 
     init() {
+        let now = CACurrentMediaTime()
+        self.leftLastActiveTime = now
+        self.rightLastActiveTime = now
+
         let freq = CatSettings.shared.duoFrequency
         self.lastObservedFrequency = freq
         self.nextAutoInteractionTimer = Self.randomCooldown(for: freq)
@@ -87,30 +97,54 @@ final class DuoEngine {
         let settings = CatSettings.shared
         let left = CatPhysics()
         left.duoRole = settings.duoMode ? .left : .solo
+        left.soloSideSign = settings.duoMode ? -1.0 : 0.0
         left.phaseOffset = 0
         left.applySettingsCoat(settings.coatTheme)
+        left.setAutonomousSoloPlayCooldown(CGFloat.random(in: 45.0...62.0))
         self.leftPhysics = left
 
         let right = CatPhysics()
         right.duoRole = .right
+        right.soloSideSign = 1.0
         right.phaseOffset = 1.9
         right.applySettingsCoat(settings.partnerCoatTheme)
+        right.setAutonomousSoloPlayCooldown(CGFloat.random(in: 68.0...85.0))
         self.rightPhysics = right
+    }
+
+    private func syncDuoSpacingOffsets(spacing S: CGFloat) {
+        let kbOffsetX: CGFloat = 4.0 + 0.5 * S
+        let leftX: CGFloat = 4.0
+        let rightX: CGFloat = 4.0 + S
+
+        leftPhysics.duoKeyOffsetX = kbOffsetX - leftX   // +0.5 * S
+        rightPhysics.duoKeyOffsetX = kbOffsetX - rightX // -0.5 * S
+        leftPhysics.duoWorldOffsetX = leftX
+        rightPhysics.duoWorldOffsetX = rightX
     }
 
     // MARK: - Input Routing
 
     func routeKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil) {
         let now = timestamp ?? CACurrentMediaTime()
+        let settings = CatSettings.shared
 
-        guard CatSettings.shared.duoMode else {
+        guard settings.duoMode else {
             leftPhysics.duoRole = .solo
+            leftPhysics.soloSideSign = 0
+            leftPhysics.duoKeyOffsetX = nil
+            leftPhysics.duoWorldOffsetX = nil
+            leftLastActiveTime = now
+            leftLastKeyTime = now
             leftPhysics.triggerKeyDown(key, at: now)
             return
         }
 
         leftPhysics.duoRole = .left
         rightPhysics.duoRole = .right
+        leftPhysics.soloSideSign = -1.0
+        rightPhysics.soloSideSign = 1.0
+        syncDuoSpacingOffsets(spacing: settings.duoSpacing.points)
 
         // Track typing bursts to gracefully interrupt playFight / boopPlay when user starts typing hard
         if now - lastKeyDownTime < 0.28 {
@@ -133,6 +167,10 @@ final class DuoEngine {
                 // Rapid spacebar burst: both buddies smash space together!
                 leftPhysics.duoAssignedSpace = true
                 rightPhysics.duoAssignedSpace = true
+                leftLastActiveTime = now
+                rightLastActiveTime = now
+                leftLastKeyTime = now
+                rightLastKeyTime = now
                 leftPhysics.triggerKeyDown(key, at: now, spawnBadge: true)
                 rightPhysics.triggerKeyDown(key, at: now, spawnBadge: false)
             } else {
@@ -140,10 +178,14 @@ final class DuoEngine {
                 if spaceTurnIsLeft {
                     leftPhysics.duoAssignedSpace = true
                     rightPhysics.duoAssignedSpace = false
+                    leftLastActiveTime = now
+                    leftLastKeyTime = now
                     leftPhysics.triggerKeyDown(key, at: now, spawnBadge: true)
                 } else {
                     leftPhysics.duoAssignedSpace = false
                     rightPhysics.duoAssignedSpace = true
+                    rightLastActiveTime = now
+                    rightLastKeyTime = now
                     rightPhysics.triggerKeyDown(key, at: now, spawnBadge: false)
                     leftPhysics.recordExternalKeyGlowAndBadge(key, at: now)
                 }
@@ -152,21 +194,30 @@ final class DuoEngine {
         }
 
         if key.prefersLeftPaw {
+            leftLastActiveTime = now
+            leftLastKeyTime = now
             leftPhysics.triggerKeyDown(key, at: now, spawnBadge: true)
         } else {
+            rightLastActiveTime = now
+            rightLastKeyTime = now
             rightPhysics.triggerKeyDown(key, at: now, spawnBadge: false)
             leftPhysics.recordExternalKeyGlowAndBadge(key, at: now)
         }
     }
 
     func routeMouseClick(button: Int, isDown: Bool) {
-        leftPhysics.triggerMouseClick(button: button, isDown: isDown)
-        if CatSettings.shared.duoMode && isDown {
-            rightPhysics.wakeGently()
+        if isDown {
+            leftLastActiveTime = CACurrentMediaTime()
         }
+        leftPhysics.triggerMouseClick(button: button, isDown: isDown)
     }
 
     func setDragging(_ dragging: Bool, dragDx: CGFloat = 0, dragDy: CGFloat = 0) {
+        if dragging {
+            let now = CACurrentMediaTime()
+            leftLastActiveTime = now
+            rightLastActiveTime = now
+        }
         leftPhysics.setDragging(dragging, dragDx: dragDx, dragDy: dragDy)
         if CatSettings.shared.duoMode {
             rightPhysics.setDragging(dragging, dragDx: dragDx, dragDy: dragDy)
@@ -185,6 +236,7 @@ final class DuoEngine {
         if settings.duoMode {
             triggerRandomInteraction()
         } else {
+            leftLastActiveTime = CACurrentMediaTime()
             leftPhysics.applySettingsCoat(settings.coatTheme)
             leftPhysics.triggerSoloPlayInteraction()
         }
@@ -195,27 +247,40 @@ final class DuoEngine {
     }
 
     func triggerInteraction(preferPartner: Bool? = nil) {
+        let now = CACurrentMediaTime()
         let settings = CatSettings.shared
         leftPhysics.applySettingsCoat(settings.coatTheme)
         rightPhysics.applySettingsCoat(settings.partnerCoatTheme)
 
         guard settings.duoMode else {
             leftPhysics.duoRole = .solo
+            leftPhysics.soloSideSign = 0
+            leftLastActiveTime = now
             leftPhysics.triggerSoloPlayInteraction()
             return
         }
 
-        if interactionKind == .none {
-            if preferPartner == true && rightPhysics.assignedCoat == .silverShaded {
-                let shouldSolo = rightPhysics.milkeeExclusiveIntroRemaining > 0 || Double.random(in: 0..<1) < 0.65
-                if shouldSolo {
-                    rightPhysics.triggerSoloPlayInteraction()
-                    return
-                }
-            } else if preferPartner == false && leftPhysics.assignedCoat == .silverShaded {
-                let shouldSolo = leftPhysics.milkeeExclusiveIntroRemaining > 0 || Double.random(in: 0..<1) < 0.65
-                if shouldSolo {
-                    leftPhysics.triggerSoloPlayInteraction()
+        if preferPartner == true {
+            rightLastActiveTime = now
+        } else if preferPartner == false {
+            leftLastActiveTime = now
+        }
+
+        if interactionKind == .none, let isPartnerTarget = preferPartner {
+            let targetCat = isPartnerTarget ? rightPhysics : leftPhysics
+            let otherCat = isPartnerTarget ? leftPhysics : rightPhysics
+
+            // Never interrupt a sleeping partner or overlap an already solo-playing partner!
+            if otherCat.sleepiness >= 0.45 && !otherCat.isSoloPlaying {
+                targetCat.triggerSoloPlayInteraction()
+                return
+            }
+
+            if !otherCat.isSoloPlaying && otherCat.bellyUpBlend <= 0.01 {
+                let soloChance: Double = (targetCat.assignedCoat == .silverShaded) ? 0.65 : 0.50
+                let forceMilkeeIntro = (targetCat.assignedCoat == .silverShaded && targetCat.milkeeExclusiveIntroRemaining > 0)
+                if forceMilkeeIntro || Double.random(in: 0..<1) < soloChance {
+                    targetCat.triggerSoloPlayInteraction()
                     return
                 }
             }
@@ -251,6 +316,10 @@ final class DuoEngine {
         if rightPhysics.isSoloPlaying {
             rightPhysics.cancelSoloPlay()
         }
+        let now = CACurrentMediaTime()
+        leftLastActiveTime = now
+        rightLastActiveTime = now
+
         interactionKind = kind
         lastInteractionKind = kind
         interactionElapsed = 0
@@ -287,6 +356,7 @@ final class DuoEngine {
         physics.duoPawOverride = (nil, nil)
         physics.duoBodyShiftOffset = 0
         physics.duoHeadYawOverride = nil
+        physics.duoHeadPitchOverride = nil
         physics.duoHeadTiltOverride = nil
         physics.duoEarFoldBoost = 0
         physics.duoAngerBoost = 0
@@ -308,6 +378,11 @@ final class DuoEngine {
                 duoSparks.removeAll()
             }
             leftPhysics.duoRole = .solo
+            leftPhysics.soloSideSign = 0
+            leftPhysics.roleIdleOverrideSeconds = nil
+            leftPhysics.allowAutonomousSoloPlay = true
+            leftPhysics.duoKeyOffsetX = nil
+            leftPhysics.duoWorldOffsetX = nil
             leftPhysics.applySettingsCoat(settings.coatTheme)
             leftPhysics.isDuoInteractionActive = false
             clearDuoOverrides(on: leftPhysics)
@@ -315,8 +390,12 @@ final class DuoEngine {
             return
         }
 
+        let S = settings.duoSpacing.points
         leftPhysics.duoRole = .left
         rightPhysics.duoRole = .right
+        leftPhysics.soloSideSign = -1.0
+        rightPhysics.soloSideSign = 1.0
+        syncDuoSpacingOffsets(spacing: S)
         leftPhysics.applySettingsCoat(settings.coatTheme)
         rightPhysics.applySettingsCoat(settings.partnerCoatTheme)
 
@@ -335,18 +414,27 @@ final class DuoEngine {
             rightPhysics.duoAssignedSpace = false
         }
 
+        // Update decoupled per-buddy activity & idle overrides
+        leftLastActiveTime = max(leftLastActiveTime, max(engine.lastMouseMoveTime, leftPhysics.lastLocalInteractTime))
+        rightLastActiveTime = max(rightLastActiveTime, rightPhysics.lastLocalInteractTime)
+        let leftIdleSeconds = CGFloat(max(0, now - leftLastActiveTime))
+        let rightIdleSeconds = CGFloat(max(0, now - rightLastActiveTime))
+        leftPhysics.roleIdleOverrideSeconds = leftIdleSeconds
+        rightPhysics.roleIdleOverrideSeconds = rightIdleSeconds
+
         // Reset transient duo overrides each frame before applying active social state
         clearDuoOverrides(on: leftPhysics)
         clearDuoOverrides(on: rightPhysics)
 
-        // Auto-schedule random social interactions when awake & idle
-        let lastAnyActivity = max(engine.lastKeyActivityTime, engine.lastMouseMoveTime)
-        let idleSeconds = lastAnyActivity > 0 ? (now - lastAnyActivity) : 10.0
-
+        // Mutual exclusion: never start an automatic Duo interaction during solo play or belly-up!
+        let soloBusy = isAnySoloPlaying || leftPhysics.bellyUpBlend > 0.01 || rightPhysics.bellyUpBlend > 0.01
         if interactionKind == .none {
-            if engine.activeKeys.isEmpty
-                && !isAnySoloPlaying
-                && idleSeconds > 3.0
+            if soloBusy {
+                if nextAutoInteractionTimer < 8.0 {
+                    nextAutoInteractionTimer = CGFloat.random(in: 8.0...15.0)
+                }
+            } else if engine.activeKeys.isEmpty
+                && min(leftIdleSeconds, rightIdleSeconds) > 3.0
                 && leftPhysics.sleepiness < 0.45
                 && rightPhysics.sleepiness < 0.45 {
                 nextAutoInteractionTimer -= dt
@@ -356,7 +444,7 @@ final class DuoEngine {
             }
         }
 
-        // Advance active interaction or snuggleNap
+        // Advance active interaction, snuggleNap, or Partner Glance ("伙伴围观反应")
         if interactionKind != .none {
             interactionElapsed += dt
             if interactionDuration > 0 {
@@ -368,25 +456,60 @@ final class DuoEngine {
             if interactionElapsed >= interactionDuration {
                 cancelActiveInteraction()
             } else {
-                applyActiveInteraction(dt: dt)
+                applyActiveInteraction(dt: dt, spacing: S)
             }
         } else {
-            // Snuggle nap: shift both slightly inward (±6pt) while curled up sleepy together!
+            // Snuggle nap: lean inward dynamically (`contactSpacing = 54`) while curled up sleepy together!
             let minSleep = min(leftPhysics.sleepiness, rightPhysics.sleepiness)
             if minSleep > 0.65 {
+                let contactSpacing: CGFloat = 54.0
+                let travel = max(0, (S - contactSpacing) * 0.5)
                 let napBlend = min(1.0, (minSleep - 0.65) / 0.30)
-                leftPhysics.duoBodyShiftOffset = 6.0 * napBlend
-                rightPhysics.duoBodyShiftOffset = -6.0 * napBlend
+                leftPhysics.duoBodyShiftOffset = travel * napBlend
+                rightPhysics.duoBodyShiftOffset = -travel * napBlend
+            }
+
+            // Partner Glance: idle awake partner gently turns head to watch its solo-playing buddy!
+            let leftHasActiveKeys = engine.activeKeys.contains {
+                $0.visualKey == .space ? leftPhysics.duoAssignedSpace : $0.prefersLeftPaw
+            }
+            let rightHasActiveKeys = engine.activeKeys.contains {
+                $0.visualKey == .space ? rightPhysics.duoAssignedSpace : !$0.prefersLeftPaw
+            }
+            let leftTypingRecently = leftHasActiveKeys || (leftLastKeyTime > 0 && (now - leftLastKeyTime) < 1.5)
+            let rightTypingRecently = rightHasActiveKeys || (rightLastKeyTime > 0 && (now - rightLastKeyTime) < 1.5)
+
+            if leftPhysics.isSoloPlaying
+                && rightPhysics.sleepiness < 0.5
+                && !rightPhysics.isSoloPlaying
+                && !rightTypingRecently {
+                let glanceEnv = smoothEnvelope(leftPhysics.soloPlayProgress, fadeIn: 0.12, fadeOut: 0.16)
+                rightPhysics.duoHeadYawOverride = -0.48 * glanceEnv
+                rightPhysics.duoHeadPitchOverride = 0.12 * glanceEnv
+            } else if rightPhysics.isSoloPlaying
+                && leftPhysics.sleepiness < 0.5
+                && !leftPhysics.isSoloPlaying
+                && !leftTypingRecently {
+                let glanceEnv = smoothEnvelope(rightPhysics.soloPlayProgress, fadeIn: 0.12, fadeOut: 0.16)
+                leftPhysics.duoHeadYawOverride = 0.48 * glanceEnv
+                leftPhysics.duoHeadPitchOverride = 0.12 * glanceEnv
             }
         }
 
         let duoActiveNow = (interactionKind != .none)
+        let duoBusyNow = isInteractionActive
         leftPhysics.isDuoInteractionActive = duoActiveNow
         rightPhysics.isDuoInteractionActive = duoActiveNow
+        leftPhysics.allowAutonomousSoloPlay = !duoBusyNow && !rightPhysics.isSoloPlaying && rightPhysics.bellyUpBlend <= 0.01
+        rightPhysics.allowAutonomousSoloPlay = !duoBusyNow && !leftPhysics.isSoloPlaying && leftPhysics.bellyUpBlend <= 0.01
 
         // Step both buddies' physics (poll global mouse once on leftPhysics to avoid double velocity decay!)
         leftPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen, pollGlobalMouse: true)
         rightPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen, pollGlobalMouse: false)
+
+        // Sync back any local interactions triggered inside CatPhysics.step (e.g. tail hover)
+        leftLastActiveTime = max(leftLastActiveTime, leftPhysics.lastLocalInteractTime)
+        rightLastActiveTime = max(rightLastActiveTime, rightPhysics.lastLocalInteractTime)
 
         // Update floating duo hearts & impact starbursts
         for i in duoSparks.indices.reversed() {
@@ -418,8 +541,9 @@ final class DuoEngine {
         return 1.0
     }
 
-    private func applyActiveInteraction(dt: CGFloat) {
+    private func applyActiveInteraction(dt: CGFloat, spacing S: CGFloat) {
         let p = interactionProgress
+        let midX: CGFloat = 188.0 + 0.5 * S
         sparkCooldown = max(0, sparkCooldown - dt)
 
         switch interactionKind {
@@ -427,10 +551,12 @@ final class DuoEngine {
             break
 
         case .snuggle:
-            // 3.8s: lean inward cheek-to-cheek, blissful squint, warm pink hearts floating between heads
+            // 3.8s: lean inward cheek-to-cheek (`contactSpacing = 54`), blissful squint, warm pink hearts at `midX`
+            let contactSpacing: CGFloat = 54.0
+            let travel = max(0, (S - contactSpacing) * 0.5)
             let env = smoothEnvelope(p, fadeIn: 0.16, fadeOut: 0.22)
-            leftPhysics.duoBodyShiftOffset = 14.0 * env
-            rightPhysics.duoBodyShiftOffset = -14.0 * env
+            leftPhysics.duoBodyShiftOffset = travel * env
+            rightPhysics.duoBodyShiftOffset = -travel * env
 
             leftPhysics.duoHeadYawOverride = 0.42 * env
             rightPhysics.duoHeadYawOverride = -0.42 * env
@@ -446,24 +572,28 @@ final class DuoEngine {
                 sparkCooldown = 0.56
                 spawnHeart(
                     at: CGPoint(
-                        x: 228 + CGFloat.random(in: -14...14),
+                        x: midX + CGFloat.random(in: -14...14),
                         y: 124 + CGFloat.random(in: -10...12)
                     )
                 )
             }
 
         case .playFight:
-            // 4.2s: instigator dilates hunting pupils & rapid-fire baps partner's cheek,
-            // victim flattens ears/dodges & slaps back, comic golden starburst sparks pop between them!
+            // 4.2s: hop inward to `contactSpacing = 76`, instigator rapid-fire baps partner's cheek,
+            // victim flattens ears/dodges & slaps back, comic golden starburst sparks pop at `midX`!
+            let contactSpacing: CGFloat = 76.0
+            let travel = max(0, (S - contactSpacing) * 0.5)
+            let hopEnv = smoothEnvelope(p, fadeIn: 0.16, fadeOut: 0.14)
             let instigator = instigatorIsLeft ? leftPhysics : rightPhysics
             let victim = instigatorIsLeft ? rightPhysics : leftPhysics
             let dir: CGFloat = instigatorIsLeft ? 1.0 : -1.0
 
             if p < 0.18 {
-                // Wind-up lock-on
+                // Wind-up lock-on & hop inward
                 let u = p / 0.18
                 instigator.duoHuntBoost = 0.95 * u
-                instigator.duoBodyShiftOffset = dir * 7.0 * u
+                instigator.duoBodyShiftOffset = dir * (travel * hopEnv + 7.0 * u)
+                victim.duoBodyShiftOffset = -dir * travel * hopEnv
                 instigator.duoHeadYawOverride = dir * 0.78 * u
                 victim.duoHeadYawOverride = -dir * 0.55 * u
             } else if p < 0.56 {
@@ -473,25 +603,25 @@ final class DuoEngine {
                 let strike = max(0, bapWave)
 
                 instigator.duoHuntBoost = 1.0
-                instigator.duoBodyShiftOffset = dir * (9.0 + strike * 3.0)
+                instigator.duoBodyShiftOffset = dir * (travel + 9.0 + strike * 3.0)
                 instigator.duoHeadYawOverride = dir * 0.85
                 instigator.duoHeadTiltOverride = dir * (-0.08 + strike * 0.10)
 
                 if instigatorIsLeft {
-                    leftPhysics.duoPawOverride.right = CGPoint(x: 214 + strike * 32, y: 158 - strike * 26)
+                    leftPhysics.duoPawOverride.right = CGPoint(x: 214 + travel + strike * 32, y: 158 - strike * 26)
                 } else {
-                    rightPhysics.duoPawOverride.left = CGPoint(x: 154 - strike * 32, y: 158 - strike * 26)
+                    rightPhysics.duoPawOverride.left = CGPoint(x: 154 - travel - strike * 32, y: 158 - strike * 26)
                 }
 
                 victim.duoEarFoldBoost = 0.78
                 victim.duoAngerBoost = 0.65
-                victim.duoBodyShiftOffset = dir * (8.0 + strike * 7.0)
+                victim.duoBodyShiftOffset = -dir * travel + dir * (8.0 + strike * 7.0)
                 victim.duoHeadYawOverride = -dir * 0.65
                 victim.duoHeadTiltOverride = dir * (0.14 + strike * 0.12)
 
                 if bapWave > 0.84 && sparkCooldown <= 0 {
                     sparkCooldown = 0.22
-                    spawnImpactBurst(at: CGPoint(x: 228 + dir * 10, y: 132 + CGFloat.random(in: -10...10)))
+                    spawnImpactBurst(at: CGPoint(x: midX + dir * 10, y: 132 + CGFloat.random(in: -10...10)))
                     victim.earTwitch.velocity += dir * 4.5
                 }
             } else if p < 0.86 {
@@ -503,29 +633,31 @@ final class DuoEngine {
                 victim.duoAngerBoost = 0.95
                 victim.duoHuntBoost = 0.75
                 victim.duoEarFoldBoost = 0.45
-                victim.duoBodyShiftOffset = -dir * (8.0 + strike * 3.0)
+                victim.duoBodyShiftOffset = -dir * (travel + 8.0 + strike * 3.0)
                 victim.duoHeadYawOverride = -dir * 0.85
                 victim.duoHeadTiltOverride = -dir * (-0.06 + strike * 0.10)
 
                 if instigatorIsLeft {
-                    rightPhysics.duoPawOverride.left = CGPoint(x: 154 - strike * 32, y: 158 - strike * 26)
+                    rightPhysics.duoPawOverride.left = CGPoint(x: 154 - travel - strike * 32, y: 158 - strike * 26)
                 } else {
-                    leftPhysics.duoPawOverride.right = CGPoint(x: 214 + strike * 32, y: 158 - strike * 26)
+                    leftPhysics.duoPawOverride.right = CGPoint(x: 214 + travel + strike * 32, y: 158 - strike * 26)
                 }
 
                 instigator.duoEarFoldBoost = 0.68
-                instigator.duoBodyShiftOffset = -dir * (8.0 + strike * 7.0)
+                instigator.duoBodyShiftOffset = dir * travel - dir * (8.0 + strike * 7.0)
                 instigator.duoHeadYawOverride = dir * 0.60
                 instigator.duoHeadTiltOverride = -dir * (0.14 + strike * 0.12)
 
                 if counterWave > 0.84 && sparkCooldown <= 0 {
                     sparkCooldown = 0.22
-                    spawnImpactBurst(at: CGPoint(x: 228 - dir * 10, y: 132 + CGFloat.random(in: -10...10)))
+                    spawnImpactBurst(at: CGPoint(x: midX - dir * 10, y: 132 + CGFloat.random(in: -10...10)))
                     instigator.earTwitch.velocity -= dir * 4.5
                 }
             } else {
-                // Smooth settle back to neutral
+                // Smooth settle back to spacing S
                 let u = max(0, 1.0 - (p - 0.86) / 0.14)
+                instigator.duoBodyShiftOffset = dir * travel * hopEnv
+                victim.duoBodyShiftOffset = -dir * travel * hopEnv
                 instigator.duoEarFoldBoost = 0.30 * u
                 victim.duoAngerBoost = 0.35 * u
                 instigator.duoHeadYawOverride = dir * 0.35 * u
@@ -533,13 +665,16 @@ final class DuoEngine {
             }
 
         case .boopPlay:
-            // 3.2s: one gently pokes partner's shoulder & tilts head curiously, partner looks back & twitches ears
+            // 3.2s: lean inward to `contactSpacing = 78`, gently poke partner's shoulder & tilt head curiously
+            let contactSpacing: CGFloat = 78.0
+            let travel = max(0, (S - contactSpacing) * 0.5)
             let poker = instigatorIsLeft ? leftPhysics : rightPhysics
             let partner = instigatorIsLeft ? rightPhysics : leftPhysics
             let dir: CGFloat = instigatorIsLeft ? 1.0 : -1.0
 
             let pokeEnv = smoothEnvelope(p, fadeIn: 0.15, fadeOut: 0.20)
-            poker.duoBodyShiftOffset = dir * 7.0 * pokeEnv
+            poker.duoBodyShiftOffset = dir * (travel + 7.0) * pokeEnv
+            partner.duoBodyShiftOffset = -dir * travel * pokeEnv
             poker.duoHeadYawOverride = dir * 0.65 * pokeEnv
             poker.duoHeadTiltOverride = -dir * 0.18 * pokeEnv
 
@@ -549,9 +684,9 @@ final class DuoEngine {
                 let boopPulse = max(0, wave)
 
                 if instigatorIsLeft {
-                    leftPhysics.duoPawOverride.right = CGPoint(x: 214 + boopPulse * 20, y: 192 - boopPulse * 14)
+                    leftPhysics.duoPawOverride.right = CGPoint(x: 214 + travel + boopPulse * 20, y: 192 - boopPulse * 14)
                 } else {
-                    rightPhysics.duoPawOverride.left = CGPoint(x: 154 - boopPulse * 20, y: 192 - boopPulse * 14)
+                    rightPhysics.duoPawOverride.left = CGPoint(x: 154 - travel - boopPulse * 20, y: 192 - boopPulse * 14)
                 }
 
                 if wave > 0.88 && sparkCooldown <= 0 && boopTwitchCount < 2 {
@@ -569,7 +704,7 @@ final class DuoEngine {
                     partner.duoSnuggleSquint = 0.48 * reactEnv
                     if !boopHeartSpawned {
                         boopHeartSpawned = true
-                        spawnHeart(at: CGPoint(x: 228, y: 128))
+                        spawnHeart(at: CGPoint(x: midX, y: 128))
                     }
                 }
             }

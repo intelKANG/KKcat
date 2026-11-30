@@ -100,6 +100,20 @@ enum DuoActivityFrequency: String, CaseIterable {
     case lively = "lively"
 }
 
+enum DuoSpacing: String, CaseIterable {
+    case cozy = "cozy"         // 76pt
+    case balanced = "balanced" // 96pt (NEW DEFAULT — chubby Milkee never blocks Matcha!)
+    case roomy = "roomy"       // 112pt
+
+    var points: CGFloat {
+        switch self {
+        case .cozy:     return 76.0
+        case .balanced: return 96.0
+        case .roomy:    return 112.0
+        }
+    }
+}
+
 final class CatSettings {
     static let shared = CatSettings()
 
@@ -217,6 +231,9 @@ final class CatSettings {
     var duoFrequency: DuoActivityFrequency {
         didSet { UserDefaults.standard.set(duoFrequency.rawValue, forKey: "kkPaw.DuoFrequency") }
     }
+    var duoSpacing: DuoSpacing {
+        didSet { UserDefaults.standard.set(duoSpacing.rawValue, forKey: "kkPaw.DuoSpacing") }
+    }
     var totalPetCount: Int {
         didSet { UserDefaults.standard.set(totalPetCount, forKey: "kkPaw.PetCount") }
     }
@@ -282,6 +299,12 @@ final class CatSettings {
             duoFrequency = freq
         } else {
             duoFrequency = .normal
+        }
+        if let rawSpacing = Self.readString(d, "DuoSpacing"),
+           let spacing = DuoSpacing(rawValue: rawSpacing) {
+            duoSpacing = spacing
+        } else {
+            duoSpacing = .balanced
         }
         totalPetCount = max(0, Self.readInt(d, "PetCount", default: 0))
         autoCheckUpdates = Self.readBool(d, "AutoCheckUpdates", default: true)
@@ -397,7 +420,9 @@ final class CatPhysics {
     // Logical canvas dimensions
     static let canvasSize = CGSize(width: 360, height: 320)
     static let soloCanvasSize = CGSize(width: 360, height: 320)
-    static let duoCanvasSize = CGSize(width: 448, height: 320)
+    static var duoCanvasSize: CGSize {
+        CGSize(width: 368.0 + CatSettings.shared.duoSpacing.points, height: 320.0)
+    }
     static var activeCanvasSize: CGSize { CatSettings.shared.duoMode ? duoCanvasSize : soloCanvasSize }
 
     enum DuoRole {
@@ -405,6 +430,12 @@ final class CatPhysics {
     }
 
     var duoRole: DuoRole = .solo
+    /// `0` in Solo Mode; `-1` for left buddy, `+1` for right buddy in Duo Mode (set by `DuoEngine.step`).
+    var soloSideSign: CGFloat = 0
+    /// `nil` in Solo Mode (uses global input idle); in Duo Mode, `DuoEngine` sets independent per-buddy idle seconds.
+    var roleIdleOverrideSeconds: CGFloat? = nil
+    /// Gates spontaneous idle solo plays (`false` while a Duo interaction is active or partner is already `isSoloPlaying`).
+    var allowAutonomousSoloPlay: Bool = true
     var mirrorTail: Bool { duoRole == .left }
     var phaseOffset: CGFloat = 0 {
         didSet {
@@ -420,6 +451,7 @@ final class CatPhysics {
     var duoPawOverride: (left: CGPoint?, right: CGPoint?) = (nil, nil)
     var duoBodyShiftOffset: CGFloat = 0
     var duoHeadYawOverride: CGFloat? = nil
+    var duoHeadPitchOverride: CGFloat? = nil
     var duoHeadTiltOverride: CGFloat? = nil
     var duoEarFoldBoost: CGFloat = 0
     var duoAngerBoost: CGFloat = 0
@@ -427,22 +459,28 @@ final class CatPhysics {
     var duoSnuggleSquint: CGFloat = 0
     /// In duo mode, indicates whether `.space` is currently assigned to this buddy.
     var duoAssignedSpace: Bool = false
+    var duoKeyOffsetX: CGFloat? = nil
+    var duoWorldOffsetX: CGFloat? = nil
 
     /// Horizontal offset from this buddy's local coordinate frame to the shared keyboard/mouse frame.
     var localKeyOffsetX: CGFloat {
+        if let override = duoKeyOffsetX { return override }
+        let s = CatSettings.shared.duoSpacing.points
         switch duoRole {
         case .solo:  return 0
-        case .left:  return 40.0
-        case .right: return -40.0
+        case .left:  return 0.5 * s
+        case .right: return -0.5 * s
         }
     }
 
     /// Horizontal offset of this buddy's local coordinate frame inside the world canvas.
     var worldOffsetX: CGFloat {
+        if let override = duoWorldOffsetX { return override }
+        let s = CatSettings.shared.duoSpacing.points
         switch duoRole {
         case .solo:  return 0
         case .left:  return 4.0
-        case .right: return 84.0
+        case .right: return 4.0 + s
         }
     }
 
@@ -597,9 +635,25 @@ final class CatPhysics {
     private var bigStretchSprung = false
     private var snackMunchSparklesSpawned = false
     private var bellySparkleCooldown: CGFloat = 0
-    private var milkeeIdlePlayCooldown: CGFloat = CGFloat.random(in: 65.0...110.0)
+    private var autonomousSoloPlayCooldown: CGFloat = CGFloat.random(in: 45.0...85.0)
     private var lastSpontaneousMilkeeKind: SoloPlayKind = .bellyUpCute
+    private var lastSpontaneousUniversalKind: SoloPlayKind = .happyWave
+    private(set) var lastLocalInteractTime: CFTimeInterval = 0
+    private(set) var lastOwnKeyTime: CFTimeInterval = 0
     var isSoloPlaying: Bool { soloPlayTimer > 0.01 }
+
+    private var isPlushSleepyCoat: Bool {
+        switch assignedCoat {
+        case .silverShaded, .silverWuhua, .orangeWhite:
+            return true
+        case .tabbyMittens, .siamese, .shorthair, .classicBlack:
+            return false
+        }
+    }
+
+    func setAutonomousSoloPlayCooldown(_ seconds: CGFloat) {
+        autonomousSoloPlayCooldown = max(5.0, seconds)
+    }
 
     func applySettingsCoat(_ coat: CatCoatTheme) {
         isSyncingSettingsCoat = true
@@ -611,7 +665,7 @@ final class CatPhysics {
         if newCoat == .silverShaded {
             milkeeExclusiveIntroRemaining = 2
             soloPlayQueue = [.snackMunch, .bellyUpCute] + Self.universalSoloPlayKinds.shuffled()
-            milkeeIdlePlayCooldown = CGFloat.random(in: 65.0...110.0)
+            autonomousSoloPlayCooldown = CGFloat.random(in: 45.0...85.0)
         } else {
             milkeeExclusiveIntroRemaining = 0
             soloPlayQueue.removeAll { $0 == .snackMunch || $0 == .bellyUpCute }
@@ -722,7 +776,28 @@ final class CatPhysics {
         }
 
         let kind = soloPlayQueue.removeFirst()
+        lastLocalInteractTime = CACurrentMediaTime()
         startSoloPlay(kind)
+    }
+
+    private func startAutonomousSoloPlay() {
+        let nextKind: SoloPlayKind
+        if assignedCoat == .silverShaded {
+            if Double.random(in: 0..<1) < 0.65 {
+                nextKind = (lastSpontaneousMilkeeKind == .snackMunch) ? .bellyUpCute : .snackMunch
+                lastSpontaneousMilkeeKind = nextKind
+            } else {
+                let candidates = Self.universalSoloPlayKinds.filter { $0 != soloPlayKind }
+                nextKind = candidates.randomElement() ?? .yarnBall
+            }
+        } else {
+            let candidates = Self.universalSoloPlayKinds.filter { $0 != lastSpontaneousUniversalKind && $0 != soloPlayKind }
+            nextKind = candidates.randomElement()
+                ?? Self.universalSoloPlayKinds.filter { $0 != lastSpontaneousUniversalKind }.randomElement()
+                ?? .yarnBall
+            lastSpontaneousUniversalKind = nextKind
+        }
+        startSoloPlay(nextKind)
     }
 
     private func startSoloPlay(_ kind: SoloPlayKind) {
@@ -752,13 +827,12 @@ final class CatPhysics {
 
         soloPlayElapsed = 0
         soloPlayTimer = soloPlayDuration
-        if kind == .snackMunch || kind == .bellyUpCute {
-            milkeeIdlePlayCooldown = CGFloat.random(in: 65.0...110.0)
-        }
+        autonomousSoloPlayCooldown = CGFloat.random(in: 45.0...85.0)
+        let outwardBias: CGFloat = (soloSideSign != 0) ? (soloSideSign * 16.0) : 0.0
 
         switch kind {
         case .yarnBall:
-            yarnBallPos = CGPoint(x: 184, y: 248)
+            yarnBallPos = CGPoint(x: 184.0 + outwardBias, y: 248.0)
             yarnBallSpin = 0
             bodySquash.velocity -= 1.2
             earTwitch.velocity += 3.2
@@ -776,7 +850,7 @@ final class CatPhysics {
             tailFlick.x.velocity += 120
 
         case .butterflyChase:
-            butterflyPos = CGPoint(x: 184, y: 74)
+            butterflyPos = CGPoint(x: 184.0 + outwardBias, y: 74.0)
             butterflyWingPhase = 0
             headOffsetY.velocity -= 18
             earTwitch.velocity += 3.5
@@ -846,6 +920,8 @@ final class CatPhysics {
 
     func triggerKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil, spawnBadge: Bool = true) {
         let now = timestamp ?? CACurrentMediaTime()
+        lastOwnKeyTime = now
+        lastLocalInteractTime = now
         let vk = key.visualKey
         keyGlow[vk] = 1.0
 
@@ -903,6 +979,7 @@ final class CatPhysics {
         sleepiness = 0
         if isDown {
             let now = CACurrentMediaTime()
+            lastLocalInteractTime = now
             if button == 0 {
                 mousePressLeft.target = 1.0
                 leftPaw.y.velocity += 130
@@ -934,6 +1011,7 @@ final class CatPhysics {
     func setDragging(_ dragging: Bool, dragDx: CGFloat = 0, dragDy: CGFloat = 0) {
         isScruffDragging = dragging
         if dragging {
+            lastLocalInteractTime = CACurrentMediaTime()
             scruffDragDx = dragDx
             scruffDragDy = dragDy
             sleepiness = 0
@@ -1034,6 +1112,7 @@ final class CatPhysics {
             tailFlickHold = 0.30
             tailAgility.target = 1.0
             sleepiness = max(0, sleepiness - 0.15)
+            lastLocalInteractTime = CACurrentMediaTime()
         }
     }
 
@@ -1042,6 +1121,7 @@ final class CatPhysics {
         guard CatSettings.shared.petInteraction else { return }
         let now = timestamp ?? CACurrentMediaTime()
         lastPetTime = now
+        lastLocalInteractTime = now
         petCursorCanvasPos = canvasPoint
         sleepiness = 0
 
@@ -1166,18 +1246,36 @@ final class CatPhysics {
                 snackMunchPhase = 0
                 snackCheekPuff = 0
                 let phase = t * 2.55
-                let ballX = 184.0 + sin(phase) * 62.0
+                let amp: CGFloat = (soloSideSign == 0) ? 62.0 : 48.0
+                let rawBallX = 184.0 + soloSideSign * 16.0 + sin(phase) * amp
+                let ballX: CGFloat
+                if soloSideSign < 0 {
+                    ballX = max(118.0, min(212.0, rawBallX))
+                } else if soloSideSign > 0 {
+                    ballX = max(156.0, min(250.0, rawBallX))
+                } else {
+                    ballX = rawBallX
+                }
                 let hop = abs(sin(phase * 2.0))
                 let ballY = 254.0 - hop * 16.0
-                let vx = cos(phase) * 62.0 * 2.55
+                let vx = cos(phase) * amp * 2.55
                 yarnBallPos = CGPoint(x: ballX, y: ballY)
                 yarnBallSpin += (vx / 13.5) * dt
             case .butterflyChase:
                 bellyUpBlend = 0
                 snackMunchPhase = 0
                 snackCheekPuff = 0
+                let rawButterflyX = 184.0 + soloSideSign * 16.0 + sin(t * 2.6) * 54.0
+                let butterflyX: CGFloat
+                if soloSideSign < 0 {
+                    butterflyX = max(114.0, min(220.0, rawButterflyX))
+                } else if soloSideSign > 0 {
+                    butterflyX = max(148.0, min(254.0, rawButterflyX))
+                } else {
+                    butterflyX = rawButterflyX
+                }
                 butterflyPos = CGPoint(
-                    x: 184.0 + sin(t * 2.6) * 54.0,
+                    x: butterflyX,
                     y: 74.0 + sin(t * 5.2) * 14.0
                 )
                 butterflyWingPhase += dt * 26.0
@@ -1288,31 +1386,50 @@ final class CatPhysics {
 
         // 2. Sleepy idle detection (+ cute yawn right before drifting off to sleep!)
         let lastAnyActivity = max(curLastKeyTime, max(curLastMouseMove, lastPetTime))
-        let idleSeconds = lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
+        let globalIdleSeconds: CGFloat = lastAnyActivity > 0 ? CGFloat(max(0, now - lastAnyActivity)) : 0
+        let idleSeconds: CGFloat = roleIdleOverrideSeconds ?? globalIdleSeconds
+        let hasActiveRoleKeys: Bool = {
+            if duoRole == .solo {
+                return !activeKeys.isEmpty
+            }
+            return activeKeys.contains { k in
+                if k.visualKey == .space {
+                    return duoAssignedSpace
+                }
+                return duoRole == .left ? k.prefersLeftPaw : !k.prefersLeftPaw
+            }
+        }()
 
-        // Gentle spontaneous Milkee idle trigger: when Milkee is awake & quietly idle (> 18s),
-        // spontaneously pull out kibble or roll belly-up every 65...110s!
-        if assignedCoat == .silverShaded && !isSoloPlaying && sleepiness < 0.5 && scripted == nil {
-            milkeeIdlePlayCooldown -= dt
-            if milkeeIdlePlayCooldown <= 0
-                && sleepiness < 0.25
-                && idleSeconds > 18.0
-                && activeKeys.isEmpty
-                && !isDuoInteractionActive
-                && !isScruffDragging
-                && dizzyTimer <= 0 {
-                let nextKind: SoloPlayKind = (lastSpontaneousMilkeeKind == .snackMunch) ? .bellyUpCute : .snackMunch
-                lastSpontaneousMilkeeKind = nextKind
-                milkeeIdlePlayCooldown = CGFloat.random(in: 65.0...110.0)
-                startSoloPlay(nextKind)
+        // Coat-personality yawn/sleep onset so buddies never yawn or fall asleep on the exact same frame!
+        let roleSleepStagger: CGFloat = (duoRole == .right) ? 1.8 : 0.0
+        let yawnOnsetSeconds: CGFloat = (isPlushSleepyCoat ? 38.0 : 54.0) + roleSleepStagger
+        let sleepOnsetSeconds: CGFloat = (isPlushSleepyCoat ? 42.0 : 58.0) + roleSleepStagger
+        let sleepRampDuration: CGFloat = 34.0 // 42s -> 76s for plush; 58s -> 92s for agile
+
+        // Spontaneous autonomous solo-play trigger for ALL coats (45...85s cooldown, gated by mutual exclusion!)
+        if !isSoloPlaying && sleepiness < 0.5 && scripted == nil {
+            if !allowAutonomousSoloPlay || isDuoInteractionActive {
+                if autonomousSoloPlayCooldown < 10.0 {
+                    autonomousSoloPlayCooldown = CGFloat.random(in: 12.0...22.0)
+                }
+            } else {
+                autonomousSoloPlayCooldown -= dt
+                if autonomousSoloPlayCooldown <= 0
+                    && sleepiness < 0.25
+                    && idleSeconds > 14.0
+                    && !hasActiveRoleKeys
+                    && !isScruffDragging
+                    && dizzyTimer <= 0 {
+                    startAutonomousSoloPlay()
+                }
             }
         }
-        if activeKeys.isEmpty && idleSeconds > 42 && !isYawning && !hasYawnedThisIdle {
+        if !hasActiveRoleKeys && idleSeconds > yawnOnsetSeconds && !isYawning && !hasYawnedThisIdle {
             isYawning = true
             hasYawnedThisIdle = true
             yawnTimer = 0
         }
-        if !activeKeys.isEmpty || idleSeconds < 5 {
+        if hasActiveRoleKeys || idleSeconds < 5 {
             isYawning = false
             hasYawnedThisIdle = false
             yawnAmount = max(0, yawnAmount - dt * 6.0)
@@ -1337,8 +1454,8 @@ final class CatPhysics {
             let stretchYawnU = soloProgress / 0.65
             yawnAmount = max(yawnAmount, sin(stretchYawnU * .pi) * 0.55)
         }
-        if activeKeys.isEmpty && !isScruffDragging && !isSoloPlaying && dizzyTimer <= 0 && idleSeconds > 45 {
-            let targetSleep = min(1.0, CGFloat((idleSeconds - 45) / 35.0))
+        if !hasActiveRoleKeys && !isScruffDragging && !isSoloPlaying && dizzyTimer <= 0 && idleSeconds > sleepOnsetSeconds {
+            let targetSleep = min(1.0, (idleSeconds - sleepOnsetSeconds) / sleepRampDuration)
             sleepiness += (targetSleep - sleepiness) * dt * 1.5
             if targetSleep >= 1.0 && sleepiness > 0.985 {
                 sleepiness = 1.0
@@ -1366,7 +1483,8 @@ final class CatPhysics {
         // 2b. Fast Mouse Movement -> Hunting / Stalking Mode (dilated round boba pupils + low crouch!)
         // Sustained > 10s of rapid mouse shaking -> Dizzy spiral eyes & slump beside keyboard!
         let mouseSpeed = hypot(curMouseVel.dx, curMouseVel.dy)
-        if !isScruffDragging && dizzyTimer <= 0 && mouseSpeed > 1500 && petHeadIntensity < 0.25 && petBodyIntensity < 0.25 {
+        let allowMouseHunt = (duoRole != .right) || sleepiness < 0.45
+        if allowMouseHunt && !isScruffDragging && dizzyTimer <= 0 && mouseSpeed > 1500 && petHeadIntensity < 0.25 && petBodyIntensity < 0.25 {
             // Only rapid mouse shaking/flicking triggers hunting dilation (ignore casual movement)
             let boost = min(1.0, (mouseSpeed - 1500) / 1800.0)
             huntIntensity.target = min(1.0, huntIntensity.target + (0.40 + boost * 1.25) * dt)
@@ -1469,7 +1587,8 @@ final class CatPhysics {
             angerCooldown = max(0, angerCooldown - dt)
         }
         let kpm = CGFloat(engine.currentKPM)
-        let canBuildAnger = !isScruffDragging && dizzyTimer <= 0 && scruffDizzyTimer <= 0 && sleepiness < 0.3
+        let roleTypingActive = (duoRole == .solo) || hasActiveRoleKeys || idleSeconds < 1.5
+        let canBuildAnger = roleTypingActive && !isScruffDragging && dizzyTimer <= 0 && scruffDizzyTimer <= 0 && sleepiness < 0.3
         if angerEpisodeTimer > 0 {
             if isScruffDragging || dizzyTimer > 0 || scruffDizzyTimer > 0 {
                 angerEpisodeTimer = 0
@@ -1842,11 +1961,11 @@ final class CatPhysics {
                     let s = (1.0 - f) / 0.20
                     lift = s * s * (3 - 2 * s)
                 }
-                let deskX = soloSeatX + 21.0
+                let deskX = (soloSideSign < 0) ? (soloSeatX - 28.0) : (soloSeatX + 21.0)
                 let deskY: CGFloat = 236.0
                 let mouthX = soloSeatX + sin(snackMunchPhase * 0.5) * 2.2
                 let mouthY: CGFloat = 158.0 + sin(snackMunchPhase) * 3.2
-                let scoopArcX = sin(lift * .pi) * 5.5
+                let scoopArcX = sin(lift * .pi) * ((soloSideSign < 0) ? -5.5 : 5.5)
                 let targetX = deskX + (mouthX - deskX) * lift + scoopArcX
                 let targetY = deskY + (mouthY - deskY) * lift
                 rightPaw.target = CGPoint(
@@ -1945,8 +2064,12 @@ final class CatPhysics {
             targetShiftX = (avgX - 184) * 0.14
             targetBodyTilt = (avgX - 184) * 0.0011
         }
-        bodyShiftX.target = max(-16, min(16, targetShiftX)) + duoBodyShiftOffset
-        bodyTilt.target = max(-0.12, min(0.12, targetBodyTilt)) + scruffSwing.value * scruff
+        let dizzyOutwardRaw = max(0, min(1, (dizzy - 0.35) / 0.65))
+        let dizzyOutwardEase = dizzyOutwardRaw * dizzyOutwardRaw * (3 - 2 * dizzyOutwardRaw)
+        let dizzyOutwardShift: CGFloat = (soloSideSign != 0) ? (soloSideSign * 24.0 * dizzyOutwardEase) : 0
+        let dizzyOutwardTilt: CGFloat = (soloSideSign != 0) ? (soloSideSign * 0.12 * dizzy) : 0
+        bodyShiftX.target = max(-16, min(16, targetShiftX)) + duoBodyShiftOffset + dizzyOutwardShift
+        bodyTilt.target = max(-0.12, min(0.12, targetBodyTilt)) + scruffSwing.value * scruff + dizzyOutwardTilt
         // Keep body sleek & natural during lie/dizzy (zero fat distortion; renderer handles smooth rigid fall & forward sprawl!)
         let crouchHunt = (isSoloPlaying && soloPlayKind == .bellyUpCute) ? 0 : hunt
         var targetBodySquash: CGFloat = 1.0 - crouchHunt * 0.11 + scruff * 0.16
@@ -2002,7 +2125,8 @@ final class CatPhysics {
 
         // 5. 2.5D Head Turning (Yaw + Pitch) + Eye Tracking!
         // Head smoothly turns in pseudo-3D toward the mouse cursor (or subtly nods down toward keys while typing).
-        let typingRecently = !activeKeys.isEmpty || (now - curLastKeyTime < 0.65)
+        let effectiveLastKeyTime = (duoRole == .solo) ? curLastKeyTime : lastOwnKeyTime
+        let typingRecently = hasActiveRoleKeys || (effectiveLastKeyTime > 0 && (now - effectiveLastKeyTime < 0.65))
         let mouseMovedRecently = (now - curLastMouseMove < 1.2)
         let eyeOriginCanvas = CGPoint(x: CatPhysics.seatAnchor.x + bodyShiftX.value, y: 124 + headOffsetY.value)
 
@@ -2046,7 +2170,7 @@ final class CatPhysics {
         var soloTiltOverride: CGFloat? = nil
         if let yawOverride = duoHeadYawOverride {
             headYaw.target = max(-1.0, min(1.0, yawOverride))
-            headPitch.target = 0.05
+            headPitch.target = max(-1.0, min(1.0, duoHeadPitchOverride ?? 0.05))
         } else if soloEnv > 0.01 && soloPlayKind != .happyWave {
             switch soloPlayKind {
             case .yarnBall:
@@ -2114,7 +2238,11 @@ final class CatPhysics {
 
         // Eyes lead slightly ahead of the 2.5D head turn
         if let yawOverride = duoHeadYawOverride {
-            eyeGaze.target = CGPoint(x: max(-1.0, min(1.0, yawOverride * 0.92)), y: 0.05)
+            let pitchOverride = duoHeadPitchOverride ?? 0.05
+            eyeGaze.target = CGPoint(
+                x: max(-1.0, min(1.0, yawOverride * 0.92)),
+                y: max(-1.0, min(1.0, pitchOverride * 0.92))
+            )
         } else if let soloEyeTarget = soloEyeGazeOverride {
             eyeGaze.target = soloEyeTarget
         } else {
@@ -2149,13 +2277,15 @@ final class CatPhysics {
 
         // 7. Tail wag speed reacts organically to energy / petting / hunting tension!
         if sleepiness < 0.98 {
-            let kpmBoost = min(2.4, CGFloat(engine.currentKPM) / 160.0)
+            let kpmBoost = (duoRole != .solo && !hasActiveRoleKeys && idleSeconds > 3.0)
+                ? 0
+                : min(2.4, CGFloat(engine.currentKPM) / 160.0)
             let petBoost = max(petHeadIntensity, petBodyIntensity) * 1.4
             let huntBoost = hunt * 2.8
             let agilityBoost = max(0, min(1, tailAgility.value)) * 3.2
             let angerBoost = anger * 3.5
             let soloBoost = soloEnv * 2.6
-            let calmFactor = (activeKeys.isEmpty && idleSeconds > 4.0)
+            let calmFactor = (!hasActiveRoleKeys && idleSeconds > 4.0)
                 ? max(0.28, 1.0 - CGFloat(min(1.0, (idleSeconds - 4.0) / 8.0)) * 0.72)
                 : 1.0
             let baseTailSpeed = max(0, (1.85 - sleepiness * 1.1) * calmFactor)

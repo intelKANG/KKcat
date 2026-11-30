@@ -619,7 +619,7 @@ enum CatRenderer {
         return CGRect(x: size.width * 0.5 - pillW * 0.5, y: 298 - pillH * 0.5, width: pillW, height: pillH)
     }
 
-    /// Edit-mode hit test in unflipped active canvas coordinates (360x320 solo, 448x320 duo):
+    /// Edit-mode hit test in unflipped active canvas coordinates (360x320 solo, (368+spacing)x320 duo):
     /// 0..3 = corner resize handles, 10 = flip button, 11 = done button, 13 = scale reset badge, 12 = inside edit box, -1 = outside.
     static func hitTestEditOverlay(point p: CGPoint) -> Int {
         if editFlipButtonRect.insetBy(dx: -2, dy: -2).contains(p) { return 10 }
@@ -647,18 +647,21 @@ enum CatRenderer {
         }
 
         let cx = CatPhysics.seatAnchor.x + physics.bodyShiftX.value
-        let headCenter = headHitCenter(for: physics, coat: CatSettings.shared.coatTheme)
+        let isBellyUp = physics.bellyUpBlend > 0.35
+        let headCenter = isBellyUp
+            ? CGPoint(x: cx - 1.5, y: 118.5)
+            : headHitCenter(for: physics, coat: CatSettings.shared.coatTheme)
 
         // Head hit ellipse (strictly on the cat's head — never overlaps keyboard)
-        let hdx = (p.x - headCenter.x) / 44.0
-        let hdy = (p.y - headCenter.y) / 38.0
+        let hdx = (p.x - headCenter.x) / (isBellyUp ? 48.0 : 44.0)
+        let hdy = (p.y - headCenter.y) / (isBellyUp ? 34.0 : 38.0)
         if hdx * hdx + hdy * hdy <= 1.0 {
             return .head
         }
 
-        // Torso + keyboard area hit check
-        let bdx = (p.x - cx) / 58.0
-        let bdy = (p.y - 196.0) / 56.0
+        // Torso + keyboard area hit check (wider plush belly hitbox when belly-up!)
+        let bdx = (p.x - cx) / (isBellyUp ? 68.0 : 58.0)
+        let bdy = (p.y - (isBellyUp ? 184.0 : 196.0)) / (isBellyUp ? 60.0 : 56.0)
         if bdx * bdx + bdy * bdy <= 1.0 {
             return .body
         }
@@ -672,7 +675,7 @@ enum CatRenderer {
         return .none
     }
 
-    /// Hit test in active canvas coordinates (360x320 solo, 448x320 duo) distinguishing Left vs Right Buddy.
+    /// Hit test in active canvas coordinates (360x320 solo, (368+spacing)x320 duo) distinguishing Left vs Right Buddy.
     static func hitTestDuo(
         point p: CGPoint,
         leftPhysics: CatPhysics,
@@ -688,28 +691,44 @@ enum CatRenderer {
             return (hitTest(point: p, physics: leftPhysics, showPermissionPill: false), false)
         }
 
-        let leftPt = CGPoint(x: p.x - 4.0, y: p.y)
-        let rightPt = CGPoint(x: p.x - 84.0, y: p.y)
+        let spacing = settings.duoSpacing.points
+        let leftDuoX: CGFloat = 4.0
+        let rightDuoX: CGFloat = 4.0 + spacing
+        let kbDuoOffsetX: CGFloat = 4.0 + spacing * 0.5
 
-        let leftHead = headHitCenter(for: leftPhysics, coat: settings.coatTheme)
-        let rightHead = headHitCenter(for: rightPhysics, coat: settings.partnerCoatTheme)
+        let leftPt = CGPoint(x: p.x - leftDuoX, y: p.y)
+        let rightPt = CGPoint(x: p.x - rightDuoX, y: p.y)
 
-        let lhd = pow((leftPt.x - leftHead.x) / 44.0, 2) + pow((leftPt.y - leftHead.y) / 38.0, 2)
-        let rhd = pow((rightPt.x - rightHead.x) / 44.0, 2) + pow((rightPt.y - rightHead.y) / 38.0, 2)
+        let lcx = CatPhysics.seatAnchor.x + leftPhysics.bodyShiftX.value
+        let rcx = CatPhysics.seatAnchor.x + rightPhysics.bodyShiftX.value
+        let leftBellyUp = leftPhysics.bellyUpBlend > 0.35
+        let rightBellyUp = rightPhysics.bellyUpBlend > 0.35
+
+        let leftHead = leftBellyUp
+            ? CGPoint(x: lcx - 1.5, y: 118.5)
+            : headHitCenter(for: leftPhysics, coat: settings.coatTheme)
+        let rightHead = rightBellyUp
+            ? CGPoint(x: rcx - 1.5, y: 118.5)
+            : headHitCenter(for: rightPhysics, coat: settings.partnerCoatTheme)
+
+        let lhd = pow((leftPt.x - leftHead.x) / (leftBellyUp ? 48.0 : 44.0), 2)
+            + pow((leftPt.y - leftHead.y) / (leftBellyUp ? 34.0 : 38.0), 2)
+        let rhd = pow((rightPt.x - rightHead.x) / (rightBellyUp ? 48.0 : 44.0), 2)
+            + pow((rightPt.y - rightHead.y) / (rightBellyUp ? 34.0 : 38.0), 2)
         if lhd <= 1.0 || rhd <= 1.0 {
             return (.head, rhd < lhd)
         }
 
-        let lcx = CatPhysics.seatAnchor.x + leftPhysics.bodyShiftX.value
-        let rcx = CatPhysics.seatAnchor.x + rightPhysics.bodyShiftX.value
-        let lbd = pow((leftPt.x - lcx) / 58.0, 2) + pow((leftPt.y - 196.0) / 56.0, 2)
-        let rbd = pow((rightPt.x - rcx) / 58.0, 2) + pow((rightPt.y - 196.0) / 56.0, 2)
+        let lbd = pow((leftPt.x - lcx) / (leftBellyUp ? 68.0 : 58.0), 2)
+            + pow((leftPt.y - (leftBellyUp ? 184.0 : 196.0)) / (leftBellyUp ? 60.0 : 56.0), 2)
+        let rbd = pow((rightPt.x - rcx) / (rightBellyUp ? 68.0 : 58.0), 2)
+            + pow((rightPt.y - (rightBellyUp ? 184.0 : 196.0)) / (rightBellyUp ? 60.0 : 56.0), 2)
         if lbd <= 1.0 || rbd <= 1.0 {
             return (.body, rbd < lbd)
         }
 
-        // Shared keyboard & mouse area (centered at +44 in 448-wide duo canvas)
-        let kbRect = CGRect(x: 58.0 + 44.0, y: 232.0, width: 236.0, height: 64.0)
+        // Shared keyboard & mouse area (centered at +kbDuoOffsetX in duo canvas)
+        let kbRect = CGRect(x: 58.0 + kbDuoOffsetX, y: 232.0, width: 236.0, height: 64.0)
         if kbRect.contains(p) {
             return (.body, false)
         }
@@ -718,7 +737,7 @@ enum CatRenderer {
     }
 
     /// Draws ONLY mini mouse + angled 65% mechanical keyboard in active logical canvas coordinates
-    /// (`360x320` solo, `448x320` duo), handling `flipped` mirror and `kbOffsetX` identically to `draw`.
+    /// (`360x320` solo, `(368+spacing)x320` duo), handling `flipped` mirror and `kbOffsetX` identically to `draw`.
     static func drawDeskLayer(
         in ctx: CGContext,
         physics: CatPhysics,
@@ -730,13 +749,15 @@ enum CatRenderer {
         ctx.setShouldAntialias(true)
 
         let settings = CatSettings.shared
+        let spacing = settings.duoSpacing.points
+        let kbDuoOffsetX: CGFloat = 4.0 + spacing * 0.5
         let canvasWidth = isDuo ? CatPhysics.duoCanvasSize.width : CatPhysics.soloCanvasSize.width
         if flipped {
             ctx.translateBy(x: canvasWidth, y: 0)
             ctx.scaleBy(x: -1, y: 1)
         }
 
-        let kbOffsetX: CGFloat = isDuo ? 44.0 : 0.0
+        let kbOffsetX: CGFloat = isDuo ? kbDuoOffsetX : 0.0
         if kbOffsetX != 0 {
             ctx.translateBy(x: kbOffsetX, y: 0)
         }
@@ -753,7 +774,7 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
-    /// Draws ONE buddy (`drawBuddy`) at `xOffset` (`0` solo; `4.0` left, `84.0` right in duo)
+    /// Draws ONE buddy (`drawBuddy`) at `xOffset` (`0` solo; `4.0` left, `4.0 + spacing` right in duo)
     /// in active logical canvas coordinates, respecting `flipped` mirror identically to `draw`.
     static func drawBuddyLayer(
         in ctx: CGContext,
@@ -803,9 +824,13 @@ enum CatRenderer {
 
         let settings = CatSettings.shared
         let isDuo = settings.duoMode && rightPhysics != nil
+        let spacing = settings.duoSpacing.points
+        let leftDuoX: CGFloat = 4.0
+        let rightDuoX: CGFloat = 4.0 + spacing
+        let kbDuoOffsetX: CGFloat = 4.0 + spacing * 0.5
         let canvasSize = isDuo ? CatPhysics.duoCanvasSize : CatPhysics.soloCanvasSize
         let flipped = settings.flipHorizontal
-        let kbOffsetX: CGFloat = isDuo ? 44.0 : 0.0
+        let kbOffsetX: CGFloat = isDuo ? kbDuoOffsetX : 0.0
 
         let hasOverriddenPaws = isDuo && (
             leftPhysics.duoPawOverride.left != nil
@@ -825,13 +850,13 @@ enum CatRenderer {
             if isDuo, let rightPhysics {
                 if leftPhysics.duoPawOverride.left != nil || leftPhysics.duoPawOverride.right != nil {
                     ctx.saveGState()
-                    ctx.translateBy(x: 4.0, y: 0)
+                    ctx.translateBy(x: leftDuoX, y: 0)
                     drawOverriddenDuoPaws(in: ctx, physics: leftPhysics, coat: settings.coatTheme)
                     ctx.restoreGState()
                 }
                 if rightPhysics.duoPawOverride.left != nil || rightPhysics.duoPawOverride.right != nil {
                     ctx.saveGState()
-                    ctx.translateBy(x: 84.0, y: 0)
+                    ctx.translateBy(x: rightDuoX, y: 0)
                     drawOverriddenDuoPaws(in: ctx, physics: rightPhysics, coat: settings.partnerCoatTheme)
                     ctx.restoreGState()
                 }
@@ -862,7 +887,7 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
-    /// Main 60fps draw routine in flipped active logical coordinate space (360x320 solo, 448x320 duo).
+    /// Main 60fps draw routine in flipped active logical coordinate space (360x320 solo, (368+spacing)x320 duo).
     static func draw(
         in ctx: CGContext,
         physics: CatPhysics,
@@ -873,6 +898,12 @@ enum CatRenderer {
     ) {
         let settings = CatSettings.shared
         let isDuo = settings.duoMode && partnerPhysics != nil
+        let spacing = settings.duoSpacing.points
+        let leftDuoX: CGFloat = 4.0
+        let rightDuoX: CGFloat = 4.0 + spacing
+        let kbDuoOffsetX: CGFloat = 4.0 + spacing * 0.5
+        let kbOffsetX: CGFloat = isDuo ? kbDuoOffsetX : 0.0
+        _ = kbOffsetX
         let canvasWidth = isDuo ? CatPhysics.duoCanvasSize.width : CatPhysics.soloCanvasSize.width
         let flipped = settings.flipHorizontal
 
@@ -884,7 +915,7 @@ enum CatRenderer {
                 physics: physics,
                 coat: settings.coatTheme,
                 eyeTheme: settings.eyeTheme,
-                xOffset: 4.0,
+                xOffset: leftDuoX,
                 canvasWidth: canvasWidth,
                 flipped: flipped,
                 skipOverriddenPaws: true
@@ -894,7 +925,7 @@ enum CatRenderer {
                 physics: rightPhysics,
                 coat: settings.partnerCoatTheme,
                 eyeTheme: settings.partnerEyeTheme,
-                xOffset: 84.0,
+                xOffset: rightDuoX,
                 canvasWidth: canvasWidth,
                 flipped: flipped,
                 skipOverriddenPaws: true
@@ -4684,12 +4715,17 @@ enum CatRenderer {
         let alpha = soloPropAlpha(progress: physics.soloPlayProgress, fadeIn: 0.08, fadeOut: 0.12)
         guard alpha > 0.01 else { return }
 
+        let isOuterLeft = physics.soloSideSign < 0
         let pawPt = physics.rightPaw.point
-        let dipProximity = max(0, 1.0 - hypot(pawPt.x - 210.0, pawPt.y - 236.0) / 22.0)
+        let bowlRefX: CGFloat = isOuterLeft ? 146.0 : 222.0
+        let dipDirect = max(0, 1.0 - hypot(pawPt.x - bowlRefX, pawPt.y - 236.0) / 22.0)
+        let dipScoop = max(0, 1.0 - abs(pawPt.y - 236.0) / 18.0) * 0.75
+        let dipProximity = max(dipDirect, dipScoop)
         let jiggleRot = sin(physics.snackMunchPhase * 1.4) * 0.06 * dipProximity
         let popScale = 0.86 + 0.14 * alpha
-        let cx: CGFloat = 223.5
-        let cy: CGFloat = 241.5 + dipProximity * 1.1
+        let cx: CGFloat = isOuterLeft ? 132.0 : 235.5
+        let cy: CGFloat = (isOuterLeft ? 238.5 : 241.5) + dipProximity * 1.1
+        let baseTilt: CGFloat = isOuterLeft ? -0.07 : 0.08
 
         ctx.saveGState()
         ctx.setAlpha(alpha)
@@ -4700,7 +4736,7 @@ enum CatRenderer {
 
         ctx.translateBy(x: cx, y: cy)
         ctx.scaleBy(x: popScale, y: popScale)
-        ctx.rotate(by: 0.08 + jiggleRot)
+        ctx.rotate(by: baseTilt + jiggleRot)
 
         // Back inner rim of pastel sakura-cream cat-food bowl
         RGBA.hex(0xD98B9E).setFill(in: ctx)
@@ -5668,10 +5704,11 @@ enum CatRenderer {
         ctx.setAlpha(alpha)
 
         // 1. Subtle dotted flutter trail along recent figure-8 trajectory
+        let centerX = pos.x - sin(t * 2.6) * 54.0
         for i in 1...6 {
             let pastT = t - CGFloat(i) * 0.068
             guard pastT > 0 else { continue }
-            let tx = 184.0 + sin(pastT * 2.6) * 54.0
+            let tx = centerX + sin(pastT * 2.6) * 54.0
             let ty = 74.0 + sin(pastT * 5.2) * 14.0
             let frac = 1.0 - CGFloat(i) / 7.0
             let dotR: CGFloat = 0.9 + frac * 1.45
