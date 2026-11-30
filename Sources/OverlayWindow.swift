@@ -244,12 +244,18 @@ final class CatCanvasView: NSView {
     private var dragStartWindowOrigin: CGPoint = .zero
     private var hasCustomCursor = false
     private var lastDrawnPose: RenderedPose?
+    private var bitmapCtxs: [CGContext?] = [nil, nil]
+    private var bitmapBufferIndex: Int = 0
+    private var bitmapSize: (Int, Int) = (0, 0)
+    private var bitmapColorSpaceName: CFString?
+    private static let fallbackColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
     var isDraggingOrResizing: Bool { isDragging || activeResizeCorner >= 0 }
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { false }
+    override var wantsUpdateLayer: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -270,6 +276,8 @@ final class CatCanvasView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        layer?.isOpaque = false
+        layer?.backgroundColor = CGColor.clear
         if let backingScale = window?.backingScaleFactor {
             layer?.contentsScale = backingScale
         }
@@ -284,15 +292,47 @@ final class CatCanvasView: NSView {
         needsDisplay = true
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.clear(bounds)
+    override func updateLayer() {
+        guard let layer = self.layer else { return }
+        let backingScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let pw = max(1, Int(round(bounds.width * backingScale)))
+        let ph = max(1, Int(round(bounds.height * backingScale)))
+        let targetColorSpace = window?.colorSpace?.cgColorSpace
+            ?? NSScreen.main?.colorSpace?.cgColorSpace
+            ?? Self.fallbackColorSpace
+        let targetCSName = targetColorSpace.name
+
+        if bitmapSize != (pw, ph) || bitmapColorSpaceName != targetCSName {
+            bitmapCtxs = [nil, nil]
+            bitmapSize = (pw, ph)
+            bitmapColorSpaceName = targetCSName
+        }
+
+        let bufIdx = bitmapBufferIndex
+        bitmapBufferIndex = 1 - bufIdx
+
+        if bitmapCtxs[bufIdx] == nil {
+            let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+            bitmapCtxs[bufIdx] = CGContext(
+                data: nil,
+                width: pw,
+                height: ph,
+                bitsPerComponent: 8,
+                bytesPerRow: pw * 4,
+                space: targetColorSpace,
+                bitmapInfo: bitmapInfo
+            )
+        }
+
+        guard let ctx = bitmapCtxs[bufIdx] else { return }
+        ctx.clear(CGRect(x: 0, y: 0, width: pw, height: ph))
 
         let canvasSize = CatPhysics.activeCanvasSize
-        let scaleX = bounds.width / canvasSize.width
-        let scaleY = bounds.height / canvasSize.height
+        guard canvasSize.width > 0, canvasSize.height > 0 else { return }
+
         ctx.saveGState()
-        ctx.scaleBy(x: scaleX, y: scaleY)
+        ctx.translateBy(x: 0, y: CGFloat(ph))
+        ctx.scaleBy(x: CGFloat(pw) / canvasSize.width, y: -(CGFloat(ph) / canvasSize.height))
 
         let settings = CatSettings.shared
         let status = InputEngine.shared.status
@@ -306,6 +346,9 @@ final class CatCanvasView: NSView {
         )
         lastDrawnPose = RenderedPose(duoEngine: duoEngine, settings: settings, size: bounds.size, status: status)
         ctx.restoreGState()
+
+        layer.contentsScale = backingScale
+        layer.contents = ctx.makeImage()
     }
 
     func poseNeedsDisplay() -> Bool {
