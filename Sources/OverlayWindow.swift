@@ -194,6 +194,8 @@ private struct BuddyPose {
         let isRightBuddy: Bool
         let coat: CatCoatTheme
         let eyeTheme: EyeColorTheme
+        let hat: CatHat
+        let accessory: CatAccessory
         let flipped: Bool
         let size: CGSize
         let pixelW: Int
@@ -238,11 +240,14 @@ private struct BuddyPose {
     let bellyUpBlend: CGFloat
     let snackMunchPhase: CGFloat
     let snackCheekPuff: CGFloat
+    let accessoryJigglePhase: CGFloat
 
     init(
         physics: CatPhysics,
         coat: CatCoatTheme,
         eyeTheme: EyeColorTheme,
+        hat: CatHat,
+        accessory: CatAccessory,
         duoMode: Bool,
         duoSpacing: DuoSpacing,
         isRightBuddy: Bool,
@@ -257,6 +262,8 @@ private struct BuddyPose {
             isRightBuddy: isRightBuddy,
             coat: coat,
             eyeTheme: eyeTheme,
+            hat: hat,
+            accessory: accessory,
             flipped: flipped,
             size: size,
             pixelW: pixelSize.0,
@@ -313,6 +320,7 @@ private struct BuddyPose {
         bellyUpBlend = physics.bellyUpBlend
         snackMunchPhase = physics.snackMunchPhase
         snackCheekPuff = physics.snackCheekPuff
+        accessoryJigglePhase = physics.accessoryJigglePhase
     }
 
     func visiblyDiffers(from previous: BuddyPose) -> Bool {
@@ -354,7 +362,8 @@ private struct BuddyPose {
             abs(scruffDizzyIntensity - previous.scruffDizzyIntensity) * 24,
             abs(bellyUpBlend - previous.bellyUpBlend) * 80,
             abs(snackMunchPhase - previous.snackMunchPhase) * 18,
-            abs(snackCheekPuff - previous.snackCheekPuff) * 40
+            abs(snackCheekPuff - previous.snackCheekPuff) * 40,
+            abs(accessoryJigglePhase - previous.accessoryJigglePhase) * 8.0
         )
         return movement * viewScale >= 0.14
     }
@@ -532,6 +541,11 @@ final class CatCanvasView: NSView {
     }
 
     private func configureLayerBacking() {
+        let settings = CatSettings.shared
+        duoEngine.leftPhysics.assignedHat = settings.hat
+        duoEngine.leftPhysics.assignedAccessory = settings.accessory
+        duoEngine.rightPhysics.assignedHat = settings.partnerHat
+        duoEngine.rightPhysics.assignedAccessory = settings.partnerAccessory
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
         if let root = layer {
@@ -614,6 +628,18 @@ final class CatCanvasView: NSView {
         let viewSize = bounds.size
         let leftPhysics = duoEngine.leftPhysics
         let rightPhysics = duoEngine.rightPhysics
+        if leftPhysics.assignedHat != settings.hat {
+            leftPhysics.assignedHat = settings.hat
+        }
+        if leftPhysics.assignedAccessory != settings.accessory {
+            leftPhysics.assignedAccessory = settings.accessory
+        }
+        if rightPhysics.assignedHat != settings.partnerHat {
+            rightPhysics.assignedHat = settings.partnerHat
+        }
+        if rightPhysics.assignedAccessory != settings.partnerAccessory {
+            rightPhysics.assignedAccessory = settings.partnerAccessory
+        }
         let leftDuoX: CGFloat = 4.0
         let rightDuoX: CGFloat = 4.0 + spacing
 
@@ -671,6 +697,8 @@ final class CatCanvasView: NSView {
             physics: leftPhysics,
             coat: settings.coatTheme,
             eyeTheme: settings.eyeTheme,
+            hat: settings.hat,
+            accessory: settings.accessory,
             duoMode: isDuo,
             duoSpacing: duoSpacing,
             isRightBuddy: false,
@@ -717,6 +745,8 @@ final class CatCanvasView: NSView {
                 physics: rightPhysics,
                 coat: settings.partnerCoatTheme,
                 eyeTheme: settings.partnerEyeTheme,
+                hat: settings.partnerHat,
+                accessory: settings.partnerAccessory,
                 duoMode: true,
                 duoSpacing: duoSpacing,
                 isRightBuddy: true,
@@ -834,6 +864,8 @@ final class CatCanvasView: NSView {
             physics: leftPhysics,
             coat: settings.coatTheme,
             eyeTheme: settings.eyeTheme,
+            hat: settings.hat,
+            accessory: settings.accessory,
             duoMode: isDuo,
             duoSpacing: duoSpacing,
             isRightBuddy: false,
@@ -858,6 +890,8 @@ final class CatCanvasView: NSView {
                 physics: rightPhysics,
                 coat: settings.partnerCoatTheme,
                 eyeTheme: settings.partnerEyeTheme,
+                hat: settings.partnerHat,
+                accessory: settings.partnerAccessory,
                 duoMode: true,
                 duoSpacing: duoSpacing,
                 isRightBuddy: true,

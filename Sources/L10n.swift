@@ -80,6 +80,11 @@ enum AppLanguage: String, CaseIterable {
         resolve(CatSettings.shared.language)
     }
 
+    /// Active resolved language code string (e.g. `"en"`, `"zh-Hans"`, `"zh-Hant"`).
+    static var resolvedCode: String {
+        current.rawValue
+    }
+
     /// Normalizes the stored preference value (`"zh"` -> `"zh-Hans"`, unknown -> `"auto"`).
     static func normalizedPreference(_ raw: String) -> String {
         if raw == "zh" { return AppLanguage.zhHans.rawValue }
@@ -444,6 +449,28 @@ enum L10n {
                 fr: "Matcha · Tigré",
                 de: "Matcha · Tigerkatze"
             )
+        case .tabbyNaonao:
+            return t(
+                en: "Dragon Li · Naonao",
+                zhHans: "狸花猫-闹闹",
+                zhHant: "狸花貓-鬧鬧",
+                ja: "キジトラ・ナオナオ",
+                ko: "코숏 고등어 · 나오나오",
+                es: "Atigrado · Naonao",
+                fr: "Tigré · Naonao",
+                de: "Getigert · Naonao"
+            )
+        case .exoticMimi:
+            return t(
+                en: "Exotic Tabby · Mimi",
+                zhHans: "加菲猫-咪咪",
+                zhHant: "加菲貓-咪咪",
+                ja: "エキゾチック・ミミ",
+                ko: "엑조틱 · 미미",
+                es: "Exótico · Mimi",
+                fr: "Exotic · Mimi",
+                de: "Exotic · Mimi"
+            )
         case .classicBlack:
             return t(
                 en: "Black Cat",
@@ -491,12 +518,41 @@ enum L10n {
         }
     }
 
+    static func coatName(_ coat: CatCoatTheme) -> String {
+        buddyName(coat)
+    }
+
     static func compactBuddyName(_ coat: CatCoatTheme) -> String {
-        let full = buddyName(coat)
-        if let range = full.range(of: " · ") {
-            return String(full[..<range.lowerBound])
+        switch coat {
+        case .exoticMimi:
+            return t(
+                en: "Mimi",
+                zhHans: "咪咪",
+                zhHant: "咪咪",
+                ja: "ミミ",
+                ko: "미미",
+                es: "Mimi",
+                fr: "Mimi",
+                de: "Mimi"
+            )
+        case .tabbyNaonao:
+            return t(
+                en: "Naonao",
+                zhHans: "闹闹",
+                zhHant: "鬧鬧",
+                ja: "ナオナオ",
+                ko: "나오나오",
+                es: "Naonao",
+                fr: "Naonao",
+                de: "Naonao"
+            )
+        default:
+            let full = buddyName(coat)
+            if let range = full.range(of: " · ") {
+                return String(full[..<range.lowerBound])
+            }
+            return full
         }
-        return full
     }
 
     static func eyeName(_ eye: EyeColorTheme) -> String {
@@ -533,6 +589,28 @@ enum L10n {
                 es: "Oliva Matcha",
                 fr: "Olive Matcha",
                 de: "Matcha-Oliv"
+            )
+        case .naonaoJadeGreen:
+            return t(
+                en: "Naonao Crystal Jade",
+                zhHans: "闹闹清翠绿瞳",
+                zhHant: "鬧鬧清翠綠瞳",
+                ja: "ナオナオ清翠グリーン",
+                ko: "나오나오 맑은 비취안",
+                es: "Jade Cristalino Naonao",
+                fr: "Jade Cristallin Naonao",
+                de: "Naonao Kristall-Jade"
+            )
+        case .mimiCopperAmber:
+            return t(
+                en: "Mimi Copper Amber",
+                zhHans: "咪咪琥珀铜瞳",
+                zhHant: "咪咪琥珀銅瞳",
+                ja: "ミミ琥珀カッパー",
+                ko: "미미 구리빛 호박안",
+                es: "Ámbar Cobre Mimi",
+                fr: "Ambre Cuivré Mimi",
+                de: "Mimi Kupfer-Bernstein"
             )
         case .neonChartreuse:
             return t(
@@ -644,6 +722,211 @@ enum L10n {
             fr: "Yeux (Droite)",
             de: "Augenfarbe (Rechts)"
         )
+    }
+
+    static var accessoryMenu: String {
+        t(
+            en: "Accessories",
+            zhHans: "配饰",
+            zhHant: "配飾",
+            ja: "アクセサリー",
+            ko: "액세서리",
+            es: "Accesorios",
+            fr: "Accessoires",
+            de: "Accessoires"
+        )
+    }
+
+    static var hatsMenu: String {
+        t(
+            en: "Hats",
+            zhHans: "小帽子",
+            zhHant: "小帽子",
+            ja: "帽子",
+            ko: "모자",
+            es: "Sombreros",
+            fr: "Chapeaux",
+            de: "Hüte"
+        )
+    }
+
+    static var neckwearMenu: String {
+        t(
+            en: "Scarves & Collars",
+            zhHans: "围脖与项圈",
+            zhHant: "圍脖與項圈",
+            ja: "マフラー・首輪",
+            ko: "목도리 & 목걸이",
+            es: "Bufandas y Collares",
+            fr: "Écharpes & Colliers",
+            de: "Schals & Halsbänder"
+        )
+    }
+
+    static var clearAccessories: String {
+        t(
+            en: "Remove All",
+            zhHans: "摘下全部配饰",
+            zhHant: "摘下全部配飾",
+            ja: "すべて外す",
+            ko: "모두 벗기기",
+            es: "Quitar todo",
+            fr: "Tout retirer",
+            de: "Alle ablegen"
+        )
+    }
+
+    static func hatName(_ hat: CatHat) -> String {
+        switch hat {
+        case .none:
+            return t(
+                en: "None",
+                zhHans: "无",
+                zhHant: "無",
+                ja: "なし",
+                ko: "없음",
+                es: "Ninguno",
+                fr: "Aucun",
+                de: "Keine"
+            )
+        case .tangerine:
+            return t(
+                en: "Lucky Tangerine",
+                zhHans: "大吉小橘子",
+                zhHant: "大吉小橘子",
+                ja: "開運みかん",
+                ko: "행운 귤 모자",
+                es: "Mandarina de la Suerte",
+                fr: "Mandarine Porte-Bonheur",
+                de: "Glücks-Mandarine"
+            )
+        case .frogBeanie:
+            return t(
+                en: "Frog Knit Beanie",
+                zhHans: "青蛙毛线帽",
+                zhHant: "青蛙毛線帽",
+                ja: "カエルニット帽",
+                ko: "개구리 니트 모자",
+                es: "Gorro de Ranita",
+                fr: "Bonnet Grenouille",
+                de: "Frosch-Strickmütze"
+            )
+        case .pomBeanie:
+            return t(
+                en: "Pom-Pom Beanie",
+                zhHans: "毛球绒线帽",
+                zhHant: "毛球絨線帽",
+                ja: "ポンポンニット帽",
+                ko: "방울 니트 모자",
+                es: "Gorro con Pompón",
+                fr: "Bonnet à Pompon",
+                de: "Bommelmütze"
+            )
+        case .miniCrown:
+            return t(
+                en: "Mini Gold Crown",
+                zhHans: "迷你小皇冠",
+                zhHant: "迷你小皇冠",
+                ja: "ミニ王冠",
+                ko: "미니 왕관",
+                es: "Mini Corona",
+                fr: "Mini Couronne",
+                de: "Mini-Krone"
+            )
+        case .strawHat:
+            return t(
+                en: "Red-Ribbon Straw Hat",
+                zhHans: "红丝带草帽",
+                zhHant: "紅絲帶草帽",
+                ja: "赤リボン麦わら帽子",
+                ko: "빨간 리본 밀짚모자",
+                es: "Sombrero de Paja",
+                fr: "Chapeau de Paille",
+                de: "Strohhut mit rotem Band"
+            )
+        }
+    }
+
+    static func accessoryName(_ accessory: CatAccessory) -> String {
+        switch accessory {
+        case .none:
+            return t(
+                en: "None",
+                zhHans: "无",
+                zhHant: "無",
+                ja: "なし",
+                ko: "없음",
+                es: "Ninguno",
+                fr: "Aucun",
+                de: "Keine"
+            )
+        case .luckyRedScarf:
+            return t(
+                en: "Lucky Red Scarf",
+                zhHans: "招财红围脖",
+                zhHant: "招財紅圍脖",
+                ja: "招財赤いマフラー",
+                ko: "복 부르는 빨간 목도리",
+                es: "Bufanda Roja de la Suerte",
+                fr: "Écharpe Rouge Porte-Bonheur",
+                de: "Glücks-Rotschal"
+            )
+        case .plaidScarf:
+            return t(
+                en: "Plaid Scarf",
+                zhHans: "英伦格纹围巾",
+                zhHant: "英倫格紋圍巾",
+                ja: "チェック柄マフラー",
+                ko: "체크무늬 목도리",
+                es: "Bufanda a Cuadros",
+                fr: "Écharpe Écossaise",
+                de: "Karoschal"
+            )
+        case .sageKnitBib:
+            return t(
+                en: "Sage Knit Ruffle Bib",
+                zhHans: "奶油绿花边围兜",
+                zhHant: "奶油綠花邊圍兜",
+                ja: "セージグリーン編みスタイ",
+                ko: "세이지 니트 프릴 턱받이",
+                es: "Cuello Tejido Verde Salvia",
+                fr: "Col Tricoté Vert Sauge",
+                de: "Salbeigrüner Strickkragen"
+            )
+        case .goldBellCollar:
+            return t(
+                en: "Gold Bell Collar",
+                zhHans: "金铃铛红项圈",
+                zhHant: "金鈴鐺紅項圈",
+                ja: "金の鈴赤首輪",
+                ko: "금방울 빨간 목걸이",
+                es: "Collar Rojo con Cascabel",
+                fr: "Collier Rouge Clochette d'Or",
+                de: "Rotes Goldglöckchen-Halsband"
+            )
+        case .pearlFlowerCollar:
+            return t(
+                en: "Daisy Pearl Collar",
+                zhHans: "小雏菊珍珠项圈",
+                zhHant: "小雛菊珍珠項圈",
+                ja: "デイジーパール首輪",
+                ko: "데이지 진주 목걸이",
+                es: "Collar de Perlas y Margarita",
+                fr: "Collier Perles & Marguerite",
+                de: "Gänseblümchen-Perlenhalsband"
+            )
+        case .pinkBowtie:
+            return t(
+                en: "Pink Bowtie",
+                zhHans: "粉色蝴蝶结",
+                zhHant: "粉色蝴蝶結",
+                ja: "ピンクリボン",
+                ko: "핑크 나비넥타이",
+                es: "Lazo Rosa",
+                fr: "Nœud Papillon Rose",
+                de: "Rosa Fliege"
+            )
+        }
     }
 
     static var keyboard: String {

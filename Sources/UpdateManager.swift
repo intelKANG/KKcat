@@ -6,14 +6,25 @@ final class UpdateManager {
     static let shared = UpdateManager()
 
     private let latestReleaseURL = URL(string: "https://api.github.com/repos/intelKANG/kkPaw/releases/latest")!
+    private let latestReleaseWebURL = URL(string: "https://github.com/intelKANG/kkPaw/releases/latest")!
     private let releasesPageURL = URL(string: "https://github.com/intelKANG/kkPaw/releases")!
+
     private let lastCheckKey = "kkPaw.LastUpdateCheckTime"
-    private let autoCheckInterval: TimeInterval = 24 * 60 * 60
+    private let lastFailedAttemptKey = "kkPaw.LastFailedUpdateCheckTime"
+    private let skippedVersionKey = "kkPaw.SkippedUpdateVersion"
+    private let skippedTimeKey = "kkPaw.SkippedUpdateTime"
+
+    private let autoCheckInterval: TimeInterval = 3 * 24 * 60 * 60
+    private let retryBackoffInterval: TimeInterval = 6 * 60 * 60
+    private let laterSnoozeInterval: TimeInterval = 7 * 24 * 60 * 60
     private let autoCheckDelay: TimeInterval = 8.0
+    private let wakeAutoCheckDelay: TimeInterval = 18.0
 
     private var isChecking = false
+    private var activeCheckIsManual = false
     private var isUpdating = false
-    private var hasScheduledAutoCheck = false
+    private var isAutoCheckPending = false
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     private struct GitHubRelease: Decodable {
         let tagName: String
@@ -43,7 +54,30 @@ final class UpdateManager {
         }
     }
 
-    private init() {}
+    private init() {
+        setupWakeObservers()
+    }
+
+    deinit {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers {
+            wsCenter.removeObserver(observer)
+        }
+    }
+
+    private func setupWakeObservers() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let onWake: (Notification) -> Void = { [weak self] _ in
+            guard let self else { return }
+            self.scheduleAutomaticCheck(delay: self.wakeAutoCheckDelay)
+        }
+        workspaceObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: onWake)
+        )
+        workspaceObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main, using: onWake)
+        )
+    }
 
     // MARK: - Version Helpers
 
@@ -90,23 +124,40 @@ final class UpdateManager {
 
     // MARK: - Public Entry Points
 
-    /// Schedules a silent update check after 8 seconds if auto-check is enabled and >= 24h have elapsed.
+    /// Schedules a gentle silent update check after 8s on launch/toggle (or 18s after system/screen wake)
+    /// when auto-check is enabled, >= 72h have elapsed since last check, and >= 6h since any failed silent check.
     func scheduleAutomaticCheckIfNeeded() {
+        scheduleAutomaticCheck(delay: autoCheckDelay)
+    }
+
+    private func isAutoCheckDue(now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        guard CatSettings.shared.autoCheckUpdates else { return false }
+        let defaults = UserDefaults.standard
+
+        let lastCheck = defaults.double(forKey: lastCheckKey)
+        if lastCheck > 0 && now >= lastCheck && (now - lastCheck) < autoCheckInterval {
+            return false
+        }
+
+        let lastFailed = defaults.double(forKey: lastFailedAttemptKey)
+        if lastFailed > 0 && now >= lastFailed && (now - lastFailed) < retryBackoffInterval {
+            return false
+        }
+
+        return true
+    }
+
+    private func scheduleAutomaticCheck(delay: TimeInterval) {
         let run = { [weak self] in
             guard let self else { return }
-            guard CatSettings.shared.autoCheckUpdates else { return }
-            guard !self.hasScheduledAutoCheck else { return }
+            guard !self.isAutoCheckPending, !self.isChecking, !self.isUpdating else { return }
+            guard self.isAutoCheckDue() else { return }
 
-            let lastCheck = UserDefaults.standard.double(forKey: self.lastCheckKey)
-            let now = Date().timeIntervalSince1970
-            if lastCheck > 0 && (now - lastCheck) < self.autoCheckInterval {
-                return
-            }
-
-            self.hasScheduledAutoCheck = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + self.autoCheckDelay) { [weak self] in
+            self.isAutoCheckPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self else { return }
-                guard CatSettings.shared.autoCheckUpdates else { return }
+                self.isAutoCheckPending = false
+                guard self.isAutoCheckDue() else { return }
                 self.checkForUpdates(manual: false)
             }
         }
@@ -118,12 +169,19 @@ final class UpdateManager {
         }
     }
 
-    /// Checks GitHub Releases for a newer version of kkPaw.
+    /// Checks GitHub Releases for a newer version of kkPaw, with automatic HTML redirect fallback on API 403/errors.
     func checkForUpdates(manual: Bool) {
         let run = { [weak self] in
             guard let self else { return }
-            guard !self.isChecking, !self.isUpdating else { return }
+            guard !self.isUpdating else { return }
+            if self.isChecking {
+                if manual {
+                    self.activeCheckIsManual = true
+                }
+                return
+            }
             self.isChecking = true
+            self.activeCheckIsManual = manual
 
             var request = URLRequest(url: self.latestReleaseURL)
             request.httpMethod = "GET"
@@ -135,37 +193,43 @@ final class UpdateManager {
             let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
                 guard let self else { return }
                 DispatchQueue.main.async {
-                    self.isChecking = false
+                    let effectiveManual = manual || self.activeCheckIsManual
 
                     if let error {
-                        if manual {
-                            self.showNetworkErrorAlert(detail: error.localizedDescription)
-                        }
+                        self.fetchLatestViaHTMLRedirect(
+                            manual: effectiveManual,
+                            primaryErrorDetail: error.localizedDescription
+                        )
                         return
                     }
 
                     if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                        if manual {
-                            self.showNetworkErrorAlert(detail: L10n.updateHTTPError(http.statusCode))
-                        }
+                        self.fetchLatestViaHTMLRedirect(
+                            manual: effectiveManual,
+                            primaryErrorDetail: L10n.updateHTTPError(http.statusCode)
+                        )
                         return
                     }
 
-                    guard let data else {
-                        if manual {
-                            self.showNetworkErrorAlert(detail: L10n.updateEmptyResponse)
-                        }
+                    guard let data, !data.isEmpty else {
+                        self.fetchLatestViaHTMLRedirect(
+                            manual: effectiveManual,
+                            primaryErrorDetail: L10n.updateEmptyResponse
+                        )
                         return
                     }
 
                     do {
                         let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
-                        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: self.lastCheckKey)
-                        self.handleFetchedRelease(release, manual: manual)
+                        self.isChecking = false
+                        self.activeCheckIsManual = false
+                        self.recordSuccessfulCheck()
+                        self.handleFetchedRelease(release, manual: effectiveManual)
                     } catch {
-                        if manual {
-                            self.showNetworkErrorAlert(detail: error.localizedDescription)
-                        }
+                        self.fetchLatestViaHTMLRedirect(
+                            manual: effectiveManual,
+                            primaryErrorDetail: error.localizedDescription
+                        )
                     }
                 }
             }
@@ -177,6 +241,392 @@ final class UpdateManager {
         } else {
             DispatchQueue.main.async(execute: run)
         }
+    }
+
+    /// Lightweight fallback when `api.github.com` hits IP rate-limits (403) or transient API errors:
+    /// follows `https://github.com/intelKANG/kkPaw/releases/latest` -> `/releases/tag/<tag>`.
+    private func fetchLatestViaHTMLRedirect(
+        manual: Bool,
+        primaryErrorDetail: String? = nil,
+        useGET: Bool = false
+    ) {
+        var request = URLRequest(url: latestReleaseWebURL)
+        request.httpMethod = useGET ? "GET" : "HEAD"
+        request.timeoutInterval = 15
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("kkPaw", forHTTPHeaderField: "User-Agent")
+
+        let task = URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                let effectiveManual = manual || self.activeCheckIsManual
+
+                if !useGET,
+                   let http = response as? HTTPURLResponse,
+                   http.statusCode == 405 {
+                    self.fetchLatestViaHTMLRedirect(
+                        manual: effectiveManual,
+                        primaryErrorDetail: primaryErrorDetail,
+                        useGET: true
+                    )
+                    return
+                }
+
+                if error == nil,
+                   let http = response as? HTTPURLResponse,
+                   (200...399).contains(http.statusCode),
+                   let finalURL = http.url,
+                   let tag = Self.extractReleaseTag(from: finalURL) {
+                    let normalizedVer = Self.normalizeVersion(tag)
+                    if !normalizedVer.isEmpty, normalizedVer.first?.isNumber == true {
+                        let assetName = "kkPaw-v\(normalizedVer)-macOS-Universal.zip"
+                        let assetDownloadURL = "https://github.com/intelKANG/kkPaw/releases/download/\(tag)/\(assetName)"
+                        let fallbackRelease = GitHubRelease(
+                            tagName: tag,
+                            name: "kkPaw v\(normalizedVer)",
+                            body: nil,
+                            htmlURL: finalURL.absoluteString,
+                            assets: [
+                                GitHubAsset(name: assetName, browserDownloadURL: assetDownloadURL, size: nil)
+                            ]
+                        )
+                        self.isChecking = false
+                        self.activeCheckIsManual = false
+                        self.recordSuccessfulCheck()
+                        self.handleFetchedRelease(fallbackRelease, manual: effectiveManual)
+                        return
+                    }
+                }
+
+                self.isChecking = false
+                self.activeCheckIsManual = false
+
+                if effectiveManual {
+                    let fallbackDetail: String
+                    if let primaryErrorDetail {
+                        fallbackDetail = primaryErrorDetail
+                    } else if let error {
+                        fallbackDetail = error.localizedDescription
+                    } else if let http = response as? HTTPURLResponse {
+                        fallbackDetail = L10n.updateHTTPError(http.statusCode)
+                    } else {
+                        fallbackDetail = L10n.updateEmptyResponse
+                    }
+                    self.showNetworkErrorAlert(detail: fallbackDetail)
+                } else {
+                    self.recordFailedAutoAttempt()
+                }
+            }
+        }
+        task.resume()
+    }
+
+    /// Extracts `<tag>` from a redirected GitHub release URL path like `/intelKANG/kkPaw/releases/tag/kkPaw-v1.6.0`.
+    static func extractReleaseTag(from url: URL) -> String? {
+        let path = url.path
+        guard let markerRange = path.range(of: "/releases/tag/") else { return nil }
+        let suffix = path[markerRange.upperBound...]
+        guard let rawSegment = suffix.split(separator: "/").first else { return nil }
+        let rawTag = String(rawSegment)
+        let decoded = (rawTag.removingPercentEncoding ?? rawTag).trimmingCharacters(in: .whitespacesAndNewlines)
+        return decoded.isEmpty ? nil : decoded
+    }
+
+    private func recordSuccessfulCheck() {
+        let defaults = UserDefaults.standard
+        defaults.set(Date().timeIntervalSince1970, forKey: lastCheckKey)
+        defaults.removeObject(forKey: lastFailedAttemptKey)
+    }
+
+    private func recordFailedAutoAttempt() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastFailedAttemptKey)
+    }
+
+    private func isVersionSnoozed(_ remoteVersion: String, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        let defaults = UserDefaults.standard
+        guard let skippedRaw = defaults.string(forKey: skippedVersionKey) else { return false }
+        let skippedVersion = Self.normalizeVersion(skippedRaw)
+        guard skippedVersion == remoteVersion else { return false }
+        let skippedTime = defaults.double(forKey: skippedTimeKey)
+        guard skippedTime > 0, now >= skippedTime else { return false }
+        return (now - skippedTime) < laterSnoozeInterval
+    }
+
+    private func recordSkippedVersion(_ remoteVersion: String) {
+        let defaults = UserDefaults.standard
+        defaults.set(remoteVersion, forKey: skippedVersionKey)
+        defaults.set(Date().timeIntervalSince1970, forKey: skippedTimeKey)
+    }
+
+    private func clearSkippedVersionIfMatching(_ version: String) {
+        let defaults = UserDefaults.standard
+        if let skippedRaw = defaults.string(forKey: skippedVersionKey),
+           Self.normalizeVersion(skippedRaw) == version {
+            defaults.removeObject(forKey: skippedVersionKey)
+            defaults.removeObject(forKey: skippedTimeKey)
+        }
+    }
+
+    // MARK: - Release Notes Sanitizer
+
+    /// Converts raw GitHub Markdown release notes into crisp single-language plain text for `NSAlert.informativeText`,
+    /// removing Markdown syntax and CJK vertical presentation glyphs (`︶`/`︵` etc.) that render as tofu in San Francisco.
+    static func cleanReleaseNotes(_ raw: String, preferChinese: Bool) -> String {
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return "" }
+
+        // 1. Split across bilingual horizontal-rule dividers (`---`) and pick the active language block.
+        var blocks: [String] = []
+        var currentBlockLines: [String] = []
+        var fenceOpen = false
+
+        for line in normalized.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                fenceOpen.toggle()
+            }
+            if !fenceOpen,
+               trimmed.count >= 3,
+               trimmed.allSatisfy({ $0 == "-" }) {
+                let candidate = currentBlockLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty {
+                    blocks.append(candidate)
+                }
+                currentBlockLines.removeAll(keepingCapacity: true)
+                continue
+            }
+            currentBlockLines.append(line)
+        }
+        let trailingBlock = currentBlockLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trailingBlock.isEmpty {
+            blocks.append(trailingBlock)
+        }
+
+        let selectedBlock: String
+        if blocks.count >= 2 {
+            let scored = blocks.map { (text: $0, hanCount: countCJKScalars(in: $0)) }
+            if preferChinese {
+                if let best = scored.max(by: { $0.hanCount < $1.hanCount }), best.hanCount > 0 {
+                    selectedBlock = best.text
+                } else {
+                    selectedBlock = blocks.last!
+                }
+            } else {
+                selectedBlock = scored.min(by: { $0.hanCount < $1.hanCount })?.text ?? blocks.first!
+            }
+        } else {
+            selectedBlock = blocks.first ?? normalized
+        }
+
+        // 2. Clean Markdown line-by-line.
+        var cleanedLines: [String] = []
+        var inCodeFence = false
+
+        for rawLine in selectedBlock.components(separatedBy: "\n") {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.hasPrefix("```") {
+                inCodeFence.toggle()
+                continue
+            }
+            if trimmed.hasPrefix("<!--") && trimmed.hasSuffix("-->") {
+                continue
+            }
+            if trimmed.isEmpty {
+                if let last = cleanedLines.last, !last.isEmpty {
+                    cleanedLines.append("")
+                }
+                continue
+            }
+            if !inCodeFence,
+               trimmed.count >= 3,
+               (trimmed.allSatisfy({ $0 == "-" }) || trimmed.allSatisfy({ $0 == "*" }) || trimmed.allSatisfy({ $0 == "_" })) {
+                continue
+            }
+
+            // Skip redundant `#` / `##` heading lines (version & "What's New" / "更新内容" already in alert title)
+            if !inCodeFence && trimmed.hasPrefix("#") {
+                let hashes = trimmed.prefix(while: { $0 == "#" })
+                let afterHashes = trimmed.dropFirst(hashes.count)
+                if afterHashes.isEmpty || afterHashes.first == " " || afterHashes.first == "\t" {
+                    if hashes.count <= 2 {
+                        continue
+                    }
+                    let headingBody = cleanInlineMarkdown(String(afterHashes))
+                    let lower = headingBody.lowercased()
+                    if headingBody.isEmpty
+                        || lower.contains("what's new")
+                        || lower.contains("release notes")
+                        || headingBody.contains("更新内容") {
+                        continue
+                    }
+                    cleanedLines.append(headingBody)
+                    continue
+                }
+            }
+
+            // Measure leading indentation for sub-bullets
+            var leadingSpaces = 0
+            for ch in rawLine {
+                if ch == " " { leadingSpaces += 1 }
+                else if ch == "\t" { leadingSpaces += 2 }
+                else { break }
+            }
+            let bulletPrefix = leadingSpaces >= 2 ? "  • " : "• "
+
+            var working = trimmed
+            var prefixToApply = ""
+
+            if !inCodeFence {
+                if working.hasPrefix("- ") || working.hasPrefix("* ") || working.hasPrefix("+ ") || working.hasPrefix("• ") {
+                    working = String(working.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                    prefixToApply = bulletPrefix
+                } else if working.hasPrefix("> ") {
+                    working = String(working.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                }
+            }
+
+            let sanitized = cleanInlineMarkdown(working)
+            if !sanitized.isEmpty {
+                cleanedLines.append(prefixToApply + sanitized)
+            }
+        }
+
+        while cleanedLines.last?.isEmpty == true {
+            cleanedLines.removeLast()
+        }
+
+        // Keep bullet lists tight without extra blank lines between consecutive bullet items
+        var compactLines: [String] = []
+        for (idx, line) in cleanedLines.enumerated() {
+            if line.isEmpty {
+                let prevIsBullet = compactLines.last?.trimmingCharacters(in: .whitespaces).hasPrefix("• ") == true
+                let nextIsBullet = (idx + 1 < cleanedLines.count)
+                    && cleanedLines[idx + 1].trimmingCharacters(in: .whitespaces).hasPrefix("• ")
+                if prevIsBullet && nextIsBullet {
+                    continue
+                }
+            }
+            compactLines.append(line)
+        }
+
+        let joined = compactLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return truncateReleaseNotes(joined, lines: compactLines, maxChars: 500)
+    }
+
+    private static func countCJKScalars(in text: String) -> Int {
+        var count = 0
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x4E00...0x9FFF).contains(v)
+                || (0x3400...0x4DBF).contains(v)
+                || (0xF900...0xFAFF).contains(v) {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    private static func cleanInlineMarkdown(_ text: String) -> String {
+        var s = text
+
+        // Images `![alt](url)` -> `alt` and links `[label](url)` -> `label`
+        s = s.replacingOccurrences(of: #"!\[([^\]]*)\]\([^\)]+\)"#, with: "$1", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\[([^\]]+)\]\([^\)]+\)"#, with: "$1", options: .regularExpression)
+
+        // Strip inline code backticks, bold/underline/strikethrough markers, and single-asterisk italics
+        s = s.replacingOccurrences(of: "`", with: "")
+        s = s.replacingOccurrences(of: "**", with: "")
+        s = s.replacingOccurrences(of: "__", with: "")
+        s = s.replacingOccurrences(of: "~~", with: "")
+        s = s.replacingOccurrences(
+            of: #"(?<!\*)\*([^\*\s](?:[^\*]*?[^\*\s])?)\*(?!\*)"#,
+            with: "$1",
+            options: .regularExpression
+        )
+
+        // Strip CJK vertical presentation forms (`U+FE35...U+FE44` like `︶`/`︵`, `U+FE10...U+FE19`),
+        // character tie `⁀` (`U+2040`), replacement chars (`\u{FFFD}`), PUA glyphs, and non-printable control chars.
+        var filtered = String.UnicodeScalarView()
+        filtered.reserveCapacity(s.unicodeScalars.count)
+        for scalar in s.unicodeScalars {
+            let v = scalar.value
+            if (v < 0x20 && v != 0x09 && v != 0x0A) || (0x7F...0x9F).contains(v) {
+                continue
+            }
+            if v == 0xFEFF || v == 0x2040 || v == 0xFFFC || v == 0xFFFD {
+                continue
+            }
+            if (0xFE10...0xFE19).contains(v) || (0xFE30...0xFE4F).contains(v) {
+                continue
+            }
+            if (0xE000...0xF8FF).contains(v)
+                || (0xF0000...0xFFFFD).contains(v)
+                || (0x100000...0x10FFFD).contains(v) {
+                continue
+            }
+            filtered.append(scalar)
+        }
+        s = String(filtered)
+
+        // Clean up empty parentheses left behind after stripping vertical presentation kaomoji like `(`︶ ︶`)`
+        s = s.replacingOccurrences(of: #"\(\s*\)"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"（\s*）"#, with: "", options: .regularExpression)
+
+        // Collapse duplicate horizontal whitespace and tidy spaces before closing punctuation
+        s = s.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #" +([，。；：！？])"#, with: "$1", options: .regularExpression)
+        s = s.replacingOccurrences(of: #" +([,.;:!?])(?=\s|$)"#, with: "$1", options: .regularExpression)
+
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func truncateReleaseNotes(_ joined: String, lines: [String], maxChars: Int) -> String {
+        guard joined.count > maxChars else { return joined }
+
+        // Prefer truncating cleanly on whole bullet/line boundaries when substantial content fits
+        var keptLines: [String] = []
+        var runningCount = 0
+        for line in lines {
+            let sep = keptLines.isEmpty ? 0 : 1
+            // Reserve 2 chars for "\n…"
+            if runningCount + sep + line.count + 2 <= maxChars {
+                keptLines.append(line)
+                runningCount += sep + line.count
+            } else {
+                break
+            }
+        }
+        while keptLines.last?.isEmpty == true {
+            let removed = keptLines.removeLast()
+            runningCount -= (keptLines.isEmpty ? removed.count : removed.count + 1)
+        }
+        if !keptLines.isEmpty && runningCount >= 120 {
+            return keptLines.joined(separator: "\n") + "\n…"
+        }
+
+        // Fallback: truncate on sentence/word/character boundary <= maxChars
+        let limit = max(1, maxChars - 1)
+        var slice = String(joined.prefix(limit))
+        let tailWindow = min(60, slice.count / 2)
+        if tailWindow > 0 {
+            let searchStart = slice.index(slice.endIndex, offsetBy: -tailWindow)
+            let breakChars: Set<Character> = ["\n", "。", "！", "？", "；", " ", "，", ","]
+            if let breakIdx = slice[searchStart...].lastIndex(where: { breakChars.contains($0) }) {
+                let keepPunct: Set<Character> = ["。", "！", "？"]
+                let cutIdx = keepPunct.contains(slice[breakIdx])
+                    ? slice.index(after: breakIdx)
+                    : breakIdx
+                slice = String(slice[..<cutIdx])
+            }
+        }
+
+        let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "，,、；;：:"))
+        slice = slice.trimmingCharacters(in: trimSet)
+        return slice + "…"
     }
 
     // MARK: - Release Handling & UI Alerts
@@ -192,6 +642,10 @@ final class UpdateManager {
             return
         }
 
+        if !manual && isVersionSnoozed(remoteVersion) {
+            return
+        }
+
         let zipAsset = release.assets.first { asset in
             let lower = asset.name.lowercased()
             return lower.contains("kkpaw") && lower.hasSuffix(".zip")
@@ -203,7 +657,8 @@ final class UpdateManager {
             localVersion: localVersion,
             releaseNotes: release.body,
             zipAsset: zipAsset,
-            releasePageURL: releaseURL
+            releasePageURL: releaseURL,
+            manual: manual
         )
     }
 
@@ -235,7 +690,8 @@ final class UpdateManager {
         localVersion: String,
         releaseNotes: String?,
         zipAsset: GitHubAsset?,
-        releasePageURL: URL
+        releasePageURL: URL,
+        manual: Bool
     ) {
         let alert = NSAlert()
         alert.alertStyle = .informational
@@ -243,13 +699,12 @@ final class UpdateManager {
 
         var info = L10n.updateAvailableVersionLine(local: localVersion, remote: remoteVersion)
 
-        let trimmedNotes = (releaseNotes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedNotes.isEmpty {
-            let maxLen = 600
-            let preview = trimmedNotes.count > maxLen
-                ? String(trimmedNotes.prefix(maxLen)) + "…"
-                : trimmedNotes
-            info += "\n\n" + preview
+        if let rawNotes = releaseNotes {
+            let preferChinese = AppLanguage.resolvedCode.hasPrefix("zh")
+            let cleaned = Self.cleanReleaseNotes(rawNotes, preferChinese: preferChinese)
+            if !cleaned.isEmpty {
+                info += "\n\n" + cleaned
+            }
         }
         alert.informativeText = info
 
@@ -261,17 +716,23 @@ final class UpdateManager {
             NSApp.activate(ignoringOtherApps: true)
             let response = alert.runModal()
             if response == .alertFirstButtonReturn {
+                clearSkippedVersionIfMatching(remoteVersion)
                 downloadAndInstallUpdate(asset: zipAsset, version: remoteVersion, releasePageURL: releasePageURL)
             } else if response == .alertSecondButtonReturn {
                 NSWorkspace.shared.open(releasePageURL)
+            } else if !manual {
+                recordSkippedVersion(remoteVersion)
             }
         } else {
             alert.addButton(withTitle: L10n.openReleases)
             alert.addButton(withTitle: L10n.later)
 
             NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertFirstButtonReturn {
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn {
                 NSWorkspace.shared.open(releasePageURL)
+            } else if !manual {
+                recordSkippedVersion(remoteVersion)
             }
         }
     }

@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isHandingOverToNewerCopy = false
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5.2"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.0"
     }
 
     private var isEnvironmentAsleep: Bool {
@@ -416,10 +416,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let mouseNearPet = overlayWindow.frame.insetBy(dx: -40, dy: -40).contains(NSEvent.mouseLocation)
         let mouseFast = hypot(input.mouseVelocity.dx, input.mouseVelocity.dy) > 1500
 
+        let duo = overlayWindow.catView.duoEngine
+        let accessoryJiggling = duo.leftPhysics.accessoryJigglePhase > 0.01
+            || (CatSettings.shared.duoMode && duo.rightPhysics.accessoryJigglePhase > 0.01)
+
         let wasPaused = (currentCadence == .paused)
         let wasIdleSlow = (currentCadence == .idleSlow)
         let mouseRecentlyMoved = (now - input.lastMouseMoveTime) < 0.45
-        let needsFast = forceActive || hasDirectInput || mouseNearPet || mouseFast
+        let needsFast = forceActive || hasDirectInput || mouseNearPet || mouseFast || accessoryJiggling
         let shouldPromote = needsFast || wasPaused || wasIdleSlow || mouseRecentlyMoved
 
         guard shouldPromote else {
@@ -427,7 +431,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let target: RenderCadence
-        if needsFast {
+        if accessoryJiggling {
+            activeHoldUntil = max(activeHoldUntil, now + 0.50)
+            target = .active60
+        } else if needsFast {
             activeHoldUntil = max(activeHoldUntil, now + 0.50)
             target = preferredActiveCadence
         } else {
@@ -510,7 +517,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let partner = duo.rightPhysics
         let input = InputEngine.shared
 
-        if duo.isDeeplySettled && !duo.isMusicVibing && !settings.isEditMode && !view.isDraggingOrResizing && now >= activeHoldUntil {
+        let accessoryJiggling = physics.accessoryJigglePhase > 0.01
+            || (settings.duoMode && partner.accessoryJigglePhase > 0.01)
+
+        if duo.isDeeplySettled && !duo.isMusicVibing && !accessoryJiggling && !settings.isEditMode && !view.isDraggingOrResizing && now >= activeHoldUntil {
             return .paused
         }
 
@@ -525,10 +535,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || partner.angerIntensity.value > 0.02 || partner.dizzyIntensity.value > 0.02
             || partner.scruffDizzyIntensity.value > 0.02
             || partner.bellyUpBlend > 0.01 || partner.snackCheekPuff > 0.01
+            || partner.accessoryJigglePhase > 0.01
             || abs(partner.lieIntensity.value - partner.lieIntensity.target) > 0.04
             || partner.isYawning
             || (partner.sleepiness < 0.95 && partner.isBlinking)
         )
+
+        if accessoryJiggling {
+            return .active60
+        }
 
         let isFastActive = now < activeHoldUntil
             || (now - lastDirectInput) < 0.65
@@ -604,6 +619,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return parent
     }
 
+    private func makeAccessoryMenuItem(isPartner: Bool) -> NSMenuItem {
+        let settings = CatSettings.shared
+        let selectedHat = isPartner ? settings.partnerHat : settings.hat
+        let selectedAccessory = isPartner ? settings.partnerAccessory : settings.accessory
+        let hatAction = isPartner ? #selector(selectPartnerHat(_:)) : #selector(selectHat(_:))
+        let accAction = isPartner ? #selector(selectPartnerAccessory(_:)) : #selector(selectAccessory(_:))
+        let clearAction = isPartner ? #selector(clearPartnerAccessories) : #selector(clearPrimaryAccessories)
+
+        let hatsSubmenu = NSMenu()
+        for hat in CatHat.allCases {
+            let item = NSMenuItem(
+                title: L10n.hatName(hat),
+                action: hatAction,
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = hat.rawValue
+            item.state = (selectedHat == hat) ? .on : .off
+            hatsSubmenu.addItem(item)
+            if hat == .none {
+                hatsSubmenu.addItem(.separator())
+            }
+        }
+        let hatsParent = NSMenuItem(title: L10n.hatsMenu, action: nil, keyEquivalent: "")
+        hatsParent.submenu = hatsSubmenu
+
+        let neckwearSubmenu = NSMenu()
+        for accessory in CatAccessory.allCases {
+            let item = NSMenuItem(
+                title: L10n.accessoryName(accessory),
+                action: accAction,
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = accessory.rawValue
+            item.state = (selectedAccessory == accessory) ? .on : .off
+            neckwearSubmenu.addItem(item)
+            if accessory == .none {
+                neckwearSubmenu.addItem(.separator())
+            }
+        }
+        let neckwearParent = NSMenuItem(title: L10n.neckwearMenu, action: nil, keyEquivalent: "")
+        neckwearParent.submenu = neckwearSubmenu
+
+        let accMenu = NSMenu()
+        accMenu.autoenablesItems = false
+        accMenu.addItem(hatsParent)
+        accMenu.addItem(neckwearParent)
+        accMenu.addItem(.separator())
+
+        let clearItem = NSMenuItem(
+            title: L10n.clearAccessories,
+            action: clearAction,
+            keyEquivalent: ""
+        )
+        clearItem.target = self
+        clearItem.isEnabled = (selectedHat != .none || selectedAccessory != .none)
+        accMenu.addItem(clearItem)
+
+        let parent = NSMenuItem(title: L10n.accessoryMenu, action: nil, keyEquivalent: "")
+        parent.submenu = accMenu
+        return parent
+    }
+
     private func buildMenu(isContextMenu: Bool) -> NSMenu {
         let menu = NSMenu()
         let engine = InputEngine.shared
@@ -613,7 +692,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // MARK: Shared Submenu 1 — Companions
         let companionsMenu = NSMenu()
-        let featuredCoats: [CatCoatTheme] = [.silverWuhua, .silverShaded, .tabbyMittens]
+        let featuredCoats: [CatCoatTheme] = [.silverWuhua, .silverShaded, .tabbyMittens, .tabbyNaonao, .exoticMimi]
         let classicCoats: [CatCoatTheme] = [.classicBlack, .siamese, .shorthair, .orangeWhite]
 
         func populateCoatItems(into targetMenu: NSMenu, selected: CatCoatTheme, action: Selector) {
@@ -649,6 +728,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             let leftMenu = NSMenu()
             populateCoatItems(into: leftMenu, selected: settings.coatTheme, action: #selector(selectCoatTheme(_:)))
+            leftMenu.addItem(.separator())
+            leftMenu.addItem(makeAccessoryMenuItem(isPartner: false))
             let leftParent = NSMenuItem(
                 title: L10n.leftBuddy(L10n.compactBuddyName(settings.coatTheme)),
                 action: nil,
@@ -659,6 +740,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
             let rightMenu = NSMenu()
             populateCoatItems(into: rightMenu, selected: settings.partnerCoatTheme, action: #selector(selectPartnerCoatTheme(_:)))
+            rightMenu.addItem(.separator())
+            rightMenu.addItem(makeAccessoryMenuItem(isPartner: true))
             let rightParent = NSMenuItem(
                 title: L10n.rightBuddy(L10n.compactBuddyName(settings.partnerCoatTheme)),
                 action: nil,
@@ -706,7 +789,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // MARK: Shared Submenu 2 — Appearance
         let appearanceMenu = NSMenu()
-        let roleEyes: [EyeColorTheme] = [.wuhuaEmerald, .emeraldSilver, .oliveMeadow, .neonChartreuse, .siameseBlue]
+        let roleEyes: [EyeColorTheme] = [.wuhuaEmerald, .emeraldSilver, .oliveMeadow, .naonaoJadeGreen, .mimiCopperAmber, .neonChartreuse, .siameseBlue]
         let generalEyes: [EyeColorTheme] = [.warmAmber, .iceCyan, .referenceHazel]
 
         func populateEyeItems(into targetMenu: NSMenu, selected: EyeColorTheme, action: Selector) {
@@ -733,6 +816,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let eyeParent = NSMenuItem(title: L10n.eyeColor, action: nil, keyEquivalent: "")
             eyeParent.submenu = eyeMenu
             appearanceMenu.addItem(eyeParent)
+
+            appearanceMenu.addItem(makeAccessoryMenuItem(isPartner: false))
         } else {
             let leftEyeMenu = NSMenu()
             populateEyeItems(into: leftEyeMenu, selected: settings.eyeTheme, action: #selector(selectEyeTheme(_:)))
@@ -899,6 +984,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 menu.addItem(topPlayItem)
 
                 menu.addItem(makeDuoSpacingMenuItem(selected: settings.duoSpacing))
+            } else {
+                menu.addItem(makeAccessoryMenuItem(isPartner: false))
             }
 
             let topEditItem = NSMenuItem(
@@ -1438,7 +1525,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func swapDuoSides() {
-        CatSettings.shared.swapDuoBuddies()
+        swapDuoCompanions()
+    }
+
+    private func swapDuoCompanions() {
+        let settings = CatSettings.shared
+        let oldLeftHat = settings.hat
+        let oldRightHat = settings.partnerHat
+        let oldLeftAccessory = settings.accessory
+        let oldRightAccessory = settings.partnerAccessory
+        settings.swapDuoBuddies()
+        settings.hat = oldRightHat
+        settings.partnerHat = oldLeftHat
+        settings.accessory = oldRightAccessory
+        settings.partnerAccessory = oldLeftAccessory
+        overlayWindow.catView.duoEngine.leftPhysics.assignedHat = settings.hat
+        overlayWindow.catView.duoEngine.rightPhysics.assignedHat = settings.partnerHat
+        overlayWindow.catView.duoEngine.leftPhysics.assignedAccessory = settings.accessory
+        overlayWindow.catView.duoEngine.rightPhysics.assignedAccessory = settings.partnerAccessory
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func selectHat(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let hat = CatHat(rawValue: raw) else { return }
+        CatSettings.shared.hat = hat
+        overlayWindow.catView.duoEngine.leftPhysics.assignedHat = hat
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func selectPartnerHat(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let hat = CatHat(rawValue: raw) else { return }
+        CatSettings.shared.partnerHat = hat
+        overlayWindow.catView.duoEngine.rightPhysics.assignedHat = hat
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func selectAccessory(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let accessory = CatAccessory(rawValue: raw) else { return }
+        CatSettings.shared.accessory = accessory
+        overlayWindow.catView.duoEngine.leftPhysics.assignedAccessory = accessory
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func selectPartnerAccessory(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let accessory = CatAccessory(rawValue: raw) else { return }
+        CatSettings.shared.partnerAccessory = accessory
+        overlayWindow.catView.duoEngine.rightPhysics.assignedAccessory = accessory
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func clearPrimaryAccessories() {
+        CatSettings.shared.hat = .none
+        CatSettings.shared.accessory = .none
+        overlayWindow.catView.duoEngine.leftPhysics.assignedHat = .none
+        overlayWindow.catView.duoEngine.leftPhysics.assignedAccessory = .none
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func clearPartnerAccessories() {
+        CatSettings.shared.partnerHat = .none
+        CatSettings.shared.partnerAccessory = .none
+        overlayWindow.catView.duoEngine.rightPhysics.assignedHat = .none
+        overlayWindow.catView.duoEngine.rightPhysics.assignedAccessory = .none
         overlayWindow.catView.needsDisplay = true
         wakeRenderLoopIfNeeded(forceActive: true)
     }

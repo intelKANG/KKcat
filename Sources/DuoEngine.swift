@@ -100,6 +100,8 @@ final class DuoEngine {
         left.soloSideSign = settings.duoMode ? -1.0 : 0.0
         left.phaseOffset = 0
         left.applySettingsCoat(settings.coatTheme)
+        left.applySettingsHat(settings.hat)
+        left.applySettingsAccessory(settings.accessory)
         left.setAutonomousSoloPlayCooldown(CGFloat.random(in: 45.0...62.0))
         self.leftPhysics = left
 
@@ -108,6 +110,8 @@ final class DuoEngine {
         right.soloSideSign = 1.0
         right.phaseOffset = 1.9
         right.applySettingsCoat(settings.partnerCoatTheme)
+        right.applySettingsHat(settings.partnerHat)
+        right.applySettingsAccessory(settings.partnerAccessory)
         right.setAutonomousSoloPlayCooldown(CGFloat.random(in: 68.0...85.0))
         self.rightPhysics = right
     }
@@ -238,6 +242,8 @@ final class DuoEngine {
         } else {
             leftLastActiveTime = CACurrentMediaTime()
             leftPhysics.applySettingsCoat(settings.coatTheme)
+            leftPhysics.applySettingsHat(settings.hat)
+            leftPhysics.applySettingsAccessory(settings.accessory)
             leftPhysics.triggerSoloPlayInteraction()
         }
     }
@@ -251,6 +257,10 @@ final class DuoEngine {
         let settings = CatSettings.shared
         leftPhysics.applySettingsCoat(settings.coatTheme)
         rightPhysics.applySettingsCoat(settings.partnerCoatTheme)
+        leftPhysics.applySettingsHat(settings.hat)
+        rightPhysics.applySettingsHat(settings.partnerHat)
+        leftPhysics.applySettingsAccessory(settings.accessory)
+        rightPhysics.applySettingsAccessory(settings.partnerAccessory)
 
         guard settings.duoMode else {
             leftPhysics.duoRole = .solo
@@ -384,6 +394,8 @@ final class DuoEngine {
             leftPhysics.duoKeyOffsetX = nil
             leftPhysics.duoWorldOffsetX = nil
             leftPhysics.applySettingsCoat(settings.coatTheme)
+            leftPhysics.applySettingsHat(settings.hat)
+            leftPhysics.applySettingsAccessory(settings.accessory)
             leftPhysics.isDuoInteractionActive = false
             clearDuoOverrides(on: leftPhysics)
             leftPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen, pollGlobalMouse: true)
@@ -398,6 +410,10 @@ final class DuoEngine {
         syncDuoSpacingOffsets(spacing: S)
         leftPhysics.applySettingsCoat(settings.coatTheme)
         rightPhysics.applySettingsCoat(settings.partnerCoatTheme)
+        leftPhysics.applySettingsHat(settings.hat)
+        rightPhysics.applySettingsHat(settings.partnerHat)
+        leftPhysics.applySettingsAccessory(settings.accessory)
+        rightPhysics.applySettingsAccessory(settings.partnerAccessory)
 
         let currentFreq = settings.duoFrequency
         if currentFreq != lastObservedFrequency {

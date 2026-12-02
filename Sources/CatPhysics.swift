@@ -21,6 +21,8 @@ enum CatCoatTheme: String, CaseIterable {
     case silverWuhua = "银渐层-五花"
     case silverShaded = "银渐层-Milkee"
     case tabbyMittens = "狸花猫-抹茶"
+    case tabbyNaonao = "狸花猫-闹闹"
+    case exoticMimi = "加菲猫-咪咪"
     case classicBlack = "经典小黑猫 (原版)"
     case siamese = "挖煤暹罗猫"
     case shorthair = "美短（银虎斑加白）"
@@ -39,18 +41,24 @@ enum CatCoatTheme: String, CaseIterable {
         case .silverWuhua:  return .wuhuaEmerald
         case .silverShaded: return .emeraldSilver
         case .tabbyMittens: return .oliveMeadow
+        case .tabbyNaonao:  return .naonaoJadeGreen
+        case .exoticMimi:   return .mimiCopperAmber
         case .classicBlack: return .neonChartreuse
         case .siamese:      return .siameseBlue
         case .shorthair:    return .referenceHazel
         case .orangeWhite:  return .warmAmber
         }
     }
+
+    var recommendedEyeTheme: EyeColorTheme { defaultEyeTheme }
 }
 
 enum EyeColorTheme: String, CaseIterable {
     case wuhuaEmerald = "五花湖水黑曜圆瞳 (五花标配)"
     case emeraldSilver = "Milkee 雾灰豆青瞳 (Milkee 标配)"
     case oliveMeadow = "抹茶橄榄绿瞳 (抹茶标配)"
+    case naonaoJadeGreen = "闹闹清翠绿瞳 (闹闹标配)"
+    case mimiCopperAmber = "咪咪琥珀铜瞳 (咪咪标配)"
     case neonChartreuse = "经典荧光黄绿 (原版)"
     case siameseBlue = "暹罗宝石蓝 (暹罗标配)"
     case warmAmber = "琥珀金瞳"
@@ -69,28 +77,59 @@ enum EyeColorTheme: String, CaseIterable {
 
     var primaryColor: NSColor {
         switch self {
-        case .wuhuaEmerald:   return NSColor(calibratedRed: 0.36, green: 0.56, blue: 0.48, alpha: 1.0) // 五花深湖水翡翠绿边
-        case .emeraldSilver:  return NSColor(calibratedRed: 0.60, green: 0.63, blue: 0.53, alpha: 1.0) // 真实低饱和雾灰豆青色
-        case .oliveMeadow:    return NSColor(calibratedRed: 0.70, green: 0.80, blue: 0.39, alpha: 1.0) // 明亮狸花黄绿橄榄瞳
-        case .neonChartreuse: return NSColor(calibratedRed: 0.79, green: 0.95, blue: 0.25, alpha: 1.0) // #C9F240
-        case .siameseBlue:    return NSColor(calibratedRed: 0.69, green: 0.855, blue: 0.95, alpha: 1.0) // #B0DAF2 通透浅淡冰蓝
-        case .warmAmber:      return NSColor(calibratedRed: 0.98, green: 0.76, blue: 0.22, alpha: 1.0)
-        case .iceCyan:        return NSColor(calibratedRed: 0.45, green: 0.92, blue: 0.96, alpha: 1.0)
-        case .referenceHazel: return NSColor(calibratedRed: 218.0/255, green: 178.0/255, blue: 87.0/255, alpha: 1)
+        case .wuhuaEmerald:    return NSColor(calibratedRed: 0.36, green: 0.56, blue: 0.48, alpha: 1.0) // 五花深湖水翡翠绿边
+        case .emeraldSilver:   return NSColor(calibratedRed: 0.60, green: 0.63, blue: 0.53, alpha: 1.0) // 真实低饱和雾灰豆青色
+        case .oliveMeadow:     return NSColor(calibratedRed: 0.70, green: 0.80, blue: 0.39, alpha: 1.0) // 明亮狸花黄绿橄榄瞳
+        case .naonaoJadeGreen: return NSColor(calibratedRed: 0.72, green: 0.86, blue: 0.56, alpha: 1.0) // 闹闹清透浅翡绿圆瞳
+        case .mimiCopperAmber: return NSColor(calibratedRed: 0.83, green: 0.51, blue: 0.17, alpha: 1.0) // 咪咪浓郁焦糖琥珀铜瞳
+        case .neonChartreuse:  return NSColor(calibratedRed: 0.79, green: 0.95, blue: 0.25, alpha: 1.0) // #C9F240
+        case .siameseBlue:     return NSColor(calibratedRed: 0.69, green: 0.855, blue: 0.95, alpha: 1.0) // #B0DAF2 通透浅淡冰蓝
+        case .warmAmber:       return NSColor(calibratedRed: 0.98, green: 0.76, blue: 0.22, alpha: 1.0)
+        case .iceCyan:         return NSColor(calibratedRed: 0.45, green: 0.92, blue: 0.96, alpha: 1.0)
+        case .referenceHazel:  return NSColor(calibratedRed: 218.0/255, green: 178.0/255, blue: 87.0/255, alpha: 1)
         }
     }
 
     var glowColor: NSColor {
         switch self {
-        case .wuhuaEmerald:   return NSColor(calibratedRed: 0.42, green: 0.66, blue: 0.56, alpha: 0.85)
-        case .emeraldSilver:  return NSColor(calibratedRed: 0.62, green: 0.66, blue: 0.55, alpha: 0.85)
-        case .oliveMeadow:    return NSColor(calibratedRed: 0.72, green: 0.84, blue: 0.38, alpha: 0.85)
-        case .neonChartreuse: return NSColor(calibratedRed: 0.77, green: 0.95, blue: 0.24, alpha: 0.85)
-        case .siameseBlue:    return NSColor(calibratedRed: 0.68, green: 0.85, blue: 0.95, alpha: 0.80)
-        case .warmAmber:      return NSColor(calibratedRed: 0.98, green: 0.74, blue: 0.20, alpha: 0.85)
-        case .iceCyan:        return NSColor(calibratedRed: 0.42, green: 0.90, blue: 0.98, alpha: 0.85)
-        case .referenceHazel: return NSColor(calibratedRed: 218.0/255, green: 178.0/255, blue: 87.0/255, alpha: 0.85)
+        case .wuhuaEmerald:    return NSColor(calibratedRed: 0.42, green: 0.66, blue: 0.56, alpha: 0.85)
+        case .emeraldSilver:   return NSColor(calibratedRed: 0.62, green: 0.66, blue: 0.55, alpha: 0.85)
+        case .oliveMeadow:     return NSColor(calibratedRed: 0.72, green: 0.84, blue: 0.38, alpha: 0.85)
+        case .naonaoJadeGreen: return NSColor(calibratedRed: 0.74, green: 0.88, blue: 0.58, alpha: 0.85)
+        case .mimiCopperAmber: return NSColor(calibratedRed: 0.86, green: 0.54, blue: 0.19, alpha: 0.85)
+        case .neonChartreuse:  return NSColor(calibratedRed: 0.77, green: 0.95, blue: 0.24, alpha: 0.85)
+        case .siameseBlue:     return NSColor(calibratedRed: 0.68, green: 0.85, blue: 0.95, alpha: 0.80)
+        case .warmAmber:       return NSColor(calibratedRed: 0.98, green: 0.74, blue: 0.20, alpha: 0.85)
+        case .iceCyan:         return NSColor(calibratedRed: 0.42, green: 0.90, blue: 0.98, alpha: 0.85)
+        case .referenceHazel:  return NSColor(calibratedRed: 218.0/255, green: 178.0/255, blue: 87.0/255, alpha: 0.85)
         }
+    }
+}
+
+enum CatHat: String, CaseIterable {
+    case none = "none"
+    case tangerine = "tangerine"
+    case frogBeanie = "frogBeanie"
+    case pomBeanie = "pomBeanie"
+    case miniCrown = "miniCrown"
+    case strawHat = "strawHat"
+
+    static func saved(_ raw: String) -> Self {
+        Self(rawValue: raw) ?? .none
+    }
+}
+
+enum CatAccessory: String, CaseIterable {
+    case none = "none"
+    case luckyRedScarf = "luckyRedScarf"
+    case plaidScarf = "plaidScarf"
+    case sageKnitBib = "sageKnitBib"
+    case goldBellCollar = "goldBellCollar"
+    case pearlFlowerCollar = "pearlFlowerCollar"
+    case pinkBowtie = "pinkBowtie"
+
+    static func saved(_ raw: String) -> Self {
+        Self(rawValue: raw) ?? .none
     }
 }
 
@@ -219,6 +258,12 @@ final class CatSettings {
     var eyeTheme: EyeColorTheme {
         didSet { UserDefaults.standard.set(eyeTheme.rawValue, forKey: "kkPaw.EyeTheme") }
     }
+    var hat: CatHat {
+        didSet { UserDefaults.standard.set(hat.rawValue, forKey: "kkPaw.Hat") }
+    }
+    var accessory: CatAccessory {
+        didSet { UserDefaults.standard.set(accessory.rawValue, forKey: "kkPaw.Accessory") }
+    }
     var duoMode: Bool {
         didSet { UserDefaults.standard.set(duoMode, forKey: "kkPaw.DuoMode") }
     }
@@ -227,6 +272,12 @@ final class CatSettings {
     }
     var partnerEyeTheme: EyeColorTheme {
         didSet { UserDefaults.standard.set(partnerEyeTheme.rawValue, forKey: "kkPaw.PartnerEyeTheme") }
+    }
+    var partnerHat: CatHat {
+        didSet { UserDefaults.standard.set(partnerHat.rawValue, forKey: "kkPaw.PartnerHat") }
+    }
+    var partnerAccessory: CatAccessory {
+        didSet { UserDefaults.standard.set(partnerAccessory.rawValue, forKey: "kkPaw.PartnerAccessory") }
     }
     var duoFrequency: DuoActivityFrequency {
         didSet { UserDefaults.standard.set(duoFrequency.rawValue, forKey: "kkPaw.DuoFrequency") }
@@ -247,10 +298,16 @@ final class CatSettings {
     func swapDuoBuddies() {
         let oldLeftCoat = coatTheme
         let oldLeftEye = eyeTheme
+        let oldLeftHat = hat
+        let oldLeftAccessory = accessory
         coatTheme = partnerCoatTheme
         eyeTheme = partnerEyeTheme
+        hat = partnerHat
+        accessory = partnerAccessory
         partnerCoatTheme = oldLeftCoat
         partnerEyeTheme = oldLeftEye
+        partnerHat = oldLeftHat
+        partnerAccessory = oldLeftAccessory
     }
 
     private init() {
@@ -283,6 +340,8 @@ final class CatSettings {
         keyboardTheme = KeyboardTheme(rawValue: Self.readString(d, "KeyboardTheme") ?? "") ?? .classicMilk
         let savedEye = Self.readString(d, "EyeTheme") ?? ""
         eyeTheme = EyeColorTheme.saved(savedEye)
+        hat = CatHat.saved(Self.readString(d, "Hat") ?? "")
+        accessory = CatAccessory.saved(Self.readString(d, "Accessory") ?? "")
         duoMode = Self.readBool(d, "DuoMode", default: false)
         if let rawPartnerCoat = Self.readString(d, "PartnerCoatTheme"), !rawPartnerCoat.isEmpty {
             partnerCoatTheme = CatCoatTheme.saved(rawPartnerCoat)
@@ -294,6 +353,8 @@ final class CatSettings {
         } else {
             partnerEyeTheme = .oliveMeadow
         }
+        partnerHat = CatHat.saved(Self.readString(d, "PartnerHat") ?? "")
+        partnerAccessory = CatAccessory.saved(Self.readString(d, "PartnerAccessory") ?? "")
         if let rawFreq = Self.readString(d, "DuoFrequency"),
            let freq = DuoActivityFrequency(rawValue: rawFreq) {
             duoFrequency = freq
@@ -614,6 +675,28 @@ final class CatPhysics {
             }
         }
     }
+    private var isSyncingSettingsHat = false
+    private var hasExplicitAssignedHat = false
+    var assignedHat: CatHat = .none {
+        didSet {
+            if !isSyncingSettingsHat {
+                hasExplicitAssignedHat = true
+            }
+        }
+    }
+    private var isSyncingSettingsAccessory = false
+    private var hasExplicitAssignedAccessory = false
+    var assignedAccessory: CatAccessory = .none {
+        didSet {
+            if !isSyncingSettingsAccessory {
+                hasExplicitAssignedAccessory = true
+            }
+            if assignedAccessory == .none {
+                accessoryJigglePhase = 0
+            }
+        }
+    }
+    private(set) var accessoryJigglePhase: CGFloat = 0
     private(set) var bellyUpBlend: CGFloat = 0
     private(set) var snackMunchPhase: CGFloat = 0
     private(set) var snackCheekPuff: CGFloat = 0
@@ -644,9 +727,9 @@ final class CatPhysics {
 
     private var isPlushSleepyCoat: Bool {
         switch assignedCoat {
-        case .silverShaded, .silverWuhua, .orangeWhite:
+        case .silverShaded, .silverWuhua, .exoticMimi, .orangeWhite:
             return true
-        case .tabbyMittens, .siamese, .shorthair, .classicBlack:
+        case .tabbyMittens, .tabbyNaonao, .siamese, .shorthair, .classicBlack:
             return false
         }
     }
@@ -659,6 +742,18 @@ final class CatPhysics {
         isSyncingSettingsCoat = true
         assignedCoat = coat
         isSyncingSettingsCoat = false
+    }
+
+    func applySettingsHat(_ hat: CatHat) {
+        isSyncingSettingsHat = true
+        assignedHat = hat
+        isSyncingSettingsHat = false
+    }
+
+    func applySettingsAccessory(_ accessory: CatAccessory) {
+        isSyncingSettingsAccessory = true
+        assignedAccessory = accessory
+        isSyncingSettingsAccessory = false
     }
 
     private func handleAssignedCoatChanged(from oldCoat: CatCoatTheme, to newCoat: CatCoatTheme) {
@@ -714,7 +809,7 @@ final class CatPhysics {
     var isDeeplySettled: Bool {
         !isMarqueeAnimating
             && !isSoloPlaying
-            && bellyUpBlend <= 0.005 && snackCheekPuff <= 0.005
+            && bellyUpBlend <= 0.005 && snackCheekPuff <= 0.005 && accessoryJigglePhase <= 0.005
             && keyGlow.isEmpty && floatingKeycaps.isEmpty && sparkles.isEmpty
             && musicHeadphoneIntensity.value <= 0.01 && musicNotes.isEmpty
             && !isBlinking && !isYawning && petHeadIntensity <= 0.01 && petBodyIntensity <= 0.01
@@ -751,6 +846,12 @@ final class CatPhysics {
     func triggerSoloPlayInteraction() {
         if duoRole == .solo && !hasExplicitAssignedCoat {
             applySettingsCoat(CatSettings.shared.coatTheme)
+        }
+        if duoRole == .solo && !hasExplicitAssignedHat {
+            applySettingsHat(CatSettings.shared.hat)
+        }
+        if duoRole == .solo && !hasExplicitAssignedAccessory {
+            applySettingsAccessory(CatSettings.shared.accessory)
         }
 
         if assignedCoat == .silverShaded {
@@ -961,6 +1062,9 @@ final class CatPhysics {
         earTwitch.velocity += (useLeftPaw ? -3.8 : 3.8)
         headTilt.velocity += (useLeftPaw ? -1.4 : 1.4)
         pupilScale.target = 1.16
+        if assignedAccessory != .none {
+            accessoryJigglePhase = max(accessoryJigglePhase, 0.28)
+        }
 
         // Wake up immediately & roll smoothly upright if typing interrupts bellyUpCute
         sleepiness = 0
@@ -1186,6 +1290,20 @@ final class CatPhysics {
 
         if duoRole == .solo && !hasExplicitAssignedCoat {
             applySettingsCoat(CatSettings.shared.coatTheme)
+        }
+        if duoRole == .solo && !hasExplicitAssignedHat {
+            applySettingsHat(CatSettings.shared.hat)
+        }
+        if duoRole == .solo && !hasExplicitAssignedAccessory {
+            applySettingsAccessory(CatSettings.shared.accessory)
+        }
+        if assignedAccessory == .none {
+            accessoryJigglePhase = 0
+        } else if accessoryJigglePhase > 0 {
+            accessoryJigglePhase *= max(0, 1.0 - dt * 9.5)
+            if accessoryJigglePhase < 0.006 {
+                accessoryJigglePhase = 0
+            }
         }
 
         let engine = InputEngine.shared
