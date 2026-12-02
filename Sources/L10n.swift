@@ -451,25 +451,25 @@ enum L10n {
             )
         case .tabbyNaonao:
             return t(
-                en: "Dragon Li · Naonao",
-                zhHans: "狸花猫-闹闹",
-                zhHant: "狸花貓-鬧鬧",
-                ja: "キジトラ・ナオナオ",
-                ko: "코숏 고등어 · 나오나오",
-                es: "Atigrado · Naonao",
-                fr: "Tigré · Naonao",
-                de: "Getigert · Naonao"
+                en: "Naonao · Tabby",
+                zhHans: "闹闹 · 狸花",
+                zhHant: "鬧鬧 · 狸花",
+                ja: "ナオナオ · キジトラ",
+                ko: "나오나오 · 고등어 태비",
+                es: "Naonao · Atigrado",
+                fr: "Naonao · Tigré",
+                de: "Naonao · Tigerkatze"
             )
         case .exoticMimi:
             return t(
-                en: "Exotic Tabby · Mimi",
-                zhHans: "加菲猫-咪咪",
-                zhHant: "加菲貓-咪咪",
-                ja: "エキゾチック・ミミ",
-                ko: "엑조틱 · 미미",
-                es: "Exótico · Mimi",
-                fr: "Exotic · Mimi",
-                de: "Exotic · Mimi"
+                en: "Mimi · Exotic",
+                zhHans: "咪咪 · 加菲",
+                zhHant: "咪咪 · 加菲",
+                ja: "ミミ · エキゾチック",
+                ko: "미미 · 엑조틱",
+                es: "Mimi · Exótico",
+                fr: "Mimi · Exotic",
+                de: "Mimi · Exotic"
             )
         case .classicBlack:
             return t(
@@ -523,36 +523,11 @@ enum L10n {
     }
 
     static func compactBuddyName(_ coat: CatCoatTheme) -> String {
-        switch coat {
-        case .exoticMimi:
-            return t(
-                en: "Mimi",
-                zhHans: "咪咪",
-                zhHant: "咪咪",
-                ja: "ミミ",
-                ko: "미미",
-                es: "Mimi",
-                fr: "Mimi",
-                de: "Mimi"
-            )
-        case .tabbyNaonao:
-            return t(
-                en: "Naonao",
-                zhHans: "闹闹",
-                zhHant: "鬧鬧",
-                ja: "ナオナオ",
-                ko: "나오나오",
-                es: "Naonao",
-                fr: "Naonao",
-                de: "Naonao"
-            )
-        default:
-            let full = buddyName(coat)
-            if let range = full.range(of: " · ") {
-                return String(full[..<range.lowerBound])
-            }
-            return full
+        let full = buddyName(coat)
+        if let range = full.range(of: " · ") {
+            return String(full[..<range.lowerBound])
         }
+        return full
     }
 
     static func eyeName(_ eye: EyeColorTheme) -> String {
@@ -592,25 +567,25 @@ enum L10n {
             )
         case .naonaoJadeGreen:
             return t(
-                en: "Naonao Crystal Jade",
-                zhHans: "闹闹清翠绿瞳",
-                zhHant: "鬧鬧清翠綠瞳",
-                ja: "ナオナオ清翠グリーン",
-                ko: "나오나오 맑은 비취안",
-                es: "Jade Cristalino Naonao",
-                fr: "Jade Cristallin Naonao",
-                de: "Naonao Kristall-Jade"
+                en: "Naonao Jade",
+                zhHans: "闹闹清翠绿",
+                zhHant: "鬧鬧清翠綠",
+                ja: "ナオナオ・ジェード",
+                ko: "나오나오 제이드",
+                es: "Jade Naonao",
+                fr: "Jade Naonao",
+                de: "Naonao-Jade"
             )
         case .mimiCopperAmber:
             return t(
-                en: "Mimi Copper Amber",
-                zhHans: "咪咪琥珀铜瞳",
-                zhHant: "咪咪琥珀銅瞳",
-                ja: "ミミ琥珀カッパー",
-                ko: "미미 구리빛 호박안",
-                es: "Ámbar Cobre Mimi",
-                fr: "Ambre Cuivré Mimi",
-                de: "Mimi Kupfer-Bernstein"
+                en: "Mimi Copper",
+                zhHans: "咪咪琥珀铜",
+                zhHant: "咪咪琥珀銅",
+                ja: "ミミ・カッパー",
+                ko: "미미 코퍼",
+                es: "Cobre Mimi",
+                fr: "Cuivre Mimi",
+                de: "Mimi-Kupfer"
             )
         case .neonChartreuse:
             return t(
@@ -990,6 +965,143 @@ enum L10n {
             es: "Leyendas de teclas",
             fr: "Légendes des touches",
             de: "Tastenbeschriftung"
+        )
+    }
+
+    static var pointingPadMenu: String {
+        t(
+            en: "Pointing Pad",
+            zhHans: "指针设备",
+            zhHant: "指標裝置",
+            ja: "ポインティング",
+            ko: "포인팅 기기",
+            es: "Puntero",
+            fr: "Pavé / Souris",
+            de: "Zeigegerät"
+        )
+    }
+
+    static func pointerPadName(_ mode: PointerPadMode) -> String {
+        switch mode {
+        case .auto:
+            return t(
+                en: "Auto-Detect",
+                zhHans: "自动识别",
+                zhHant: "自動識別",
+                ja: "自動認識",
+                ko: "자동 감지",
+                es: "Detección automática",
+                fr: "Détection auto",
+                de: "Automatisch"
+            )
+        case .trackpad:
+            return t(
+                en: "Magic Trackpad",
+                zhHans: "妙控板",
+                zhHant: "巧控板",
+                ja: "Magic Trackpad",
+                ko: "Magic Trackpad",
+                es: "Magic Trackpad",
+                fr: "Magic Trackpad",
+                de: "Magic Trackpad"
+            )
+        case .mouse:
+            return t(
+                en: "Mouse",
+                zhHans: "鼠标",
+                zhHant: "滑鼠",
+                ja: "マウス",
+                ko: "마우스",
+                es: "Ratón",
+                fr: "Souris",
+                de: "Maus"
+            )
+        }
+    }
+
+    static var typingSoundMenu: String {
+        t(
+            en: "Typing Sound",
+            zhHans: "打字音效",
+            zhHant: "打字音效",
+            ja: "打鍵音",
+            ko: "타건음",
+            es: "Sonido de Teclas",
+            fr: "Son du Clavier",
+            de: "Tippgeräusch"
+        )
+    }
+
+    static func keySoundName(_ profile: KeySoundProfile) -> String {
+        switch profile {
+        case .off:
+            return t(
+                en: "Off",
+                zhHans: "关闭",
+                zhHant: "關閉",
+                ja: "オフ",
+                ko: "끄기",
+                es: "Desactivado",
+                fr: "Désactivé",
+                de: "Aus"
+            )
+        case .linear:
+            return t(
+                en: "Red Switch",
+                zhHans: "红轴",
+                zhHant: "紅軸",
+                ja: "赤軸",
+                ko: "적축",
+                es: "Switch Rojo",
+                fr: "Switch Rouge",
+                de: "Roter Switch"
+            )
+        case .tactile:
+            return t(
+                en: "Brown Switch",
+                zhHans: "茶轴",
+                zhHant: "茶軸",
+                ja: "茶軸",
+                ko: "갈축",
+                es: "Switch Marrón",
+                fr: "Switch Marron",
+                de: "Brauner Switch"
+            )
+        case .clicky:
+            return t(
+                en: "Blue Switch",
+                zhHans: "青轴",
+                zhHant: "青軸",
+                ja: "青軸",
+                ko: "청축",
+                es: "Switch Azul",
+                fr: "Switch Bleu",
+                de: "Blauer Switch"
+            )
+        case .mahjong:
+            return t(
+                en: "Mahjong",
+                zhHans: "麻将音",
+                zhHant: "麻將音",
+                ja: "麻雀音",
+                ko: "마작음",
+                es: "Mahjong",
+                fr: "Mahjong",
+                de: "Mahjong"
+            )
+        }
+    }
+
+    static var catPurrSound: String {
+        t(
+            en: "Cat Purr Sound",
+            zhHans: "猫咪呼噜声",
+            zhHant: "貓咪呼嚕聲",
+            ja: "猫のゴロゴロ音",
+            ko: "고양이 골골송",
+            es: "Ronroneo",
+            fr: "Ronronnement",
+            de: "Katzenschnurren"
         )
     }
 

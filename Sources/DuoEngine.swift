@@ -372,6 +372,7 @@ final class DuoEngine {
         physics.duoAngerBoost = 0
         physics.duoHuntBoost = 0
         physics.duoSnuggleSquint = 0
+        physics.duoSuppressPointerRest = false
     }
 
     // MARK: - Simulation Step
@@ -461,6 +462,10 @@ final class DuoEngine {
         }
 
         // Advance active interaction, snuggleNap, or Partner Glance ("伙伴围观反应")
+        let pointerActivelyMoving = (now - engine.lastMouseMoveTime < 0.35)
+            || engine.leftMouseDown
+            || engine.rightMouseDown
+            || engine.middleMouseDown
         if interactionKind != .none {
             interactionElapsed += dt
             if interactionDuration > 0 {
@@ -472,6 +477,9 @@ final class DuoEngine {
             if interactionElapsed >= interactionDuration {
                 cancelActiveInteraction()
             } else {
+                if !pointerActivelyMoving {
+                    leftPhysics.duoSuppressPointerRest = true
+                }
                 applyActiveInteraction(dt: dt, spacing: S)
             }
         } else {
@@ -483,6 +491,9 @@ final class DuoEngine {
                 let napBlend = min(1.0, (minSleep - 0.65) / 0.30)
                 leftPhysics.duoBodyShiftOffset = travel * napBlend
                 rightPhysics.duoBodyShiftOffset = -travel * napBlend
+                if !pointerActivelyMoving {
+                    leftPhysics.duoSuppressPointerRest = true
+                }
             }
 
             // Partner Glance: idle awake partner gently turns head to watch its solo-playing buddy!

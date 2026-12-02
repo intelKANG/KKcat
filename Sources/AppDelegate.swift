@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var fullscreenTransitionWorkItem: DispatchWorkItem?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var appObservers: [NSObjectProtocol] = []
+    private var outsideClickMonitors: [Any] = []
 
     private var hiddenByFullscreen = false
     private var isSystemAsleep = false
@@ -63,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isHandingOverToNewerCopy = false
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.0"
     }
 
     private var isEnvironmentAsleep: Bool {
@@ -86,6 +87,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         overlayWindow.applyEffectiveOpacity(hiddenByFullscreen: hiddenByFullscreen)
         overlayWindow.orderFrontRegardless()
 
+        let outsideClickMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: outsideClickMask, handler: { [weak self] _ in
+            guard let self else { return }
+            if CatSettings.shared.isEditMode && !self.overlayWindow.frame.contains(NSEvent.mouseLocation) {
+                self.overlayWindow.catView.dismissEditBoxIfNeeded()
+            }
+        }) {
+            outsideClickMonitors.append(monitor)
+        }
+        if let localMonitor = NSEvent.addLocalMonitorForEvents(matching: outsideClickMask, handler: { [weak self] event in
+            if let self,
+               CatSettings.shared.isEditMode,
+               event.window !== self.overlayWindow,
+               !self.overlayWindow.frame.contains(NSEvent.mouseLocation) {
+                self.overlayWindow.catView.dismissEditBoxIfNeeded()
+            }
+            return event
+        }) {
+            outsideClickMonitors.append(localMonitor)
+        }
+
         let catView = overlayWindow.catView
         catView.onRequestPermission = { [weak self] in
             self?.openInputMonitoringSettings()
@@ -106,8 +128,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.onKeyDown = { [weak self] key in
             let work = { [weak self] in
                 guard let self else { return }
+                if self.isPetVisible && !self.isEnvironmentAsleep && !self.hiddenByFullscreen {
+                    KeySoundEngine.shared.playKeyDown(key, profile: CatSettings.shared.keySoundProfile)
+                }
                 self.overlayWindow.catView.duoEngine.routeKeyDown(key)
                 self.wakeRenderLoopIfNeeded(forceActive: true)
+            }
+            if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+        }
+        engine.onKeyUp = { [weak self] key in
+            let work = { [weak self] in
+                guard let self else { return }
+                if self.isPetVisible && !self.isEnvironmentAsleep && !self.hiddenByFullscreen {
+                    KeySoundEngine.shared.playKeyUp(key, profile: CatSettings.shared.keySoundProfile)
+                } else {
+                    KeySoundEngine.shared.resetAllKeys()
+                }
             }
             if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
         }
@@ -124,6 +160,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.wakeRenderLoopIfNeeded(forceActive: false)
             }
             if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+        }
+        engine.onPointingDeviceChanged = { [weak self] in
+            let apply = { [weak self] in
+                guard let self else { return }
+                self.overlayWindow.catView.needsDisplay = true
+                self.wakeRenderLoopIfNeeded(forceActive: true)
+            }
+            if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
         }
         engine.onStatusChanged = { [weak self] newStatus in
             let apply = { [weak self] in
@@ -181,8 +225,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        for monitor in outsideClickMonitors {
+            NSEvent.removeMonitor(monitor)
+        }
+        outsideClickMonitors.removeAll()
         if isHandingOverToNewerCopy { return }
         fullscreenTransitionWorkItem?.cancel()
+        KeySoundEngine.shared.resetAllKeys()
+        KeySoundEngine.shared.stopAll()
         applyCadence(.paused)
         let wsCenter = NSWorkspace.shared.notificationCenter
         for obs in workspaceObservers {
@@ -260,6 +310,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             wsCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 self.isSystemAsleep = true
+                KeySoundEngine.shared.resetAllKeys()
+                KeySoundEngine.shared.stopAll()
                 self.applyCadence(.paused)
             }
         )
@@ -275,6 +327,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             wsCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 self.isScreenAsleep = true
+                KeySoundEngine.shared.resetAllKeys()
+                KeySoundEngine.shared.stopAll()
                 self.applyCadence(.paused)
             }
         )
@@ -290,6 +344,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             wsCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 self.isSessionActive = false
+                KeySoundEngine.shared.resetAllKeys()
+                KeySoundEngine.shared.stopAll()
                 self.applyCadence(.paused)
             }
         )
@@ -333,6 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func handleWorkspaceAppOrSpaceChanged() {
+        KeySoundEngine.shared.resetAllKeys()
         guard CatSettings.shared.autoHideFullscreen else { return }
         refreshFullscreenAutoHide(now: CACurrentMediaTime())
         fullscreenTransitionWorkItem?.cancel()
@@ -355,6 +412,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 overlayWindow.applyEffectiveOpacity(hiddenByFullscreen: hiddenByFullscreen)
                 if fs {
                     overlayWindow.ignoresMouseEvents = true
+                    KeySoundEngine.shared.resetAllKeys()
+                    KeySoundEngine.shared.stopAll()
                     applyCadence(.paused)
                 } else {
                     lastFrameTime = now
@@ -384,6 +443,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         renderTimer?.invalidate()
         renderTimer = nil
         currentCadence = next
+
+        if next == .paused {
+            syncPurrAudio()
+        }
 
         guard let interval = next.interval else { return }
         lastFrameTime = CACurrentMediaTime()
@@ -495,6 +558,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
+        syncPurrAudio()
+
         view.updateHoverAndClickThrough()
 
         if view.poseNeedsDisplay() {
@@ -503,6 +568,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let nextCadence = computeDesiredCadence(now: now, wasBlinking: wasBlinking, wasYawning: wasYawning)
         applyCadence(nextCadence)
+    }
+
+    private static func calmPurrIntensity(for p: CatPhysics) -> CGFloat {
+        let anger = p.angerIntensity.value + p.duoAngerBoost
+        let dizzy = max(p.dizzyIntensity.value, p.scruffDizzyIntensity.value)
+        if anger > 0.05 || dizzy > 0.05 || p.scruffDrag.value > 0.05 {
+            return 0
+        }
+        let pet = min(1.0, max(p.petHeadIntensity, p.petBodyIntensity * 0.85))
+        let sleep: CGFloat
+        if p.sleepiness > 0.85 {
+            sleep = min(1.0, (p.sleepiness - 0.85) / 0.15) * 0.78
+        } else {
+            sleep = 0
+        }
+        return min(1.0, max(pet, sleep))
+    }
+
+    private func syncPurrAudio() {
+        guard let win = overlayWindow else { return }
+        guard isPetVisible, !isEnvironmentAsleep, !hiddenByFullscreen else {
+            KeySoundEngine.shared.updatePurr(enabled: false, intensity: 0)
+            return
+        }
+        let settings = CatSettings.shared
+        let duo = win.catView.duoEngine
+        let leftPurr = Self.calmPurrIntensity(for: duo.leftPhysics)
+        let purr = settings.duoMode
+            ? max(leftPurr, Self.calmPurrIntensity(for: duo.rightPhysics))
+            : leftPurr
+        KeySoundEngine.shared.updatePurr(enabled: settings.purrSoundEnabled, intensity: Float(purr))
     }
 
     private func computeDesiredCadence(now: CFTimeInterval, wasBlinking: Bool, wasYawning: Bool) -> RenderCadence {
@@ -683,6 +779,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return parent
     }
 
+    private func makeDuoAccessoryMenuItem() -> NSMenuItem {
+        let settings = CatSettings.shared
+        let duoAccMenu = NSMenu()
+
+        let leftSource = makeAccessoryMenuItem(isPartner: false)
+        let leftSubmenu = leftSource.submenu
+        leftSource.submenu = nil
+        let leftItem = NSMenuItem(
+            title: L10n.leftBuddy(L10n.compactBuddyName(settings.coatTheme)),
+            action: nil,
+            keyEquivalent: ""
+        )
+        leftItem.submenu = leftSubmenu
+        duoAccMenu.addItem(leftItem)
+
+        let rightSource = makeAccessoryMenuItem(isPartner: true)
+        let rightSubmenu = rightSource.submenu
+        rightSource.submenu = nil
+        let rightItem = NSMenuItem(
+            title: L10n.rightBuddy(L10n.compactBuddyName(settings.partnerCoatTheme)),
+            action: nil,
+            keyEquivalent: ""
+        )
+        rightItem.submenu = rightSubmenu
+        duoAccMenu.addItem(rightItem)
+
+        let parent = NSMenuItem(title: L10n.accessoryMenu, action: nil, keyEquivalent: "")
+        parent.submenu = duoAccMenu
+        return parent
+    }
+
     private func buildMenu(isContextMenu: Bool) -> NSMenu {
         let menu = NSMenu()
         let engine = InputEngine.shared
@@ -830,6 +957,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let rightEyeParent = NSMenuItem(title: L10n.rightEyeColor, action: nil, keyEquivalent: "")
             rightEyeParent.submenu = rightEyeMenu
             appearanceMenu.addItem(rightEyeParent)
+
+            appearanceMenu.addItem(makeDuoAccessoryMenuItem())
         }
 
         let kbMenu = NSMenu()
@@ -843,6 +972,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let kbParent = NSMenuItem(title: L10n.keyboard, action: nil, keyEquivalent: "")
         kbParent.submenu = kbMenu
         appearanceMenu.addItem(kbParent)
+
+        let padMenu = NSMenu()
+        for mode in PointerPadMode.allCases {
+            let item = NSMenuItem(
+                title: L10n.pointerPadName(mode),
+                action: #selector(selectPointerPadMode(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = mode.rawValue
+            item.state = (settings.pointerPadMode == mode) ? .on : .off
+            padMenu.addItem(item)
+            if mode == .auto {
+                padMenu.addItem(.separator())
+            }
+        }
+        let padParent = NSMenuItem(title: L10n.pointingPadMenu, action: nil, keyEquivalent: "")
+        padParent.submenu = padMenu
+        appearanceMenu.addItem(padParent)
 
         appearanceMenu.addItem(.separator())
 
@@ -983,6 +1131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 topPlayItem.target = self
                 menu.addItem(topPlayItem)
 
+                menu.addItem(makeDuoAccessoryMenuItem())
                 menu.addItem(makeDuoSpacingMenuItem(selected: settings.duoSpacing))
             } else {
                 menu.addItem(makeAccessoryMenuItem(isPartner: false))
@@ -1078,6 +1227,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ecoItem.state = !settings.highFrameRate ? .on : .off
         ecoItem.toolTip = L10n.ecoModeTooltip
         settingsMenu.addItem(ecoItem)
+
+        settingsMenu.addItem(.separator())
+
+        let typingSoundMenu = NSMenu()
+        for profile in KeySoundProfile.allCases {
+            let item = NSMenuItem(
+                title: L10n.keySoundName(profile),
+                action: #selector(selectKeySoundProfile(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = profile.rawValue
+            item.state = (settings.keySoundProfile == profile) ? .on : .off
+            typingSoundMenu.addItem(item)
+            if profile == .off {
+                typingSoundMenu.addItem(.separator())
+            }
+        }
+        let typingSoundParent = NSMenuItem(title: L10n.typingSoundMenu, action: nil, keyEquivalent: "")
+        typingSoundParent.submenu = typingSoundMenu
+        settingsMenu.addItem(typingSoundParent)
+
+        let purrItem = NSMenuItem(
+            title: L10n.catPurrSound,
+            action: #selector(togglePurrSound),
+            keyEquivalent: ""
+        )
+        purrItem.target = self
+        purrItem.state = settings.purrSoundEnabled ? .on : .off
+        settingsMenu.addItem(purrItem)
 
         if status.needsAttention {
             let resetTCCItem = NSMenuItem(
@@ -1284,6 +1463,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             wakeRenderLoopIfNeeded(forceActive: true)
         } else {
             CatSettings.shared.isEditMode = false
+            KeySoundEngine.shared.resetAllKeys()
+            KeySoundEngine.shared.stopAll()
             overlayWindow.applyEffectiveOpacity(hiddenByFullscreen: hiddenByFullscreen)
             applyCadence(.paused)
             overlayWindow.orderOut(nil)
@@ -1453,10 +1634,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
         }
 
+        let maxFullscreenLayer = Int(CGWindowLevelForKey(.statusWindow))
         let pid = front.processIdentifier
         for w in list {
             guard let ownerPID = w[kCGWindowOwnerPID as String] as? pid_t, ownerPID == pid,
-                  let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
+                  let layer = w[kCGWindowLayer as String] as? Int,
+                  layer >= 0 && layer < maxFullscreenLayer,
+                  (w[kCGWindowAlpha as String] as? Double ?? 1.0) > 0.01,
                   let boundsDict = w[kCGWindowBounds as String] as? [String: Any],
                   let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { continue }
             let intersection = rect.intersection(screenBounds)
@@ -1646,6 +1830,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               let theme = KeyboardTheme(rawValue: raw) else { return }
         CatSettings.shared.keyboardTheme = theme
         overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func selectPointerPadMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = PointerPadMode(rawValue: raw) else { return }
+        CatSettings.shared.pointerPadMode = mode
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func selectKeySoundProfile(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let profile = KeySoundProfile(rawValue: raw) else { return }
+        CatSettings.shared.keySoundProfile = profile
+        if profile == .off {
+            KeySoundEngine.shared.resetAllKeys()
+            syncPurrAudio()
+        } else {
+            KeySoundEngine.shared.playKeyDown(.f, profile: profile)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) {
+                KeySoundEngine.shared.playKeyUp(.f, profile: profile)
+            }
+        }
+    }
+
+    @objc private func togglePurrSound() {
+        CatSettings.shared.purrSoundEnabled.toggle()
+        syncPurrAudio()
         wakeRenderLoopIfNeeded(forceActive: true)
     }
 

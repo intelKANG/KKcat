@@ -104,6 +104,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/L10n.swift"
     "$ROOT/Sources/MusicDetector.swift"
     "$ROOT/Sources/InputEngine.swift"
+    "$ROOT/Sources/KeySound.swift"
     "$ROOT/Sources/CatPhysics.swift"
     "$ROOT/Sources/DuoEngine.swift"
     "$ROOT/Sources/CatRenderer.swift"
@@ -120,12 +121,14 @@ COMMON_FLAGS=(
     -swift-version 5
     -O
     -framework AppKit
+    -framework AVFoundation
     -framework Carbon
     -framework CoreAudio
     -framework CoreGraphics
     -framework QuartzCore
     -framework IOKit
     -framework ApplicationServices
+    -framework Security
 )
 
 if [ "$BUILD_UNIVERSAL" -eq 1 ]; then

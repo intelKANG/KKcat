@@ -1,5 +1,7 @@
 import Foundation
 import AppKit
+import CryptoKit
+import Security
 
 /// Zero-dependency native GitHub Releases updater for `intelKANG/kkPaw`.
 final class UpdateManager {
@@ -46,11 +48,13 @@ final class UpdateManager {
         let name: String
         let browserDownloadURL: String
         let size: Int?
+        let digest: String?
 
         enum CodingKeys: String, CodingKey {
             case name
             case browserDownloadURL = "browser_download_url"
             case size
+            case digest
         }
     }
 
@@ -287,7 +291,7 @@ final class UpdateManager {
                             body: nil,
                             htmlURL: finalURL.absoluteString,
                             assets: [
-                                GitHubAsset(name: assetName, browserDownloadURL: assetDownloadURL, size: nil)
+                                GitHubAsset(name: assetName, browserDownloadURL: assetDownloadURL, size: nil, digest: nil)
                             ]
                         )
                         self.isChecking = false
@@ -813,6 +817,7 @@ final class UpdateManager {
                 self.extractVerifyAndSwap(
                     stagedZip: stagedZip,
                     stagingDir: stagingDir,
+                    expectedDigest: asset.digest,
                     version: version,
                     releasePageURL: releasePageURL
                 )
@@ -821,14 +826,148 @@ final class UpdateManager {
         task.resume()
     }
 
+    // MARK: - Cryptographic Digest & Code-Signing Verification
+
+    static var localizedChecksumMismatchError: String {
+        switch AppLanguage.current {
+        case .en, .auto:
+            return "SHA-256 checksum verification failed. The downloaded archive may be corrupted or tampered with."
+        case .zhHans:
+            return "安装包 SHA-256 校验失败，文件可能已损坏或被篡改，已中止更新。"
+        case .zhHant:
+            return "安裝套件 SHA-256 驗證失敗，檔案可能已損毀或遭竄改，已中止更新。"
+        case .ja:
+            return "SHA-256 チェックサム検証に失敗しました。ダウンロードしたアーカイブが破損または改ざんされている可能性があります。"
+        case .ko:
+            return "SHA-256 체크섬 검증에 실패했습니다. 다운로드한 압축 파일이 손상되었거나 변조되었을 수 있습니다."
+        case .es:
+            return "Error en la verificación SHA-256. El archivo descargado puede estar dañado o alterado."
+        case .fr:
+            return "Échec de la vérification SHA-256. L'archive téléchargée est peut-être corrompue ou altérée."
+        case .de:
+            return "SHA-256-Prüfsummenüberprüfung fehlgeschlagen. Das heruntergeladene Archiv ist möglicherweise beschädigt oder manipuliert."
+        }
+    }
+
+    /// Normalizes a GitHub asset digest (`"sha256:<64-hex>"` or bare `<64-hex>`) to a 64-character lowercase hex string.
+    static func parseSHA256Hex(_ rawDigest: String) -> String? {
+        var candidate = rawDigest.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if candidate.hasPrefix("sha256:") {
+            candidate = String(candidate.dropFirst("sha256:".count))
+        } else if candidate.contains(":") {
+            return nil
+        }
+        guard candidate.count == 64,
+              candidate.unicodeScalars.allSatisfy({
+                  ($0.value >= 0x30 && $0.value <= 0x39) || ($0.value >= 0x61 && $0.value <= 0x66)
+              }) else {
+            return nil
+        }
+        return candidate
+    }
+
+    /// Computes the lowercase 64-character hex SHA-256 digest of a file on disk using `CryptoKit.SHA256`.
+    static func computeSHA256Hex(of fileURL: URL) throws -> String {
+        let data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Verifies `fileURL`'s SHA-256 digest against `expectedDigest` when `expectedDigest` is non-empty.
+    static func verifySHA256(of fileURL: URL, expectedDigest: String?) -> Bool {
+        guard let raw = expectedDigest?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return true
+        }
+        guard let expectedHex = parseSHA256Hex(raw),
+              let actualHex = try? computeSHA256Hex(of: fileURL) else {
+            return false
+        }
+        return actualHex == expectedHex
+    }
+
+    private enum SelfSigningRequirement {
+        case adHoc(SecRequirement?)
+        case pinned(SecRequirement)
+        case unavailable
+    }
+
+    private static func runningAppSigningRequirement() -> SelfSigningRequirement {
+        var bundleIDReq: SecRequirement?
+        let expectedID = Bundle.main.bundleIdentifier ?? "com.kang.kkpaw"
+        SecRequirementCreateWithString("identifier \"\(expectedID)\"" as CFString, [], &bundleIDReq)
+
+        guard Bundle.main.bundleURL.pathExtension.lowercased() == "app" else {
+            return .adHoc(bundleIDReq)
+        }
+
+        var selfCode: SecCode?
+        guard SecCodeCopySelf([], &selfCode) == errSecSuccess, let selfCode else {
+            return .unavailable
+        }
+        var staticSelf: SecStaticCode?
+        guard SecCodeCopyStaticCode(selfCode, [], &staticSelf) == errSecSuccess, let staticSelf else {
+            return .unavailable
+        }
+        var infoRef: CFDictionary?
+        guard SecCodeCopySigningInformation(
+            staticSelf,
+            SecCSFlags(rawValue: kSecCSSigningInformation),
+            &infoRef
+        ) == errSecSuccess,
+        let info = infoRef as? [String: Any] else {
+            return .unavailable
+        }
+
+        let flags = (info[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
+        if (flags & SecCodeSignatureFlags.adhoc.rawValue) != 0 || info[kSecCodeInfoCertificates as String] == nil {
+            return .adHoc(bundleIDReq)
+        }
+
+        var designatedReq: SecRequirement?
+        guard SecCodeCopyDesignatedRequirement(staticSelf, [], &designatedReq) == errSecSuccess,
+              let designatedReq else {
+            return .unavailable
+        }
+        return .pinned(designatedReq)
+    }
+
+    /// Verifies the extracted `.app` bundle's code signature across all architectures and nested code,
+    /// enforcing the running app's `SecStaticCode` designated requirement when certificate-signed.
+    static func verifyCodeSignature(of appURL: URL) -> Bool {
+        var staticCode: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(appURL as CFURL, [], &staticCode) == errSecSuccess,
+              let staticCode else {
+            return false
+        }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
+        switch runningAppSigningRequirement() {
+        case .adHoc(let identifierReq):
+            return SecStaticCodeCheckValidity(staticCode, flags, identifierReq) == errSecSuccess
+        case .pinned(let designatedReq):
+            return SecStaticCodeCheckValidity(staticCode, flags, designatedReq) == errSecSuccess
+        case .unavailable:
+            return false
+        }
+    }
+
     private func extractVerifyAndSwap(
         stagedZip: URL,
         stagingDir: URL,
+        expectedDigest: String?,
         version: String,
         releasePageURL: URL
     ) {
         let fm = FileManager.default
         defer { try? fm.removeItem(at: stagingDir) }
+
+        // 0. Verify SHA-256 digest of downloaded .zip before extraction when digest is present on GitHubAsset
+        if let rawDigest = expectedDigest?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawDigest.isEmpty {
+            guard Self.verifySHA256(of: stagedZip, expectedDigest: rawDigest) else {
+                finishInstallWithError(Self.localizedChecksumMismatchError, releasePageURL: releasePageURL)
+                return
+            }
+        }
 
         let extractDir = stagingDir.appendingPathComponent("extracted", isDirectory: true)
         do {
@@ -852,7 +991,11 @@ final class UpdateManager {
             return
         }
 
-        // 3. Verify code signature via /usr/bin/codesign --verify --deep --strict
+        // 3. Verify SecStaticCode designated requirement + strict deep codesign check
+        guard Self.verifyCodeSignature(of: extractedAppURL) else {
+            finishInstallWithError(L10n.updateSignatureFailed, releasePageURL: releasePageURL)
+            return
+        }
         let signResult = runProcess("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", extractedAppURL.path])
         guard signResult.status == 0 else {
             let msg = signResult.stderr.isEmpty ? L10n.updateSignatureFailed : signResult.stderr

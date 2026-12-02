@@ -117,6 +117,7 @@ private struct DeskPose {
         let keyboardTheme: KeyboardTheme
         let eyeTheme: EyeColorTheme
         let showLegends: Bool
+        let usesTrackpad: Bool
         let duoMode: Bool
         let duoSpacing: DuoSpacing
         let flipped: Bool
@@ -149,6 +150,7 @@ private struct DeskPose {
             keyboardTheme: settings.keyboardTheme,
             eyeTheme: settings.eyeTheme,
             showLegends: settings.showKeyLegends,
+            usesTrackpad: settings.effectiveUsesTrackpad,
             duoMode: settings.duoMode,
             duoSpacing: settings.duoSpacing,
             flipped: settings.flipHorizontal,
@@ -948,6 +950,13 @@ final class CatCanvasView: NSView {
         }
     }
 
+    func dismissEditBoxIfNeeded() {
+        guard CatSettings.shared.isEditMode, !isDraggingOrResizing else { return }
+        CatSettings.shared.isEditMode = false
+        needsDisplay = true
+        updateHoverAndClickThrough()
+    }
+
     /// Smart click-through & petting stroke check with O(1) early-exit when cursor is outside window.
     func updateHoverAndClickThrough() {
         guard let win = window else { return }
@@ -1121,9 +1130,7 @@ final class CatCanvasView: NSView {
                     return
                 }
                 if hit == 11 {
-                    settings.isEditMode = false
-                    needsDisplay = true
-                    updateHoverAndClickThrough()
+                    dismissEditBoxIfNeeded()
                     return
                 }
                 if hit == 13 {

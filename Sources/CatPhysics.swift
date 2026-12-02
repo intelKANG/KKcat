@@ -17,6 +17,12 @@ enum KeyboardMarqueeMode: String, CaseIterable {
     case all = "all"
 }
 
+enum PointerPadMode: String, CaseIterable {
+    case auto = "auto"
+    case trackpad = "trackpad"
+    case mouse = "mouse"
+}
+
 enum CatCoatTheme: String, CaseIterable {
     case silverWuhua = "银渐层-五花"
     case silverShaded = "银渐层-Milkee"
@@ -208,6 +214,22 @@ final class CatSettings {
     var musicHeadphones: Bool {
         didSet { UserDefaults.standard.set(musicHeadphones, forKey: "kkPaw.MusicHeadphones") }
     }
+    var pointerPadMode: PointerPadMode {
+        didSet { UserDefaults.standard.set(pointerPadMode.rawValue, forKey: "kkPaw.PointerPadMode") }
+    }
+    var effectiveUsesTrackpad: Bool {
+        switch pointerPadMode {
+        case .auto:     return InputEngine.shared.prefersTrackpadAuto
+        case .trackpad: return true
+        case .mouse:    return false
+        }
+    }
+    var keySoundProfile: KeySoundProfile {
+        didSet { UserDefaults.standard.set(keySoundProfile.rawValue, forKey: "kkPaw.KeySoundProfile") }
+    }
+    var purrSoundEnabled: Bool {
+        didSet { UserDefaults.standard.set(purrSoundEnabled, forKey: "kkPaw.PurrSound") }
+    }
     var highFrameRate: Bool {
         didSet { UserDefaults.standard.set(highFrameRate, forKey: "kkPaw.HighFPS") }
     }
@@ -322,6 +344,19 @@ final class CatSettings {
             marqueeMode = .ripple
         }
         musicHeadphones = Self.readBool(d, "MusicHeadphones", default: true)
+        if let rawPointerMode = Self.readString(d, "PointerPadMode"),
+           let mode = PointerPadMode(rawValue: rawPointerMode) {
+            pointerPadMode = mode
+        } else {
+            pointerPadMode = .auto
+        }
+        if let rawSoundProfile = Self.readString(d, "KeySoundProfile"),
+           let profile = KeySoundProfile(rawValue: rawSoundProfile) {
+            keySoundProfile = profile
+        } else {
+            keySoundProfile = .off
+        }
+        purrSoundEnabled = Self.readBool(d, "PurrSound", default: false)
         highFrameRate = Self.readBool(d, "HighFPS", default: true)
         autoHideFullscreen = Self.readBool(d, "AutoHideFullscreen", default: false)
         flipHorizontal = Self.readBool(d, "FlipHorizontal", default: false)
@@ -518,6 +553,8 @@ final class CatPhysics {
     var duoAngerBoost: CGFloat = 0
     var duoHuntBoost: CGFloat = 0
     var duoSnuggleSquint: CGFloat = 0
+    /// True when a Duo social interaction or snuggle nap suppresses idle pointer-pad paw resting.
+    var duoSuppressPointerRest: Bool = false
     /// In duo mode, indicates whether `.space` is currently assigned to this buddy.
     var duoAssignedSpace: Bool = false
     var duoKeyOffsetX: CGFloat? = nil
@@ -550,12 +587,52 @@ final class CatPhysics {
         return CGPoint(x: pt.x + localKeyOffsetX, y: pt.y)
     }
 
-    // Rest positions
+    // Rest positions & 2.5D Magic Trackpad geometry
     static let seatAnchor = CGPoint(x: 184, y: 226)
     static let leftPawRest = CGPoint(x: 164, y: 235)
     static let rightPawRest = CGPoint(x: 204, y: 235)
     static let hindFootRest = CGPoint(x: 214, y: 234)
     static let mouseBaseCenter = CGPoint(x: 78, y: 258)
+    static let trackpadBaseCenter = CGPoint(x: 76, y: 255)
+
+    /// 2.5D Magic Trackpad quad point in shared desk coordinates (`u` = 0...1 left-to-right, `v` = 0...1 top-to-bottom),
+    /// centered at `trackpadBaseCenter` (76, 255) beside the 65% mechanical keyboard without overlapping its chassis.
+    static func trackpadQuadPoint(u: CGFloat, v: CGFloat) -> CGPoint {
+        let tl = CGPoint(x: 56.5, y: 237.0)
+        let tr = CGPoint(x: 98.5, y: 240.5)
+        let bl = CGPoint(x: 52.5, y: 269.5)
+        let br = CGPoint(x: 96.5, y: 273.0)
+        let topX = tl.x + (tr.x - tl.x) * u
+        let topY = tl.y + (tr.y - tl.y) * u
+        let botX = bl.x + (br.x - bl.x) * u
+        let botY = bl.y + (br.y - bl.y) * u
+        return CGPoint(x: topX + (botX - topX) * v, y: topY + (botY - topY) * v)
+    }
+
+    /// Maps normalized screen cursor coordinates (`screenX` in 0...1 left-to-right, `fromTop` in 0...1 top-to-bottom)
+    /// onto the interior of the Magic Trackpad glass from the cat's side of the desk.
+    static func trackpadTouch(screenX: CGFloat, fromTop: CGFloat) -> CGPoint {
+        let clampedX = max(0, min(1, screenX))
+        let clampedY = max(0, min(1, fromTop))
+        return trackpadQuadPoint(u: 0.78 - clampedX * 0.56, v: 0.78 - clampedY * 0.56)
+    }
+
+    private static var cachedScreenFrame: CGRect = .zero
+    private static var lastScreenLookupTime: CFTimeInterval = 0
+
+    private static func screenFrame(containing pt: CGPoint, now: CFTimeInterval) -> CGRect {
+        if cachedScreenFrame.width > 1 && cachedScreenFrame.contains(pt) && (now - lastScreenLookupTime) < 2.0 {
+            return cachedScreenFrame
+        }
+        lastScreenLookupTime = now
+        if let hit = NSScreen.screens.first(where: { $0.frame.contains(pt) })?.frame {
+            cachedScreenFrame = hit
+            return hit
+        }
+        let fallback = NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        cachedScreenFrame = fallback
+        return fallback
+    }
 
     // Springs
     var leftPaw = Spring2D(leftPawRest)
@@ -612,6 +689,8 @@ final class CatPhysics {
     var mousePressLeft = Spring1D(0)
     var mousePressRight = Spring1D(0)
     var mousePressMiddle = Spring1D(0)
+    private(set) var isTrackpadActive = false
+    var trackpadNib = Spring2D(CatPhysics.trackpadBaseCenter)
 
     // Music headphones & beat vibe
     var musicHeadphoneIntensity = Spring1D(0)
@@ -1015,7 +1094,8 @@ final class CatPhysics {
         keyGlow[vk] = 1.0
         if CatSettings.shared.showKeyBadges {
             let rawPt = KeyboardLayout.canvasPoint(for: vk)
-            spawnFloatingKeycap(label: key.badgeLabel, near: rawPt, now: now)
+            let label = InputEngine.shared.localizedKeyLabel(for: key)
+            spawnFloatingKeycap(label: label, near: rawPt, now: now)
         }
     }
 
@@ -1075,7 +1155,8 @@ final class CatPhysics {
 
         // Spawn floating keycap badge (in shared keyboard coordinates)
         if spawnBadge && CatSettings.shared.showKeyBadges {
-            spawnFloatingKeycap(label: key.badgeLabel, near: rawPt, now: now)
+            let label = InputEngine.shared.localizedKeyLabel(for: key)
+            spawnFloatingKeycap(label: label, near: rawPt, now: now)
         }
     }
 
@@ -1084,23 +1165,25 @@ final class CatPhysics {
         if isDown {
             let now = CACurrentMediaTime()
             lastLocalInteractTime = now
+            let usesTrackpad = CatSettings.shared.effectiveUsesTrackpad
             if button == 0 {
                 mousePressLeft.target = 1.0
-                leftPaw.y.velocity += 130
+                leftPaw.y.velocity += usesTrackpad ? 95 : 130
             } else if button == 2 {
                 mousePressMiddle.target = 1.0
-                leftPaw.y.velocity += 115
+                leftPaw.y.velocity += usesTrackpad ? 88 : 115
             } else {
                 mousePressRight.target = 1.0
-                leftPaw.y.velocity += 110
+                leftPaw.y.velocity += usesTrackpad ? 85 : 110
             }
             pupilScale.target = 1.12
             earTwitch.velocity -= 2.2
             if CatSettings.shared.showKeyBadges {
                 let label = button == 0 ? L10n.mouseLeft : (button == 1 ? L10n.mouseRight : L10n.mouseMiddle)
+                let baseCenter = usesTrackpad ? CatPhysics.trackpadBaseCenter : CatPhysics.mouseBaseCenter
                 let pt = CGPoint(
-                    x: CatPhysics.mouseBaseCenter.x + mouseOffset.point.x,
-                    y: CatPhysics.mouseBaseCenter.y + mouseOffset.point.y - 6
+                    x: baseCenter.x + mouseOffset.point.x,
+                    y: baseCenter.y + mouseOffset.point.y - 6
                 )
                 spawnFloatingKeycap(label: label, near: pt, now: now)
             }
@@ -1859,13 +1942,50 @@ final class CatPhysics {
             rightKey = rec.key
         }
 
-        // Subtle mini-mouse movement driven by global cursor velocity
+        // Pointer movement: smooth 2.5D Magic Trackpad finger-glide or subtle mini-mouse velocity sway
+        let usesTrackpad = CatSettings.shared.effectiveUsesTrackpad
+        isTrackpadActive = usesTrackpad
+        let pointerBaseCenter = usesTrackpad ? CatPhysics.trackpadBaseCenter : CatPhysics.mouseBaseCenter
+        let pointerEngaged = mouseRecent && sleepiness < 0.3 && !duoSuppressPointerRest
         if allowMouse {
             let mouseFlipSign: CGFloat = CatSettings.shared.flipHorizontal ? -1.0 : 1.0
-            let targetMouseDx = max(-5.5, min(5.5, curMouseVel.dx * mouseFlipSign * 0.0045))
-            let targetMouseDy = max(-4.5, min(4.5, -curMouseVel.dy * 0.0045))
-            mouseOffset.target = CGPoint(x: targetMouseDx, y: targetMouseDy)
-            mouseOffset.step(dt: dt, stiffness: 120, damping: 16)
+            if usesTrackpad {
+                if pointerEngaged {
+                    let sFrame = Self.screenFrame(containing: curMouseLoc, now: now)
+                    let nx = max(0, min(1, (curMouseLoc.x - sFrame.minX) / max(1, sFrame.width)))
+                    let mappedNx = CatSettings.shared.flipHorizontal ? (1.0 - nx) : nx
+                    let fromTop = max(0, min(1, 1.0 - (curMouseLoc.y - sFrame.minY) / max(1, sFrame.height)))
+                    let velU = max(-0.08, min(0.08, -curMouseVel.dx * mouseFlipSign * 0.00018))
+                    let velV = max(-0.08, min(0.08, curMouseVel.dy * 0.00022))
+                    let u = max(0.18, min(0.82, (0.78 - mappedNx * 0.56) + velU))
+                    let v = max(0.18, min(0.82, (0.78 - fromTop * 0.56) + velV))
+                    let touchPt = CatPhysics.trackpadQuadPoint(u: u, v: v)
+                    var targetDx = touchPt.x - CatPhysics.trackpadBaseCenter.x
+                    let targetDy = touchPt.y - CatPhysics.trackpadBaseCenter.y
+                    if duoRole == .left {
+                        let anchorX = CatPhysics.seatAnchor.x + duoBodyShiftOffset
+                        let baseLocalX = CatPhysics.trackpadBaseCenter.x + localKeyOffsetX
+                        targetDx = max((anchorX - 96.0) - baseLocalX, min((anchorX - 30.0) - baseLocalX, targetDx))
+                    }
+                    mouseOffset.target = CGPoint(x: targetDx, y: targetDy)
+                    mouseOffset.step(dt: dt, stiffness: 210, damping: 23)
+                } else {
+                    mouseOffset.target = .zero
+                    mouseOffset.step(dt: dt, stiffness: 150, damping: 20)
+                }
+                trackpadNib.target = CGPoint(
+                    x: CatPhysics.trackpadBaseCenter.x + mouseOffset.target.x,
+                    y: CatPhysics.trackpadBaseCenter.y + mouseOffset.target.y
+                )
+                trackpadNib.step(dt: dt, stiffness: 210, damping: 23)
+            } else {
+                let targetMouseDx = max(-5.5, min(5.5, curMouseVel.dx * mouseFlipSign * 0.0045))
+                let targetMouseDy = max(-4.5, min(4.5, -curMouseVel.dy * 0.0045))
+                mouseOffset.target = CGPoint(x: targetMouseDx, y: targetMouseDy)
+                mouseOffset.step(dt: dt, stiffness: 120, damping: 16)
+                trackpadNib.target = CatPhysics.trackpadBaseCenter
+                trackpadNib.step(dt: dt, stiffness: 150, damping: 20)
+            }
             mousePressLeft.step(dt: dt, stiffness: 400, damping: 24)
             mousePressRight.step(dt: dt, stiffness: 400, damping: 24)
             mousePressMiddle.step(dt: dt, stiffness: 400, damping: 24)
@@ -1874,15 +1994,17 @@ final class CatPhysics {
             mousePressLeft.target = 0
             mousePressRight.target = 0
             mousePressMiddle.target = 0
+            trackpadNib.target = CatPhysics.trackpadBaseCenter
             mouseOffset.step(dt: dt, stiffness: 120, damping: 16)
+            trackpadNib.step(dt: dt, stiffness: 150, damping: 20)
             mousePressLeft.step(dt: dt, stiffness: 400, damping: 24)
             mousePressRight.step(dt: dt, stiffness: 400, damping: 24)
             mousePressMiddle.step(dt: dt, stiffness: 400, damping: 24)
         }
 
         let liveMouseCenter = CGPoint(
-            x: CatPhysics.mouseBaseCenter.x + localKeyOffsetX + mouseOffset.point.x,
-            y: CatPhysics.mouseBaseCenter.y + mouseOffset.point.y
+            x: pointerBaseCenter.x + localKeyOffsetX + mouseOffset.point.x,
+            y: pointerBaseCenter.y + mouseOffset.point.y
         )
 
         let soloWaveL = sin(soloProgress * .pi * 5.0)
@@ -1977,8 +2099,13 @@ final class CatPhysics {
                 )
                 leftPawTyping = true
             }
-        } else if mouseRecent && sleepiness < 0.3 {
-            leftPaw.target = CGPoint(x: liveMouseCenter.x + 2, y: liveMouseCenter.y - 3)
+        } else if pointerEngaged {
+            if usesTrackpad {
+                let pressDip = max(mousePressLeft.value, max(mousePressRight.value, mousePressMiddle.value)) * 1.4
+                leftPaw.target = CGPoint(x: liveMouseCenter.x + 1.5, y: liveMouseCenter.y - 1.5 + pressDip)
+            } else {
+                leftPaw.target = CGPoint(x: liveMouseCenter.x + 2, y: liveMouseCenter.y - 3)
+            }
             leftPawTyping = false
             leftPawOnMouse = true
         } else {
@@ -2172,8 +2299,14 @@ final class CatPhysics {
         var targetShiftX: CGFloat = 0
         var targetBodyTilt: CGFloat = 0
         if leftPawOnMouse && !rightPawTyping {
-            targetShiftX = -10
-            targetBodyTilt = -0.075
+            if usesTrackpad || duoRole != .solo {
+                let reach = leftPaw.point.x - CatPhysics.leftPawRest.x
+                targetShiftX = max(-11.5, min(-2.5, reach * 0.12))
+                targetBodyTilt = max(-0.088, min(-0.02, reach * 0.0009))
+            } else {
+                targetShiftX = -10
+                targetBodyTilt = -0.075
+            }
         } else if leftPawOnMouse && rightPawTyping {
             targetShiftX = -3
             targetBodyTilt = (rightPaw.point.x - 196) * 0.0008
