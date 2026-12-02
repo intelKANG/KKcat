@@ -3686,7 +3686,7 @@ enum CatRenderer {
             }
             if patterned(coat) {
                 ctx.saveGState(); ctx.addPath(path); ctx.clip()
-                drawCoatMarks(in: ctx, seatX: seatX, seatY: seatY, head: headCenter, physics: physics, coat: coat)
+                drawCoatMarks(in: ctx, seatX: seatX, seatY: seatY, head: headCenter, cheekHalfW: cheekHalfW, physics: physics, coat: coat)
                 if snackPuff > 0.05 && (coat == .silverShaded || coat == .silverWuhua) {
                     // Extra plush cream-white cheek-pouch fullness when Milkee stuffs snacks in its cheeks!
                     RGBA.hex(0xF8F7F3, 0.92 * snackPuff).setFill(in: ctx)
@@ -3843,13 +3843,17 @@ enum CatRenderer {
         seatX: CGFloat,
         seatY: CGFloat,
         head: CGPoint,
+        cheekHalfW: CGFloat,
         physics: CatPhysics,
         coat: CatCoatTheme
     ) {
         guard let pattern = preparedCoatPatterns[coat] else { return }
         let overlap = min(1, abs(physics.headYaw.value) * max(0, physics.headPitch.value))
         let coverage = overlap * overlap * (3 - 2 * overlap)
-        let sleepCurl = min(1.0, max(0.0, physics.sleepiness))
+        // Drive torso squash, fade, and head occlusion from `lieIntensity` (not `sleepiness`, which snaps to 0 on wake)
+        // so chest bibs/stripes never snap across the face while the head is still rising from a curled nap!
+        let lie = max(0.0, min(1.0, physics.lieIntensity.value))
+        let sleepCurl = lie * lie * (3.0 - 2.0 * lie)
         let torsoYScale = 1.0 - sleepCurl * 0.42
 
         // Hoist all per-cat trig & body squash factors once per frame (replaces ~350 trig/sqrt calls per cat!)
@@ -3860,12 +3864,25 @@ enum CatRenderer {
         let cH = cos(physics.headTilt.value), sH = sin(physics.headTilt.value)
 
         let syBody = physics.bodySquash.value
-        let sxBody = 1.0 + (1.0 - syBody) * 0.55
+        let sxBody = (1.0 + (1.0 - syBody) * 0.55) * (1.0 + sleepCurl * 0.03)
         let cB = cos(physics.bodyTilt.value), sB = sin(physics.bodyTilt.value)
         let sxBodyC = sxBody * cB
         let sxBodyS = sxBody * sB
         let syBodyC = syBody * cB
         let syBodyS = syBody * sB
+
+        // Even-odd head occluder active only while curled/transitioning so torso marks always stay strictly behind the head.
+        let torsoHeadOccluder: CGMutablePath?
+        if sleepCurl > 0.01 {
+            let occ = CGMutablePath()
+            occ.addRect(CGRect(x: seatX - 180.0, y: seatY - 220.0, width: 360.0, height: 320.0))
+            let rx = cheekHalfW * 0.98
+            let headXform = CGAffineTransform(translationX: head.x, y: head.y).rotated(by: physics.headTilt.value)
+            occ.addEllipse(in: CGRect(x: -rx, y: -34.0, width: rx * 2.0, height: 56.0), transform: headXform)
+            torsoHeadOccluder = occ
+        } else {
+            torsoHeadOccluder = nil
+        }
 
         func buildMarkPath(_ pm: PreparedCoatMark) -> CGMutablePath {
             let mark = pm.mark
@@ -3947,11 +3964,15 @@ enum CatRenderer {
                 sleepTorsoFade = 1.0
             } else {
                 sleepTorsoFade = pm.minY < -20
-                    ? max(0.0, 1.0 - max(0.0, (sleepCurl - 0.12) / 0.45))
+                    ? max(0.0, 1.0 - max(0.0, (sleepCurl - 0.55) / 0.35))
                     : max(0.25, 1.0 - sleepCurl * 0.55)
             }
             if sleepTorsoFade <= 0.01 { continue }
             ctx.saveGState()
+            if !mark.head, let occ = torsoHeadOccluder {
+                ctx.addPath(occ)
+                ctx.clip(using: .evenOdd)
+            }
             if mark.clipToBib, let bibIdx = pattern.bibIndex {
                 if cachedBibPath == nil {
                     cachedBibPath = buildMarkPath(pattern.marks[bibIdx])
