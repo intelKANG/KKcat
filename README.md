@@ -6,7 +6,7 @@
 
 [![macOS 11+](https://img.shields.io/badge/macOS-11%2B-111827?style=flat-square&logo=apple&logoColor=white)](https://github.com/intelKANG/kkPaw/releases/latest)
 [![Apple Silicon & Intel](https://img.shields.io/badge/Mac-Apple%20Silicon%20%26%20Intel-2563EB?style=flat-square)](https://github.com/intelKANG/kkPaw/releases/latest)
-[![Release v1.6.0](https://img.shields.io/badge/Release-v1.6.0-10B981?style=flat-square)](https://github.com/intelKANG/kkPaw/releases/tag/kkPaw-v1.6.0)
+[![Release v1.7.0](https://img.shields.io/badge/Release-v1.7.0-10B981?style=flat-square)](https://github.com/intelKANG/kkPaw/releases/tag/kkPaw-v1.7.0)
 [![License MIT](https://img.shields.io/badge/License-MIT-6B7280?style=flat-square)](LICENSE)
 
 [English](./README.md) · [简体中文](./README.zh-CN.md)
@@ -26,14 +26,15 @@
 <img src="assets/kkpaw-roster-en.png" alt="kkPaw 9-companion lineup featuring Wuhua, Milkee, Matcha, Naonao, Mimi, Black Cat, Siamese, Silver Tabby, and Orange & White with mix-and-match wardrobe accessories" width="840" />
 </div>
 
-- **Mix-and-Match Wardrobe** — Dress each companion independently in Solo or Duo Mode with **5 Hats** (*Lucky Tangerine*, *Frog Knit Beanie*, *Pom-Pom Beanie*, *Mini Gold Crown*, *Red-Ribbon Straw Hat*) and **6 Scarves & Collars** (*Lucky Red Scarf*, *Plaid Scarf*, *Sage Knit Ruffle Bib*, *Gold Bell Collar*, *Daisy Pearl Collar*, *Pink Bowtie*).
-- **Lively Everyday Reactions** — Automatically puts on headphones and nods along with floating `♪ ♫` notes whenever you play music; stretches into a dangling "Long Cat" when picked up (give a gentle shake for dizzy `@ @` eyes!). Double-click or swipe across their body to trigger **Yarn Ball**, **Paw Lick**, **Big Stretch**, **Tail Chase**, **Butterfly Chase**, and **Happy Wave** — plus **Milkee's signature delights** (*kibble munch* with puffed cheeks and *belly-up roll* with pink toe-beans) — or hover over their head to pet.
+- **Mix-and-Match Wardrobe** — Dress each companion independently in Solo or Duo Mode (`Left · Name` / `Right · Name`) with **5 Hats** (*Lucky Tangerine*, *Frog Knit Beanie*, *Pom-Pom Beanie*, *Mini Gold Crown*, *Red-Ribbon Straw Hat*) and **6 Scarves & Collars** (*Lucky Red Scarf*, *Plaid Scarf*, *Sage Knit Ruffle Bib*, *Gold Bell Collar*, *Daisy Pearl Collar*, *Pink Bowtie*).
+- **3D Desk, Trackpad & Synthesized Switch Sounds** — Sculpted 3D mechanical keycaps physically sink as you type, paired with a switchable **2.5D Magic Trackpad / Mouse** (`Auto / Trackpad / Mouse`) and active keyboard layout floating keycaps. Turn on zero-asset **Mechanical Switch Sounds** (*Red / Brown / Blue / Mahjong*) and a gentle **~25 Hz Cat Purr** when petting (audio engine auto-stops after 2 s idle for 0% background CPU).
+- **Lively Everyday Reactions** — Automatically puts on headphones and nods along with floating `♪ ♫` notes when a music app is playing; stretches into a dangling "Long Cat" when picked up (give a gentle shake for dizzy `@ @` eyes!). Double-click or swipe across their body to trigger **Yarn Ball**, **Paw Lick**, **Big Stretch**, **Tail Chase**, **Butterfly Chase**, and **Happy Wave** — plus **Milkee's signature delights** (*kibble munch* with puffed cheeks and *belly-up roll* with pink toe-beans) — or hover over their head to pet.
 - **Ultra-Light & Out of Your Way** — Hardware-composited rendering keeps battery impact tiny (**near-0% GPU**, **<6% active CPU**, and **0% CPU when sleeping**). Lock position to prevent accidental drags, switch transparency (`100% / 75% / 50%`), turn on click-through mode, auto-hide in fullscreen apps, and summon or hide anytime with `⌃⌥P`.
 - **Multi-Language & Private** — Auto-detects your Mac's system language across 8 languages (English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish, French, and German) — or switch anytime via **🌐 Language** in the menu — and never logs or uploads what you type.
 
 ## Download & Install
 
-1. Download [**kkPaw-v1.6.0-macOS-Universal.dmg**](https://github.com/intelKANG/kkPaw/releases/download/kkPaw-v1.6.0/kkPaw-v1.6.0-macOS-Universal.dmg) (or visit [GitHub Releases](https://github.com/intelKANG/kkPaw/releases/latest)), open it, and drag **kkPaw** into **Applications**.
+1. Download [**kkPaw-v1.7.0-macOS-Universal.dmg**](https://github.com/intelKANG/kkPaw/releases/download/kkPaw-v1.7.0/kkPaw-v1.7.0-macOS-Universal.dmg) (or visit [GitHub Releases](https://github.com/intelKANG/kkPaw/releases/latest)), open it, and drag **kkPaw** into **Applications**.
 2. Open **kkPaw** and drag the icon from the welcome popup into **System Settings → Privacy & Security → Input Monitoring**.
 
 <details>
