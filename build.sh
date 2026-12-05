@@ -112,6 +112,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/CoatPatterns.swift"
     "$ROOT/Sources/OverlayWindow.swift"
     "$ROOT/Sources/PermissionGuideWindow.swift"
+    "$ROOT/Sources/WelcomeGuideWindow.swift"
     "$ROOT/Sources/UpdateManager.swift"
     "$ROOT/Sources/HotkeyManager.swift"
     "$ROOT/Sources/AppDelegate.swift"

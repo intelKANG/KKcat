@@ -8,6 +8,7 @@ enum CatHitZone {
     case head
     case body
     case permissionPill
+    case christmasGift
 }
 
 enum CatRenderer {
@@ -67,66 +68,86 @@ enum CatRenderer {
     }
 
     private static func patterned(_ coat: CatCoatTheme) -> Bool {
-        coat == .shorthair || coat == .orangeWhite || coat == .silverShaded || coat == .silverWuhua || coat == .tabbyMittens || coat == .tabbyNaonao || coat == .exoticMimi
+        coat == .shorthair || coat == .orangeWhite || coat == .silverShaded || coat == .silverWuhua || coat == .tabbyMittens || coat == .tabbyNaonao || coat == .exoticMimi || coat == .chinchillaYige || coat == .munchkinDobby || coat == .goldenDatou || coat == .ragdollTagore
     }
     private static func isCustomHomeCat(_ coat: CatCoatTheme) -> Bool {
-        coat == .silverWuhua || coat == .silverShaded || coat == .tabbyMittens || coat == .tabbyNaonao || coat == .exoticMimi
+        coat == .silverWuhua || coat == .silverShaded || coat == .tabbyMittens || coat == .tabbyNaonao || coat == .exoticMimi || coat == .chinchillaYige || coat == .munchkinDobby || coat == .goldenDatou || coat == .ragdollTagore
     }
     private static func bodyRGBA(_ coat: CatCoatTheme) -> RGBA {
         switch coat {
-        case .silverWuhua:  return .hex(0xEBECED)
-        case .silverShaded: return .hex(0xC6CBD1)
-        case .tabbyMittens: return .hex(0x585147)
-        case .tabbyNaonao:  return .hex(0x6F6554)
-        case .exoticMimi:   return .hex(0x8B6441)
-        case .shorthair:    return .hex(0xC2C5C1)
-        case .orangeWhite:  return .hex(0xF2EEE4)
-        default:            return catBlackRGBA
+        case .silverWuhua:    return .hex(0xEBECED)
+        case .silverShaded:   return .hex(0xC6CBD1)
+        case .tabbyMittens:   return .hex(0x585147)
+        case .tabbyNaonao:    return .hex(0x6F6554)
+        case .exoticMimi:     return .hex(0x8B6441)
+        case .shorthair:      return .hex(0xC2C5C1)
+        case .orangeWhite:    return .hex(0xF2EEE4)
+        case .chinchillaYige: return .hex(0xDCE1E7)
+        case .munchkinDobby:  return .hex(0xB8B5AE)
+        case .goldenDatou:    return .hex(0xDFB07A)
+        case .ragdollTagore:  return .hex(0xC8B9A6)
+        default:              return catBlackRGBA
         }
     }
     private static func limbRGBA(_ coat: CatCoatTheme) -> RGBA {
         switch coat {
-        case .silverWuhua:  return .hex(0xF3F2EE)
-        case .silverShaded: return .hex(0xD8DCE0)
-        case .tabbyMittens: return .hex(0x4E473E)
-        case .tabbyNaonao:  return .hex(0x6B6150)
-        case .exoticMimi:   return .hex(0x865F3D)
-        case .orangeWhite:  return .hex(0xD8AA73)
-        default:            return bodyRGBA(coat)
+        case .silverWuhua:    return .hex(0xF3F2EE)
+        case .silverShaded:   return .hex(0xD8DCE0)
+        case .tabbyMittens:   return .hex(0x4E473E)
+        case .tabbyNaonao:    return .hex(0x6B6150)
+        case .exoticMimi:     return .hex(0x865F3D)
+        case .orangeWhite:    return .hex(0xD8AA73)
+        case .chinchillaYige: return .hex(0xE8ECF0)
+        case .munchkinDobby:  return .hex(0xACA69D)
+        case .goldenDatou:    return .hex(0xE7BF8E)
+        case .ragdollTagore:  return .hex(0x6B523F)
+        default:              return bodyRGBA(coat)
         }
     }
     private static func pawRGBA(_ coat: CatCoatTheme) -> RGBA {
         switch coat {
-        case .silverWuhua:  return .hex(0xFBFBF8)
-        case .silverShaded: return .hex(0xF6F6F3)
-        case .tabbyMittens: return .hex(0xF8F7F3)
-        case .tabbyNaonao:  return .hex(0xFAF9F5)
-        case .exoticMimi:   return .hex(0xA8825C)
+        case .silverWuhua:    return .hex(0xFBFBF8)
+        case .silverShaded:   return .hex(0xF6F6F3)
+        case .tabbyMittens:   return .hex(0xF8F7F3)
+        case .tabbyNaonao:    return .hex(0xFAF9F5)
+        case .exoticMimi:     return .hex(0xA8825C)
         case .shorthair, .orangeWhite: return .hex(0xF2EEE4)
-        case .siamese:      return siamesePointRGBA
-        case .classicBlack: return catBlackRGBA
+        case .chinchillaYige: return .hex(0xF2F5F8)
+        case .munchkinDobby:  return .hex(0xF7F6F2)
+        case .goldenDatou:    return .hex(0xFBF8F1)
+        case .ragdollTagore:  return .hex(0xFAF9F6)
+        case .siamese:        return siamesePointRGBA
+        case .classicBlack:   return catBlackRGBA
         }
     }
     private static func earTailRGBA(_ coat: CatCoatTheme) -> RGBA {
         switch coat {
-        case .silverWuhua:  return .hex(0xD6D8DC)
-        case .silverShaded: return .hex(0xBFC0C3)
-        case .tabbyMittens: return .hex(0x453F37)
-        case .tabbyNaonao:  return .hex(0x5B5243)
-        case .exoticMimi:   return .hex(0x6D4B2F)
-        case .siamese:      return siamesePointRGBA
-        default:            return limbRGBA(coat)
+        case .silverWuhua:    return .hex(0xD6D8DC)
+        case .silverShaded:   return .hex(0xBFC0C3)
+        case .tabbyMittens:   return .hex(0x453F37)
+        case .tabbyNaonao:    return .hex(0x5B5243)
+        case .exoticMimi:     return .hex(0x6D4B2F)
+        case .chinchillaYige: return .hex(0xC8CFD7)
+        case .munchkinDobby:  return .hex(0x787269)
+        case .goldenDatou:    return .hex(0xC6935A)
+        case .ragdollTagore:  return .hex(0x3A2A22)
+        case .siamese:        return siamesePointRGBA
+        default:              return limbRGBA(coat)
         }
     }
     private static func creaseRGBA(_ coat: CatCoatTheme) -> RGBA {
         switch coat {
-        case .silverWuhua:  return .hex(0x9BA0A8, 0.50)
-        case .silverShaded: return .hex(0x858B94, 0.56)
-        case .tabbyMittens: return .hex(0x23211E, 0.68)
-        case .tabbyNaonao:  return .hex(0x2D241B, 0.64)
-        case .exoticMimi:   return .hex(0x2B231D, 0.64)
+        case .silverWuhua:    return .hex(0x9BA0A8, 0.50)
+        case .silverShaded:   return .hex(0x858B94, 0.56)
+        case .tabbyMittens:   return .hex(0x23211E, 0.68)
+        case .tabbyNaonao:    return .hex(0x2D241B, 0.64)
+        case .exoticMimi:     return .hex(0x2B231D, 0.64)
+        case .chinchillaYige: return .hex(0x9099A6, 0.52)
+        case .munchkinDobby:  return .hex(0x45423E, 0.62)
+        case .goldenDatou:    return .hex(0x8D7050, 0.54)
+        case .ragdollTagore:  return .hex(0x463326, 0.62)
         case .shorthair, .orangeWhite: return .hex(0x8B8171, 0.60)
-        default:            return contourMintRGBA
+        default:              return contourMintRGBA
         }
     }
 
@@ -142,6 +163,10 @@ enum CatRenderer {
         case .warmAmber:       return RGBA(0.98, 0.76, 0.22, 1.0)
         case .iceCyan:         return RGBA(0.45, 0.92, 0.96, 1.0)
         case .referenceHazel:  return RGBA(218.0 / 255.0, 178.0 / 255.0, 87.0 / 255.0, 1.0)
+        case .yigeEmerald:     return .hex(0x5FA387)
+        case .dobbySeafoam:    return .hex(0x6FA193)
+        case .datouLakeGreen:  return .hex(0x5E8F80)
+        case .tagoreOceanBlue: return .hex(0x3572A6)
         }
     }
 
@@ -157,6 +182,10 @@ enum CatRenderer {
         case .warmAmber:       return RGBA(0.98, 0.74, 0.20, 0.85)
         case .iceCyan:         return RGBA(0.42, 0.90, 0.98, 0.85)
         case .referenceHazel:  return RGBA(218.0 / 255.0, 178.0 / 255.0, 87.0 / 255.0, 0.85)
+        case .yigeEmerald:     return .hex(0x8FD1B5, 0.85)
+        case .dobbySeafoam:    return .hex(0x9EC8BA, 0.85)
+        case .datouLakeGreen:  return .hex(0x8BBAA9, 0.85)
+        case .tagoreOceanBlue: return .hex(0x63A4D4, 0.85)
         }
     }
 
@@ -8101,6 +8130,20 @@ enum CatRenderer {
         switch accessory {
         case .none:
             break
+
+        case .fuScarfCollar:
+            // Placeholder stub for Wave 2 rc2-cats-render (Fu Cloud Bib / 福字云肩围脖)
+            let strap = CGMutablePath()
+            strap.move(to: CGPoint(x: -neckHalfW, y: -8.2))
+            strap.addQuadCurve(to: CGPoint(x: neckHalfW, y: -8.2), control: CGPoint(x: 0, y: 6.4))
+            RGBA.hex(0xC61D24).setStroke(in: ctx)
+            ctx.setLineWidth(7.0)
+            ctx.addPath(strap)
+            ctx.strokePath()
+            RGBA.hex(0xF5D26B).setStroke(in: ctx)
+            ctx.setLineWidth(1.4)
+            ctx.addPath(strap)
+            ctx.strokePath()
 
         case .luckyRedScarf:
             // 1. 招财红围脖 (Photo 3 exact match!): Chunky crimson knitted wrap + viewer-left ribbed scarf tail + golden cloud-bordered vertical `招财` badge!

@@ -26,13 +26,48 @@ enum HolidayCalendar {
     }
 }
 
-/// Collectible blind-box surprises popped out during `.giftUnwrap`.
+/// Collectible blind-box keepsakes unlocked during interactive Christmas blind-box unwrapping.
 enum ChristmasGiftPrize: Int, CaseIterable {
-    case driedFish = 0
-    case gingerbreadCat = 1
-    case candyCane = 2
-    case catnipMouse = 3
-    case wishStar = 4
+    case tunaCan = 0
+    case windupSnowman = 1
+    case gingerbreadCat = 2
+    case candyCane = 3
+    case snowGlobe = 4
+    case goldenLuckyCat = 5
+
+    var isSecretRare: Bool { self == .goldenLuckyCat }
+    var localizedName: String { L10n.christmasGiftPrizeName(self) }
+}
+
+/// Persistent interactive blind-box & desk keepsake lifecycle phase.
+enum InteractiveGiftPhase: Equatable {
+    case hidden
+    case waitingUnopened
+    case pouncedOnce
+    case unwrappedBurst
+    case keepsakeResting
+}
+
+/// Outcome returned when the user clicks the active interactive blind box or resting desk keepsake.
+enum GiftClickOutcome: Equatable {
+    case none
+    case pounced
+    case unwrapped(ChristmasGiftPrize, isNew: Bool)
+    case keepsakeTapped(ChristmasGiftPrize)
+}
+
+/// Lightweight celebratory confetti particle emitted when a blind box pops open.
+struct GiftConfettiParticle {
+    var x: CGFloat
+    var y: CGFloat
+    var vx: CGFloat
+    var vy: CGFloat
+    var size: CGFloat
+    var rotation: CGFloat
+    var rotSpeed: CGFloat
+    var age: CGFloat
+    var lifetime: CGFloat
+    var colorIndex: Int
 }
 
 // MARK: - Festival Stage Simulation Controller
@@ -140,6 +175,37 @@ final class ChristmasStageController {
     private(set) var snowBursts: [SnowBurstSpeck] = []
     private(set) var activeSkyEvent: SkyEvent? = nil
     private(set) var snowballs: [SnowballArc] = []
+
+    // Interactive blind-box & desk keepsake state (v1.8.0-rc2)
+    private(set) var giftPhase: InteractiveGiftPhase = .hidden
+    private(set) var activeGiftPrize: ChristmasGiftPrize? = nil
+    private(set) var giftPhaseElapsed: CGFloat = 0
+    private(set) var giftWobblePhase: CGFloat = 0
+    private(set) var giftBannerText: String? = nil
+    private(set) var giftBannerTimer: CGFloat = 0
+    private(set) var keepsakeBounceTimer: CGFloat = 0
+    private(set) var isGiftNewDiscovery: Bool = false
+    private(set) var giftConfetti: [GiftConfettiParticle] = []
+
+    /// True when the festival stage currently has live motion that requires animation frames.
+    /// Always returns `false` in deep sleep (`lastSettled == true`) so idle CPU stays 0%.
+    var hasActiveMotion: Bool {
+        let settings = CatSettings.shared
+        guard settings.effectiveChristmasActive, !lastSettled else { return false }
+        let hasActiveGiftAnim =
+            giftPhase == .waitingUnopened
+            || giftPhase == .pouncedOnce
+            || giftPhase == .unwrappedBurst
+            || giftBannerTimer > 0
+            || keepsakeBounceTimer > 0
+            || !giftConfetti.isEmpty
+        return settings.christmasSnow
+            || !snowBursts.isEmpty
+            || activeSkyEvent != nil
+            || !snowballs.isEmpty
+            || starCelebrateTimer > 0
+            || hasActiveGiftAnim
+    }
 
     // Internal timers & physics state
     private var bulbVel: [CGFloat]
@@ -381,6 +447,40 @@ final class ChristmasStageController {
                 spawnBurstCluster(at: pt, count: 10, warmTint: false, speedRange: 26...68)
             }
         }
+
+        // 8. Interactive blind-box wobble, unwrap burst timer, banner/bounce decay & confetti
+        if giftPhase != .hidden {
+            giftPhaseElapsed += dt
+            if giftPhase == .waitingUnopened || giftPhase == .pouncedOnce {
+                giftWobblePhase += dt * (giftPhase == .pouncedOnce ? 7.5 : 3.2)
+                if giftWobblePhase > 10_000 {
+                    giftWobblePhase = giftWobblePhase.truncatingRemainder(dividingBy: 2.0 * .pi)
+                }
+            } else if giftPhase == .unwrappedBurst && giftPhaseElapsed >= 1.35 {
+                giftPhase = .keepsakeResting
+                giftPhaseElapsed = 0
+            }
+        }
+        if giftBannerTimer > 0 {
+            giftBannerTimer = max(0, giftBannerTimer - dt)
+            if giftBannerTimer == 0 {
+                giftBannerText = nil
+            }
+        }
+        if keepsakeBounceTimer > 0 {
+            keepsakeBounceTimer = max(0, keepsakeBounceTimer - dt)
+        }
+        if !giftConfetti.isEmpty {
+            for i in giftConfetti.indices {
+                giftConfetti[i].age += dt
+                giftConfetti[i].x += giftConfetti[i].vx * dt
+                giftConfetti[i].y += giftConfetti[i].vy * dt
+                giftConfetti[i].vx *= (1.0 - min(0.5, dt * 1.9))
+                giftConfetti[i].vy += 115.0 * dt
+                giftConfetti[i].rotation += giftConfetti[i].rotSpeed * dt
+            }
+            giftConfetti.removeAll { $0.age >= $0.lifetime }
+        }
     }
 
     func recordKeyPress() {
@@ -457,6 +557,107 @@ final class ChristmasStageController {
         launchSkyEvent(.sleigh, canvasWidth: lastCanvasWidth)
     }
 
+    func spawnInteractiveGift(settings: CatSettings = .shared) {
+        guard settings.effectiveChristmasActive else { return }
+        giftPhase = .waitingUnopened
+        activeGiftPrize = nil
+        giftPhaseElapsed = 0
+        giftWobblePhase = 0
+        giftBannerText = nil
+        giftBannerTimer = 0
+        keepsakeBounceTimer = 0
+        isGiftNewDiscovery = false
+        giftConfetti.removeAll()
+    }
+
+    @discardableResult
+    func handleGiftOrKeepsakeClick(settings: CatSettings = .shared) -> GiftClickOutcome {
+        guard settings.effectiveChristmasActive else { return .none }
+        switch giftPhase {
+        case .hidden:
+            return .none
+        case .waitingUnopened:
+            giftPhase = .pouncedOnce
+            giftPhaseElapsed = 0
+            giftWobblePhase = 0
+            return .pounced
+        case .pouncedOnce:
+            let prize = rollInteractiveGiftPrize(unlocked: settings.unlockedGiftPrizes)
+            let isNew = settings.unlockGiftPrize(prize)
+            activeGiftPrize = prize
+            isGiftNewDiscovery = isNew
+            giftPhase = .unwrappedBurst
+            giftPhaseElapsed = 0
+            giftBannerText = prize.localizedName
+            giftBannerTimer = 3.2
+            keepsakeBounceTimer = 0.65
+            spawnGiftConfetti(isRare: prize.isSecretRare)
+            return .unwrapped(prize, isNew: isNew)
+        case .unwrappedBurst:
+            guard let prize = activeGiftPrize else { return .none }
+            keepsakeBounceTimer = 0.55
+            return .keepsakeTapped(prize)
+        case .keepsakeResting:
+            guard let prize = activeGiftPrize else { return .none }
+            keepsakeBounceTimer = 0.55
+            giftBannerText = prize.localizedName
+            giftBannerTimer = 2.0
+            return .keepsakeTapped(prize)
+        }
+    }
+
+    func giftAnchorPoint(in stageRect: CGRect, isDuo: Bool) -> CGPoint {
+        let preferredX = stageRect.minX + (isDuo ? (stageRect.width - 78.0) : 302.0)
+        let clampedX = max(stageRect.minX + 36.0, min(stageRect.maxX - 36.0, preferredX))
+        let clampedY = max(stageRect.minY + 48.0, min(stageRect.maxY - 24.0, stageRect.minY + 266.0))
+        return CGPoint(x: clampedX, y: clampedY)
+    }
+
+    func hitTestInteractiveGiftOrKeepsake(at localPoint: CGPoint, stageRect: CGRect, isDuo: Bool) -> Bool {
+        guard CatSettings.shared.effectiveChristmasActive, giftPhase != .hidden else { return false }
+        let anchor = giftAnchorPoint(in: stageRect, isDuo: isDuo)
+        let dx = localPoint.x - anchor.x
+        let dy = localPoint.y - anchor.y
+        return abs(dx) <= 28.0 && dy >= -44.0 && dy <= 14.0
+    }
+
+    private func rollInteractiveGiftPrize(unlocked: Set<Int>) -> ChristmasGiftPrize {
+        let regular: [ChristmasGiftPrize] = [.tunaCan, .windupSnowman, .gingerbreadCat, .candyCane, .snowGlobe]
+        // ~12% secret rare chance (boosted slightly once all 5 regular keepsakes are collected)
+        let allRegularCollected = regular.allSatisfy { unlocked.contains($0.rawValue) }
+        let rareChance = allRegularCollected ? 0.35 : 0.12
+        if Double.random(in: 0..<1) < rareChance {
+            return .goldenLuckyCat
+        }
+        let missingRegular = regular.filter { !unlocked.contains($0.rawValue) }
+        if !missingRegular.isEmpty && Double.random(in: 0..<1) < 0.72 {
+            return missingRegular.randomElement() ?? .tunaCan
+        }
+        return regular.randomElement() ?? .tunaCan
+    }
+
+    private func spawnGiftConfetti(isRare: Bool) {
+        giftConfetti.removeAll()
+        let count = isRare ? 26 : 18
+        giftConfetti.reserveCapacity(count)
+        for i in 0..<count {
+            let angle = CGFloat.random(in: (-CGFloat.pi * 0.92)...(-CGFloat.pi * 0.08))
+            let speed = CGFloat.random(in: 55.0...130.0)
+            giftConfetti.append(GiftConfettiParticle(
+                x: CGFloat.random(in: -6.0...6.0),
+                y: CGFloat.random(in: -16.0...(-6.0)),
+                vx: cos(angle) * speed,
+                vy: sin(angle) * speed - 22.0,
+                size: CGFloat.random(in: 3.0...5.4),
+                rotation: CGFloat.random(in: 0...(2.0 * .pi)),
+                rotSpeed: CGFloat.random(in: -7.5...7.5),
+                age: 0,
+                lifetime: CGFloat.random(in: 0.75...1.35),
+                colorIndex: i % 5
+            ))
+        }
+    }
+
     func resetAllEphemeralState() {
         snowAccumulation = 0
         starCelebrateTimer = 0
@@ -468,6 +669,15 @@ final class ChristmasStageController {
         prevCursorInDeskSpace = nil
         idleSecondsSinceKey = 0
         lastSettled = false
+        giftPhase = .hidden
+        activeGiftPrize = nil
+        giftPhaseElapsed = 0
+        giftWobblePhase = 0
+        giftBannerText = nil
+        giftBannerTimer = 0
+        keepsakeBounceTimer = 0
+        isGiftNewDiscovery = false
+        giftConfetti.removeAll()
         for i in 0..<Self.garlandBulbCount {
             bulbSwing[i] = 0
             bulbVel[i] = 0
@@ -481,6 +691,9 @@ final class ChristmasStageController {
             || !snowBursts.isEmpty
             || activeSkyEvent != nil
             || !snowballs.isEmpty
+            || giftPhase != .hidden
+            || !giftConfetti.isEmpty
+            || giftBannerTimer > 0
     }
 
     private func launchSkyEvent(_ kind: SkyEventKind, canvasWidth: CGFloat) {
@@ -2044,30 +2257,42 @@ enum ChristmasStageRenderer {
         ctx.setLineJoin(.round)
 
         switch prize {
-        case .driedFish:
-            // Golden crispy dried fish snack (小鱼干)
-            let fish = CGMutablePath()
-            fish.move(to: CGPoint(x: -10.0, y: 0))
-            fish.addQuadCurve(to: CGPoint(x: 6.5, y: 0), control: CGPoint(x: -1.5, y: -7.5))
-            fish.addLine(to: CGPoint(x: 11.5, y: -5.2))
-            fish.addLine(to: CGPoint(x: 9.8, y: 0))
-            fish.addLine(to: CGPoint(x: 11.5, y: 5.2))
-            fish.addLine(to: CGPoint(x: 6.5, y: 0))
-            fish.addQuadCurve(to: CGPoint(x: -10.0, y: 0), control: CGPoint(x: -1.5, y: 7.5))
-            fish.closeSubpath()
-            ctx.setFillColor(red: 0.92, green: 0.72, blue: 0.42, alpha: 1.0)
-            ctx.addPath(fish)
+        case .tunaCan:
+            // Festive Tuna Can (圣诞金枪鱼罐头)
+            let canRect = CGRect(x: -9.5, y: -5.2, width: 19.0, height: 11.2)
+            let canPath = CGPath(roundedRect: canRect, cornerWidth: 3.0, cornerHeight: 3.0, transform: nil)
+            ctx.setFillColor(red: 0.84, green: 0.16, blue: 0.22, alpha: 1.0)
+            ctx.addPath(canPath)
             ctx.fillPath()
-            ctx.setStrokeColor(red: 0.56, green: 0.36, blue: 0.14, alpha: 0.92)
-            ctx.setLineWidth(1.15)
-            ctx.addPath(fish)
-            ctx.strokePath()
-            ctx.setFillColor(red: 0.18, green: 0.12, blue: 0.08, alpha: 1.0)
-            ctx.fillEllipse(in: CGRect(x: -6.8, y: -1.5, width: 2.2, height: 2.2))
+            ctx.setFillColor(red: 0.90, green: 0.93, blue: 0.96, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -9.5, y: -7.5, width: 19.0, height: 4.8))
+            ctx.setStrokeColor(red: 0.62, green: 0.68, blue: 0.74, alpha: 0.95)
+            ctx.setLineWidth(1.0)
+            ctx.strokeEllipse(in: CGRect(x: -9.5, y: -7.5, width: 19.0, height: 4.8))
+            ctx.setFillColor(red: 0.98, green: 0.84, blue: 0.34, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -4.2, y: -1.2, width: 8.4, height: 4.2))
+
+        case .windupSnowman:
+            // Wind-Up Snowman (发条小雪人)
+            ctx.setFillColor(red: 0.97, green: 0.98, blue: 1.0, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -6.8, y: -1.2, width: 13.6, height: 11.2))
+            ctx.fillEllipse(in: CGRect(x: -5.2, y: -8.6, width: 10.4, height: 9.0))
+            ctx.setStrokeColor(red: 0.74, green: 0.82, blue: 0.90, alpha: 0.9)
+            ctx.setLineWidth(0.95)
+            ctx.strokeEllipse(in: CGRect(x: -6.8, y: -1.2, width: 13.6, height: 11.2))
+            ctx.strokeEllipse(in: CGRect(x: -5.2, y: -8.6, width: 10.4, height: 9.0))
+            // Red scarf & carrot nose
+            ctx.setFillColor(red: 0.86, green: 0.16, blue: 0.22, alpha: 1.0)
+            ctx.fill(CGRect(x: -4.8, y: -1.4, width: 9.6, height: 2.3))
+            ctx.setFillColor(red: 0.96, green: 0.52, blue: 0.14, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -0.8, y: -4.8, width: 3.4, height: 1.8))
+            // Golden wind-up key on side
+            ctx.setStrokeColor(red: 0.94, green: 0.76, blue: 0.24, alpha: 1.0)
+            ctx.setLineWidth(1.3)
+            ctx.strokeEllipse(in: CGRect(x: 6.2, y: 1.2, width: 4.2, height: 4.2))
 
         case .gingerbreadCat:
-            // Cute iced gingerbread cat cookie (姜饼猫)
-            // Ears
+            // Cute iced gingerbread cat cookie (姜饼小猫)
             for sign: CGFloat in [-1, 1] {
                 let ear = CGMutablePath()
                 ear.move(to: CGPoint(x: sign * 2.5, y: -6.5))
@@ -2084,7 +2309,6 @@ enum ChristmasStageRenderer {
             ctx.setStrokeColor(red: 0.98, green: 0.95, blue: 0.90, alpha: 0.95)
             ctx.setLineWidth(1.3)
             ctx.strokeEllipse(in: headRect)
-            // Icing eyes & smile
             ctx.setFillColor(red: 0.99, green: 0.98, blue: 0.96, alpha: 1.0)
             ctx.fillEllipse(in: CGRect(x: -4.5, y: -2.4, width: 2.2, height: 2.2))
             ctx.fillEllipse(in: CGRect(x: 2.3, y: -2.4, width: 2.2, height: 2.2))
@@ -2107,44 +2331,63 @@ enum ChristmasStageRenderer {
             ctx.addPath(cane)
             ctx.strokePath()
             ctx.setLineDash(phase: 0, lengths: [])
-            // Little green bow
             ctx.setFillColor(red: 0.18, green: 0.68, blue: 0.36, alpha: 1.0)
             ctx.fillEllipse(in: CGRect(x: -6.5, y: -1.5, width: 4.0, height: 3.0))
             ctx.fillEllipse(in: CGRect(x: -1.5, y: -1.5, width: 4.0, height: 3.0))
 
-        case .catnipMouse:
-            // Plush sage-green catnip toy mouse (猫薄荷小老鼠)
-            ctx.setStrokeColor(red: 0.96, green: 0.70, blue: 0.76, alpha: 0.95)
-            ctx.setLineWidth(1.5)
-            ctx.move(to: CGPoint(x: 6.5, y: 2.0))
-            ctx.addCurve(to: CGPoint(x: 13.0, y: -4.0), control1: CGPoint(x: 11.5, y: 4.5), control2: CGPoint(x: 10.5, y: -2.0))
-            ctx.strokePath()
+        case .snowGlobe:
+            // Mini Snow Globe (迷你水晶球)
+            let globeRect = CGRect(x: -8.5, y: -9.5, width: 17.0, height: 15.5)
+            ctx.setFillColor(red: 0.78, green: 0.90, blue: 0.98, alpha: 0.85)
+            ctx.fillEllipse(in: globeRect)
+            ctx.setStrokeColor(red: 0.96, green: 0.98, blue: 1.0, alpha: 0.95)
+            ctx.setLineWidth(1.2)
+            ctx.strokeEllipse(in: globeRect)
+            // Mini spruce inside globe
+            let pine = CGMutablePath()
+            pine.move(to: CGPoint(x: 0, y: -6.2))
+            pine.addLine(to: CGPoint(x: 4.2, y: 2.0))
+            pine.addLine(to: CGPoint(x: -4.2, y: 2.0))
+            pine.closeSubpath()
+            ctx.setFillColor(red: 0.16, green: 0.56, blue: 0.32, alpha: 1.0)
+            ctx.addPath(pine)
+            ctx.fillPath()
+            // Warm wooden base
+            ctx.setFillColor(red: 0.58, green: 0.26, blue: 0.14, alpha: 1.0)
+            ctx.fill(CGRect(x: -6.8, y: 4.4, width: 13.6, height: 4.6))
 
-            let bodyRect = CGRect(x: -9.5, y: -4.5, width: 17.5, height: 11.0)
-            ctx.setFillColor(red: 0.54, green: 0.78, blue: 0.62, alpha: 1.0)
-            ctx.fillEllipse(in: bodyRect)
-            ctx.setStrokeColor(red: 0.24, green: 0.48, blue: 0.32, alpha: 0.85)
-            ctx.setLineWidth(1.0)
-            ctx.strokeEllipse(in: bodyRect)
-            // Cute pink ears & nose
-            ctx.setFillColor(red: 0.98, green: 0.68, blue: 0.76, alpha: 1.0)
-            ctx.fillEllipse(in: CGRect(x: -7.2, y: -7.8, width: 4.8, height: 4.8))
-            ctx.fillEllipse(in: CGRect(x: -10.8, y: -0.6, width: 2.6, height: 2.6))
-            ctx.setFillColor(red: 0.14, green: 0.14, blue: 0.16, alpha: 1.0)
-            ctx.fillEllipse(in: CGRect(x: -6.2, y: -1.4, width: 1.9, height: 1.9))
-
-        case .wishStar:
-            // Radiant golden Christmas wish star (许愿星)
+        case .goldenLuckyCat:
+            // Secret Rare: Golden Lucky Cat (隐藏款·招财金猫)
             drawFivePointStar(
                 in: ctx,
-                center: .zero,
-                outerRadius: 10.5,
-                innerRadius: 4.6,
-                fill: (1.0, 0.86, 0.26, 1.0),
-                stroke: (0.80, 0.54, 0.08, 0.94)
+                center: CGPoint(x: 0, y: -1.0),
+                outerRadius: 12.2,
+                innerRadius: 5.5,
+                fill: (1.0, 0.92, 0.44, 0.38),
+                stroke: (1.0, 0.86, 0.28, 0.55)
             )
-            ctx.setFillColor(red: 1.0, green: 0.98, blue: 0.86, alpha: 0.85)
-            ctx.fillEllipse(in: CGRect(x: -3.2, y: -3.2, width: 3.6, height: 3.6))
+            // Ears
+            for sign: CGFloat in [-1, 1] {
+                let ear = CGMutablePath()
+                ear.move(to: CGPoint(x: sign * 2.2, y: -6.2))
+                ear.addLine(to: CGPoint(x: sign * 7.2, y: -10.8))
+                ear.addLine(to: CGPoint(x: sign * 7.4, y: -4.0))
+                ear.closeSubpath()
+                ctx.setFillColor(red: 0.98, green: 0.78, blue: 0.22, alpha: 1.0)
+                ctx.addPath(ear)
+                ctx.fillPath()
+            }
+            let bodyRect = CGRect(x: -8.2, y: -7.2, width: 16.4, height: 15.6)
+            ctx.setFillColor(red: 0.98, green: 0.80, blue: 0.24, alpha: 1.0)
+            ctx.fillEllipse(in: bodyRect)
+            ctx.setStrokeColor(red: 0.76, green: 0.50, blue: 0.08, alpha: 0.95)
+            ctx.setLineWidth(1.15)
+            ctx.strokeEllipse(in: bodyRect)
+            // Red collar & gold coin
+            ctx.setFillColor(red: 0.86, green: 0.14, blue: 0.20, alpha: 1.0)
+            ctx.fill(CGRect(x: -5.8, y: 1.2, width: 11.6, height: 2.2))
+            ctx.setFillColor(red: 1.0, green: 0.94, blue: 0.58, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -2.4, y: 3.0, width: 4.8, height: 4.8))
         }
 
         ctx.restoreGState()

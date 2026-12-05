@@ -515,6 +515,50 @@ enum L10n {
                 fr: "Roux et Blanc",
                 de: "Rot-Weiß"
             )
+        case .chinchillaYige:
+            return t(
+                en: "Yige · Chinchilla",
+                zhHans: "一哥 · 金吉拉",
+                zhHant: "一哥 · 金吉拉",
+                ja: "イーガー · チンチラ",
+                ko: "이거 · 친칠라",
+                es: "Yige · Chinchilla",
+                fr: "Yige · Chinchilla",
+                de: "Yige · Chinchilla"
+            )
+        case .munchkinDobby:
+            return t(
+                en: "Dobby · Munchkin",
+                zhHans: "多比 · 曼基康",
+                zhHant: "多比 · 曼基康",
+                ja: "ドビー · マンチカン",
+                ko: "도비 · 먼치킨",
+                es: "Dobby · Munchkin",
+                fr: "Dobby · Munchkin",
+                de: "Dobby · Munchkin"
+            )
+        case .goldenDatou:
+            return t(
+                en: "Datou · Golden",
+                zhHans: "大头 · 金渐层",
+                zhHant: "大頭 · 金漸層",
+                ja: "ダートウ · ゴールデン",
+                ko: "다터우 · 골든",
+                es: "Datou · Golden",
+                fr: "Datou · Golden",
+                de: "Datou · Golden"
+            )
+        case .ragdollTagore:
+            return t(
+                en: "Tagore · Ragdoll",
+                zhHans: "泰戈尔 · 布偶",
+                zhHant: "泰戈爾 · 布偶",
+                ja: "タゴール · ラグドール",
+                ko: "타고르 · 랙돌",
+                es: "Tagore · Ragdoll",
+                fr: "Tagore · Ragdoll",
+                de: "Tagore · Ragdoll"
+            )
         }
     }
 
@@ -641,6 +685,50 @@ enum L10n {
                 es: "Avellana Dorado",
                 fr: "Noisette Doré",
                 de: "Gold-Hasel"
+            )
+        case .yigeEmerald:
+            return t(
+                en: "Yige Ice Emerald",
+                zhHans: "一哥冰翡翠",
+                zhHant: "一哥冰翡翠",
+                ja: "イーガー・アイスエメラルド",
+                ko: "이거 아이스 에메랄드",
+                es: "Esmeralda Hielo Yige",
+                fr: "Émeraude Glacée Yige",
+                de: "Yige-Eissmaragd"
+            )
+        case .dobbySeafoam:
+            return t(
+                en: "Dobby Seafoam",
+                zhHans: "多比海沫绿",
+                zhHant: "多比海沫綠",
+                ja: "ドビー・シーフォーム",
+                ko: "도비 씨폼 그린",
+                es: "Espuma de Mar Dobby",
+                fr: "Écume de Mer Dobby",
+                de: "Dobby-Meerschaum"
+            )
+        case .datouLakeGreen:
+            return t(
+                en: "Datou Lake Green",
+                zhHans: "大头湖翠绿",
+                zhHant: "大頭湖翠綠",
+                ja: "ダートウ・レイクグリーン",
+                ko: "다터우 레이크 그린",
+                es: "Verde Lago Datou",
+                fr: "Vert Lac Datou",
+                de: "Datou-Seegrün"
+            )
+        case .tagoreOceanBlue:
+            return t(
+                en: "Tagore Ocean Blue",
+                zhHans: "泰戈尔海蓝瞳",
+                zhHant: "泰戈爾海藍瞳",
+                ja: "タゴール・オーシャンブルー",
+                ko: "타고르 오션 블루",
+                es: "Azul Océano Tagore",
+                fr: "Bleu Océan Tagore",
+                de: "Tagore-Ozeanblau"
             )
         }
     }
@@ -867,6 +955,17 @@ enum L10n {
                 es: "Bufanda Roja de la Suerte",
                 fr: "Écharpe Rouge Porte-Bonheur",
                 de: "Glücks-Rotschal"
+            )
+        case .fuScarfCollar:
+            return t(
+                en: "Fu Cloud Bib",
+                zhHans: "福字云肩围脖",
+                zhHant: "福字雲肩圍脖",
+                ja: "福の雲肩スタイ",
+                ko: "복(福) 구름 케이프",
+                es: "Babero Nube Fu",
+                fr: "Col Nuage Fu",
+                de: "Fu-Wolkenkragen"
             )
         case .plaidScarf:
             return t(
@@ -2291,6 +2390,32 @@ enum L10n {
         )
     }
 
+    static var typingSoundSectionHeader: String {
+        t(
+            en: "Typing Sound",
+            zhHans: "打字音效",
+            zhHant: "打字音效",
+            ja: "打鍵音",
+            ko: "타건음",
+            es: "Sonido de Teclas",
+            fr: "Son du Clavier",
+            de: "Tippgeräusch"
+        )
+    }
+
+    static var catPurrSectionHeader: String {
+        t(
+            en: "Purr Sound",
+            zhHans: "呼噜音效",
+            zhHant: "呼嚕音效",
+            ja: "ゴロゴロ音",
+            ko: "골골송",
+            es: "Ronroneo",
+            fr: "Ronronnement",
+            de: "Schnurrgeräusch"
+        )
+    }
+
     static var christmasModeMenu: String {
         t(
             en: "Christmas Mode",
@@ -2430,6 +2555,330 @@ enum L10n {
             es: "¡Enviar un Regalo!",
             fr: "Offrir un Cadeau !",
             de: "Weihnachtsgeschenk senden!"
+        )
+    }
+
+    static var randomChristmasOutfit: String {
+        t(
+            en: "Random Christmas Outfit",
+            zhHans: "一键圣诞换装",
+            zhHant: "一鍵聖誕換裝",
+            ja: "クリスマスおまかせコーデ",
+            ko: "크리스마스 랜덤 코디",
+            es: "Atuendo Navideño Aleatorio",
+            fr: "Tenue de Noël Aléatoire",
+            de: "Zufälliges Weihnachts-Outfit"
+        )
+    }
+
+    static func christmasGiftPrizeName(_ prize: ChristmasGiftPrize) -> String {
+        switch prize {
+        case .tunaCan:
+            return t(
+                en: "Festive Tuna Can",
+                zhHans: "圣诞金枪鱼罐头",
+                zhHant: "聖誕鮪魚罐頭",
+                ja: "クリスマスツナ缶",
+                ko: "크리스마스 참치캔",
+                es: "Lata de Atún Festiva",
+                fr: "Boîte de Thon Festive",
+                de: "Festliche Thunfischdose"
+            )
+        case .windupSnowman:
+            return t(
+                en: "Wind-Up Snowman",
+                zhHans: "发条小雪人",
+                zhHant: "發條小雪人",
+                ja: "ぜんまい雪だるま",
+                ko: "태엽 꼬마 눈사람",
+                es: "Muñeco de Nieve a Cuerda",
+                fr: "Bonhomme de Neige Mécanique",
+                de: "Aufzieh-Schneemann"
+            )
+        case .gingerbreadCat:
+            return t(
+                en: "Gingerbread Cat",
+                zhHans: "姜饼小猫",
+                zhHant: "薑餅小貓",
+                ja: "ジンジャーブレッド猫",
+                ko: "진저브레드 고양이",
+                es: "Gato de Jengibre",
+                fr: "Chat en Pain d'Épices",
+                de: "Lebkuchen-Katze"
+            )
+        case .candyCane:
+            return t(
+                en: "Peppermint Candy Cane",
+                zhHans: "拐杖糖",
+                zhHant: "拐杖糖",
+                ja: "ペパーミントキャンディケイン",
+                ko: "페퍼민트 지팡이 사탕",
+                es: "Bastón de Caramelo",
+                fr: "Sucre d'Orge",
+                de: "Zuckerstange"
+            )
+        case .snowGlobe:
+            return t(
+                en: "Mini Snow Globe",
+                zhHans: "迷你水晶球",
+                zhHant: "迷你水晶球",
+                ja: "ミニスノードーム",
+                ko: "미니 스노우볼",
+                es: "Mini Bola de Nieve",
+                fr: "Mini Boule à Neige",
+                de: "Mini-Schneekugel"
+            )
+        case .goldenLuckyCat:
+            return t(
+                en: "Golden Lucky Cat",
+                zhHans: "招财金猫",
+                zhHant: "招財金貓",
+                ja: "黄金の招き猫",
+                ko: "황금 복고양이",
+                es: "Gato Dorado de la Suerte",
+                fr: "Chat Porte-Bonheur Doré",
+                de: "Goldene Glückskatze"
+            )
+        }
+    }
+
+    static var christmasSecretRareLabel: String {
+        t(
+            en: "Secret Rare",
+            zhHans: "隐藏款",
+            zhHant: "隱藏款",
+            ja: "シークレット",
+            ko: "시크릿 레어",
+            es: "Secreto Raro",
+            fr: "Secret Rare",
+            de: "Geheim-Selten"
+        )
+    }
+
+    static func openChristmasBlindBox(unlocked: Int, total: Int) -> String {
+        String(
+            format: t(
+                en: "Open Christmas Blind Box! (%d/%d)",
+                zhHans: "拆一份圣诞盲盒！(%d/%d)",
+                zhHant: "拆一份聖誕盲盒！(%d/%d)",
+                ja: "クリスマスギフトを開封！(%d/%d)",
+                ko: "크리스마스 랜덤박스 열기! (%d/%d)",
+                es: "¡Abrir Caja Sorpresa Navideña! (%d/%d)",
+                fr: "Ouvrir une Boîte Surprise de Noël ! (%d/%d)",
+                de: "Weihnachts-Überraschungsbox öffnen! (%d/%d)"
+            ),
+            unlocked,
+            total
+        )
+    }
+
+    static var christmasGiftNewBadge: String {
+        t(
+            en: "NEW",
+            zhHans: "新解锁",
+            zhHant: "新解鎖",
+            ja: "NEW",
+            ko: "신규 획득",
+            es: "NUEVO",
+            fr: "NOUVEAU",
+            de: "NEU"
+        )
+    }
+
+    static var christmasGiftDuplicateBadge: String {
+        t(
+            en: "Collected",
+            zhHans: "重复收藏",
+            zhHant: "重複收藏",
+            ja: "コレクション済",
+            ko: "중복 수집",
+            es: "Repetido",
+            fr: "Déjà collecté",
+            de: "Bereits gesammelt"
+        )
+    }
+
+    static var christmasGiftTapToOpenHint: String {
+        t(
+            en: "Click to open!",
+            zhHans: "点我拆开！",
+            zhHant: "點我拆開！",
+            ja: "クリックして開封！",
+            ko: "클릭해서 열어보세요!",
+            es: "¡Clic para abrir!",
+            fr: "Cliquez pour ouvrir !",
+            de: "Klicken zum Öffnen!"
+        )
+    }
+
+    // MARK: - Welcome Quick Guide (v1.8.0-rc2)
+
+    static var quickGuideMenuItem: String {
+        t(
+            en: "Quick Guide…",
+            zhHans: "使用引导…",
+            zhHant: "使用引導…",
+            ja: "クイックガイド…",
+            ko: "사용 가이드…",
+            es: "Guía Rápida…",
+            fr: "Guide Rapide…",
+            de: "Kurzanleitung…"
+        )
+    }
+
+    static var welcomeGuideTitle: String {
+        t(
+            en: "Welcome to kkPaw",
+            zhHans: "欢迎使用 kkPaw",
+            zhHant: "歡迎使用 kkPaw",
+            ja: "kkPaw へようこそ",
+            ko: "kkPaw에 오신 것을 환영합니다",
+            es: "Bienvenido a kkPaw",
+            fr: "Bienvenue dans kkPaw",
+            de: "Willkommen bei kkPaw"
+        )
+    }
+
+    static var welcomeGuideSubtitle: String {
+        t(
+            en: "Your cozy desktop cat companion reacts to every keystroke, click, and quiet moment.",
+            zhHans: "陪伴你打字、专注与放松的桌面猫咪伙伴。",
+            zhHant: "陪伴你打字、專注與放鬆的桌面貓咪夥伴。",
+            ja: "タイピングやクリックに寄り添うデスクトップ猫パートナー。",
+            ko: "타이핑과 클릭에 반응하며 함께하는 데스크톱 고양이 파트너.",
+            es: "Tu compañero felino de escritorio reacciona a cada tecla y clic.",
+            fr: "Votre compagnon félin de bureau réagit à chaque touche et clic.",
+            de: "Dein Desktop-Katzenbegleiter reagiert auf jeden Tastenanschlag und Klick."
+        )
+    }
+
+    static var welcomeCard1Title: String {
+        t(
+            en: "Switch Companions & Settings",
+            zhHans: "切换伙伴与设置",
+            zhHant: "切換夥伴與設定",
+            ja: "パートナー切替と設定",
+            ko: "파트너 전환 및 설정",
+            es: "Cambiar Compañero y Ajustes",
+            fr: "Compagnons & Réglages",
+            de: "Begleiter & Einstellungen"
+        )
+    }
+
+    static var welcomeCard1Body: String {
+        t(
+            en: "Right-click your cat or click the menu bar paw icon to switch breeds, outfits, keyboards, and sounds.",
+            zhHans: "右键点击小猫或点击顶部菜单栏爪印图标，即可切换猫咪品种、穿搭、键盘配色与音效。",
+            zhHant: "右鍵點擊小貓或點擊頂部選單列爪印圖示，即可切換貓咪品種、穿搭、鍵盤配色與音效。",
+            ja: "猫を右クリック、またはメニューバーの肉球アイコンから猫種・コーデ・キーボード・音声を変更できます。",
+            ko: "고양이를 우클릭하거나 메뉴 막대 발바닥 아이콘을 눌러 품종, 의상, 키보드, 사운드를 바꿀 수 있어요.",
+            es: "Haz clic derecho en tu gato o en el icono de la barra de menú para cambiar razas, accesorios, teclados y sonidos.",
+            fr: "Faites un clic droit sur le chat ou cliquez sur l'icône de la barre des menus pour changer de race, tenue, clavier et sons.",
+            de: "Rechtsklicke auf deine Katze oder das Menüleisten-Symbol, um Rassen, Outfits, Tastaturen und Sounds zu wechseln."
+        )
+    }
+
+    static var welcomeCard2Title: String {
+        t(
+            en: "Solo & Duo Mode",
+            zhHans: "单只与搭档模式",
+            zhHant: "單隻與搭檔模式",
+            ja: "ソロ＆デュオモード",
+            ko: "솔로 및 듀오 모드",
+            es: "Modo Solo y Dúo",
+            fr: "Mode Solo & Duo",
+            de: "Solo- & Duo-Modus"
+        )
+    }
+
+    static var welcomeCard2Body: String {
+        t(
+            en: "Switch anytime between Solo and Duo Mode so two companions can type, nap, and play side by side.",
+            zhHans: "随时在单只与搭档模式间自由切换，让两只小猫并肩敲键盘、打盹与互动玩耍。",
+            zhHant: "隨時在單隻與搭檔模式間自由切換，讓兩隻小貓並肩敲鍵盤、打盹與互動玩耍。",
+            ja: "ソロモードとデュオモードをいつでも切替可能。2匹の猫が並んでタイピングやお昼寝を楽しみます。",
+            ko: "언제든 솔로와 듀오 모드를 전환해 두 마리 고양이가 나란히 타이핑하고 어울리게 해보세요.",
+            es: "Cambia cuando quieras entre modo Solo y Dúo para que dos gatos tecleen y jueguen juntos.",
+            fr: "Passez librement du mode Solo au mode Duo pour voir deux compagnons taper et jouer côte à côte.",
+            de: "Wechsle jederzeit zwischen Solo- und Duo-Modus, damit zwei Katzen gemeinsam tippen und spielen."
+        )
+    }
+
+    static var welcomeCard3Title: String {
+        t(
+            en: "Pet, Drag & Desk Surprises",
+            zhHans: "抚摸、拎起与节日彩蛋",
+            zhHant: "撫摸、拎起與節日彩蛋",
+            ja: "なでなで・移動・サプライズ",
+            ko: "쓰다듬기, 드래그 & 깜짝 이벤트",
+            es: "Acariciar, Arrastrar y Sorpresas",
+            fr: "Caresser, Déplacer & Surprises",
+            de: "Streicheln, Ziehen & Überraschungen"
+        )
+    }
+
+    static var welcomeCard3Body: String {
+        t(
+            en: "Pet the head or belly for purrs, drag the scruff to move, double-click to play, or click festive surprises on the desk.",
+            zhHans: "抚摸头顶或肚皮听呼噜声，按住拖动位置，双击触发小动作，节日时还能点击桌面盲盒拆礼物。",
+            zhHant: "撫摸頭頂或肚皮聽呼嚕聲，按住拖動位置，雙擊觸發小動作，節日時還能點擊桌面盲盒拆禮物。",
+            ja: "頭やお腹をなでるとゴロゴロ鳴き、ドラッグで移動、ダブルクリックで遊び、季節のギフト箱も開封できます。",
+            ko: "머리나 배를 쓰다듬으면 골골송을 들려주고, 드래그로 이동하거나 더블클릭과 데스크 선물을 즐길 수 있어요.",
+            es: "Acaricia cabeza o barriga para oír ronroneos, arrastra para mover, haz doble clic para jugar o abre sorpresas festivas.",
+            fr: "Caressez la tête ou le ventre pour des ronrons, glissez pour déplacer, double-cliquez pour jouer ou ouvrez les surprises.",
+            de: "Streichle Kopf oder Bauch für Schnurren, ziehe zum Verschieben, doppelklicke zum Spielen oder öffne Festtags-Boxen."
+        )
+    }
+
+    static var welcomeActionSwitchToDuo: String {
+        t(
+            en: "Try Duo Mode",
+            zhHans: "切换搭档模式",
+            zhHant: "切換搭檔模式",
+            ja: "デュオモードにする",
+            ko: "듀오 모드로 전환",
+            es: "Probar Modo Dúo",
+            fr: "Essayer le Mode Duo",
+            de: "Duo-Modus testen"
+        )
+    }
+
+    static var welcomeActionSwitchToSolo: String {
+        t(
+            en: "Switch to Solo",
+            zhHans: "切回单只模式",
+            zhHant: "切回單隻模式",
+            ja: "ソロモードに戻す",
+            ko: "솔로 모드로 전환",
+            es: "Volver a Solo",
+            fr: "Passer en Solo",
+            de: "Zu Solo wechseln"
+        )
+    }
+
+    static var welcomeActionSwitchCat: String {
+        t(
+            en: "Switch Cat",
+            zhHans: "换只小猫",
+            zhHant: "換隻小貓",
+            ja: "猫を変える",
+            ko: "고양이 바꾸기",
+            es: "Cambiar Gato",
+            fr: "Changer de Chat",
+            de: "Katze wechseln"
+        )
+    }
+
+    static var welcomeActionStart: String {
+        t(
+            en: "Start Companion",
+            zhHans: "开始陪伴",
+            zhHant: "開始陪伴",
+            ja: "はじめる",
+            ko: "함께 시작하기",
+            es: "Empezar",
+            fr: "Commencer",
+            de: "Los geht's"
         )
     }
 }

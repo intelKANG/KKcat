@@ -34,30 +34,39 @@ enum CatCoatTheme: String, CaseIterable {
     case siamese = "挖煤暹罗猫"
     case shorthair = "美短（银虎斑加白）"
     case orangeWhite = "橘白猫"
+    case chinchillaYige = "chinchillaYige"
+    case munchkinDobby = "munchkinDobby"
+    case goldenDatou = "goldenDatou"
+    case ragdollTagore = "ragdollTagore"
 
     static func saved(_ raw: String) -> Self {
         switch raw {
         case "英短银渐层（胖墩墩）": return .silverShaded
         case "白手套狸花猫（瘦精精）": return .tabbyMittens
-        default: return Self(rawValue: raw) ?? .classicBlack
+        default: return Self(rawValue: raw) ?? .silverShaded
         }
     }
 
     var defaultEyeTheme: EyeColorTheme {
         switch self {
-        case .silverWuhua:  return .wuhuaEmerald
-        case .silverShaded: return .emeraldSilver
-        case .tabbyMittens: return .oliveMeadow
-        case .tabbyNaonao:  return .naonaoJadeGreen
-        case .exoticMimi:   return .mimiCopperAmber
-        case .classicBlack: return .neonChartreuse
-        case .siamese:      return .siameseBlue
-        case .shorthair:    return .referenceHazel
-        case .orangeWhite:  return .warmAmber
+        case .silverWuhua:    return .wuhuaEmerald
+        case .silverShaded:   return .emeraldSilver
+        case .tabbyMittens:   return .oliveMeadow
+        case .tabbyNaonao:    return .naonaoJadeGreen
+        case .exoticMimi:     return .mimiCopperAmber
+        case .classicBlack:   return .neonChartreuse
+        case .siamese:        return .siameseBlue
+        case .shorthair:      return .referenceHazel
+        case .orangeWhite:    return .warmAmber
+        case .chinchillaYige: return .yigeEmerald
+        case .munchkinDobby:  return .dobbySeafoam
+        case .goldenDatou:    return .datouLakeGreen
+        case .ragdollTagore:  return .tagoreOceanBlue
         }
     }
 
     var recommendedEyeTheme: EyeColorTheme { defaultEyeTheme }
+    var localizedName: String { L10n.buddyName(self) }
 }
 
 enum EyeColorTheme: String, CaseIterable {
@@ -71,16 +80,22 @@ enum EyeColorTheme: String, CaseIterable {
     case warmAmber = "琥珀金瞳"
     case iceCyan = "冰晶浅蓝"
     case referenceHazel = "淡金青绿"
+    case yigeEmerald = "yigeEmerald"
+    case dobbySeafoam = "dobbySeafoam"
+    case datouLakeGreen = "datouLakeGreen"
+    case tagoreOceanBlue = "tagoreOceanBlue"
 
-    static func saved(_ raw: String) -> Self {
+    static func saved(_ raw: String, fallback: Self = .emeraldSilver) -> Self {
         switch raw {
         case "淡金青绿（参考图）": return .referenceHazel
         case "英短祖母绿 (银渐层标配)": return .emeraldSilver
         case "狸花橄榄绿 (狸花标配)": return .oliveMeadow
         case "柔和琥珀": return .warmAmber
-        default: return Self(rawValue: raw) ?? .neonChartreuse
+        default: return Self(rawValue: raw) ?? fallback
         }
     }
+
+    var localizedName: String { L10n.eyeName(self) }
 
     var primaryColor: NSColor {
         switch self {
@@ -94,6 +109,10 @@ enum EyeColorTheme: String, CaseIterable {
         case .warmAmber:       return NSColor(calibratedRed: 0.98, green: 0.76, blue: 0.22, alpha: 1.0)
         case .iceCyan:         return NSColor(calibratedRed: 0.45, green: 0.92, blue: 0.96, alpha: 1.0)
         case .referenceHazel:  return NSColor(calibratedRed: 218.0/255, green: 178.0/255, blue: 87.0/255, alpha: 1)
+        case .yigeEmerald:     return NSColor(calibratedRed: 95.0/255, green: 163.0/255, blue: 135.0/255, alpha: 1.0) // #5FA387
+        case .dobbySeafoam:    return NSColor(calibratedRed: 111.0/255, green: 161.0/255, blue: 147.0/255, alpha: 1.0) // #6FA193
+        case .datouLakeGreen:  return NSColor(calibratedRed: 94.0/255, green: 143.0/255, blue: 128.0/255, alpha: 1.0) // #5E8F80
+        case .tagoreOceanBlue: return NSColor(calibratedRed: 53.0/255, green: 114.0/255, blue: 166.0/255, alpha: 1.0) // #3572A6
         }
     }
 
@@ -109,6 +128,10 @@ enum EyeColorTheme: String, CaseIterable {
         case .warmAmber:       return NSColor(calibratedRed: 0.98, green: 0.74, blue: 0.20, alpha: 0.85)
         case .iceCyan:         return NSColor(calibratedRed: 0.42, green: 0.90, blue: 0.98, alpha: 0.85)
         case .referenceHazel:  return NSColor(calibratedRed: 218.0/255, green: 178.0/255, blue: 87.0/255, alpha: 0.85)
+        case .yigeEmerald:     return NSColor(calibratedRed: 143.0/255, green: 209.0/255, blue: 181.0/255, alpha: 0.85) // #8FD1B5
+        case .dobbySeafoam:    return NSColor(calibratedRed: 158.0/255, green: 200.0/255, blue: 186.0/255, alpha: 0.85) // #9EC8BA
+        case .datouLakeGreen:  return NSColor(calibratedRed: 139.0/255, green: 186.0/255, blue: 169.0/255, alpha: 0.85) // #8BBAA9
+        case .tagoreOceanBlue: return NSColor(calibratedRed: 99.0/255, green: 164.0/255, blue: 212.0/255, alpha: 0.85) // #63A4D4
         }
     }
 }
@@ -126,11 +149,18 @@ enum CatHat: String, CaseIterable {
     static func saved(_ raw: String) -> Self {
         Self(rawValue: raw) ?? .none
     }
+
+    var isChristmasExclusive: Bool {
+        self == .santaHat || self == .reindeerAntlers
+    }
+
+    var localizedName: String { L10n.hatName(self) }
 }
 
 enum CatAccessory: String, CaseIterable {
     case none = "none"
     case luckyRedScarf = "luckyRedScarf"
+    case fuScarfCollar = "fuScarfCollar"
     case plaidScarf = "plaidScarf"
     case sageKnitBib = "sageKnitBib"
     case goldBellCollar = "goldBellCollar"
@@ -142,6 +172,12 @@ enum CatAccessory: String, CaseIterable {
     static func saved(_ raw: String) -> Self {
         Self(rawValue: raw) ?? .none
     }
+
+    var isChristmasExclusive: Bool {
+        self == .hollyBellCollar || self == .nordicSweaterBib
+    }
+
+    var localizedName: String { L10n.accessoryName(self) }
 }
 
 enum DuoActivityFrequency: String, CaseIterable {
@@ -233,7 +269,10 @@ final class CatSettings {
         didSet { UserDefaults.standard.set(keySoundProfile.rawValue, forKey: "kkPaw.KeySoundProfile") }
     }
     var purrSoundEnabled: Bool {
-        didSet { UserDefaults.standard.set(purrSoundEnabled, forKey: "kkPaw.PurrSound") }
+        didSet {
+            UserDefaults.standard.set(purrSoundEnabled, forKey: "kkPaw.PurrSoundEnabled")
+            UserDefaults.standard.set(purrSoundEnabled, forKey: "kkPaw.PurrSound")
+        }
     }
     var highFrameRate: Bool {
         didSet { UserDefaults.standard.set(highFrameRate, forKey: "kkPaw.HighFPS") }
@@ -335,8 +374,67 @@ final class CatSettings {
     var christmasInteractions: Bool {
         didSet { UserDefaults.standard.set(christmasInteractions, forKey: "kkPaw.ChristmasInteractions") }
     }
+    var lastAutoChristmasDressYear: Int {
+        didSet { UserDefaults.standard.set(lastAutoChristmasDressYear, forKey: "kkPaw.LastAutoChristmasDressYear") }
+    }
+    var unlockedGiftPrizes: Set<Int> {
+        didSet { UserDefaults.standard.set(Array(unlockedGiftPrizes).sorted(), forKey: "kkPaw.UnlockedChristmasGiftPrizes") }
+    }
+    var hasShownWelcomeGuide: Bool {
+        didSet { UserDefaults.standard.set(hasShownWelcomeGuide, forKey: "kkPaw.HasShownWelcomeGuideV1") }
+    }
     private(set) var cachedInChristmasWindow: Bool = false
     private(set) var cachedIsChristmasEveOrDay: Bool = false
+
+    @discardableResult
+    func unlockGiftPrize(_ prize: ChristmasGiftPrize) -> Bool {
+        unlockedGiftPrizes.insert(prize.rawValue).inserted
+    }
+
+    func applyRandomChristmasOutfit() {
+        let festiveHats: [CatHat] = [.santaHat, .reindeerAntlers]
+        let festiveAccessories: [CatAccessory] = [.hollyBellCollar, .nordicSweaterBib]
+        var allPairs: [(CatHat, CatAccessory)] = []
+        for h in festiveHats {
+            for a in festiveAccessories {
+                allPairs.append((h, a))
+            }
+        }
+        let primaryCandidates = allPairs.filter { $0.0 != hat || $0.1 != accessory }
+        let pickedPrimary = (primaryCandidates.randomElement() ?? allPairs.randomElement() ?? (.santaHat, .hollyBellCollar))
+        hat = pickedPrimary.0
+        accessory = pickedPrimary.1
+
+        if duoMode {
+            let complementary = allPairs.filter {
+                $0.0 != pickedPrimary.0 && $0.1 != pickedPrimary.1 && ($0.0 != partnerHat || $0.1 != partnerAccessory)
+            }
+            let diffFromPrimary = allPairs.filter { $0.0 != pickedPrimary.0 || $0.1 != pickedPrimary.1 }
+            let diffFromPrev = diffFromPrimary.filter { $0.0 != partnerHat || $0.1 != partnerAccessory }
+            let pickedPartner = complementary.randomElement()
+                ?? diffFromPrev.randomElement()
+                ?? diffFromPrimary.randomElement()
+                ?? (.reindeerAntlers, .nordicSweaterBib)
+            partnerHat = pickedPartner.0
+            partnerAccessory = pickedPartner.1
+        }
+    }
+
+    @discardableResult
+    func applyAnnualAutoChristmasOutfitIfNeeded(now: Date = Date()) -> Bool {
+        let isActive: Bool
+        switch christmasMode {
+        case .on:   isActive = true
+        case .off:  isActive = false
+        case .auto: isActive = HolidayCalendar.isWithinChristmasWindow(now)
+        }
+        guard isActive else { return false }
+        let currentYear = Calendar.autoupdatingCurrent.component(.year, from: now)
+        guard currentYear > lastAutoChristmasDressYear else { return false }
+        lastAutoChristmasDressYear = currentYear
+        applyRandomChristmasOutfit()
+        return true
+    }
 
     var effectiveChristmasActive: Bool {
         switch christmasMode {
@@ -395,7 +493,13 @@ final class CatSettings {
         } else {
             keySoundProfile = .off
         }
-        purrSoundEnabled = Self.readBool(d, "PurrSound", default: false)
+        if let savedPurr = Self.readObject(d, "PurrSoundEnabled") as? Bool {
+            purrSoundEnabled = savedPurr
+        } else if let legacyPurr = Self.readObject(d, "PurrSound") as? Bool {
+            purrSoundEnabled = legacyPurr
+        } else {
+            purrSoundEnabled = true
+        }
         highFrameRate = Self.readBool(d, "HighFPS", default: true)
         autoHideFullscreen = Self.readBool(d, "AutoHideFullscreen", default: false)
         flipHorizontal = Self.readBool(d, "FlipHorizontal", default: false)
@@ -410,10 +514,17 @@ final class CatSettings {
         fullScreenOverlay = Self.readBool(d, "FullScreenOverlay", default: true)
         let savedScale = Self.readDouble(d, "Scale") ?? 0
         scale = savedScale > 0.3 ? CGFloat(savedScale) : 1.0
-        coatTheme = CatCoatTheme.saved(Self.readString(d, "CoatTheme") ?? "")
+        if let rawCoat = Self.readString(d, "CoatTheme"), !rawCoat.isEmpty {
+            coatTheme = CatCoatTheme.saved(rawCoat)
+        } else {
+            coatTheme = .silverShaded
+        }
         keyboardTheme = KeyboardTheme(rawValue: Self.readString(d, "KeyboardTheme") ?? "") ?? .classicMilk
-        let savedEye = Self.readString(d, "EyeTheme") ?? ""
-        eyeTheme = EyeColorTheme.saved(savedEye)
+        if let savedEye = Self.readString(d, "EyeTheme"), !savedEye.isEmpty {
+            eyeTheme = EyeColorTheme.saved(savedEye, fallback: coatTheme.defaultEyeTheme)
+        } else {
+            eyeTheme = coatTheme.defaultEyeTheme
+        }
         hat = CatHat.saved(Self.readString(d, "Hat") ?? "")
         accessory = CatAccessory.saved(Self.readString(d, "Accessory") ?? "")
         duoMode = Self.readBool(d, "DuoMode", default: false)
@@ -423,9 +534,9 @@ final class CatSettings {
             partnerCoatTheme = .tabbyMittens
         }
         if let rawPartnerEye = Self.readString(d, "PartnerEyeTheme"), !rawPartnerEye.isEmpty {
-            partnerEyeTheme = EyeColorTheme.saved(rawPartnerEye)
+            partnerEyeTheme = EyeColorTheme.saved(rawPartnerEye, fallback: partnerCoatTheme.defaultEyeTheme)
         } else {
-            partnerEyeTheme = .oliveMeadow
+            partnerEyeTheme = partnerCoatTheme.defaultEyeTheme
         }
         partnerHat = CatHat.saved(Self.readString(d, "PartnerHat") ?? "")
         partnerAccessory = CatAccessory.saved(Self.readString(d, "PartnerAccessory") ?? "")
@@ -453,6 +564,15 @@ final class CatSettings {
         christmasSnow = Self.readBool(d, "ChristmasSnow", default: true)
         christmasDeskDecor = Self.readBool(d, "ChristmasDeskDecor", default: true)
         christmasInteractions = Self.readBool(d, "ChristmasInteractions", default: true)
+        lastAutoChristmasDressYear = Self.readInt(d, "LastAutoChristmasDressYear", default: 0)
+        if let savedPrizes = Self.readObject(d, "UnlockedChristmasGiftPrizes") as? [Int] {
+            unlockedGiftPrizes = Set(savedPrizes)
+        } else if let savedNums = Self.readObject(d, "UnlockedChristmasGiftPrizes") as? [NSNumber] {
+            unlockedGiftPrizes = Set(savedNums.map(\.intValue))
+        } else {
+            unlockedGiftPrizes = []
+        }
+        hasShownWelcomeGuide = Self.readBool(d, "HasShownWelcomeGuideV1", default: false)
         refreshSeasonalState()
     }
 }
@@ -835,7 +955,7 @@ final class CatPhysics {
     private(set) var snackMunchPhase: CGFloat = 0
     private(set) var snackCheekPuff: CGFloat = 0
     private(set) var crossEyeAmount: CGFloat = 0
-    private(set) var giftPrizeKind: ChristmasGiftPrize = .driedFish
+    private(set) var giftPrizeKind: ChristmasGiftPrize = .tunaCan
     private(set) var milkeeExclusiveIntroRemaining: Int = 0
     var isDuoInteractionActive: Bool = false
 
@@ -866,9 +986,10 @@ final class CatPhysics {
 
     private var isPlushSleepyCoat: Bool {
         switch assignedCoat {
-        case .silverShaded, .silverWuhua, .exoticMimi, .orangeWhite:
+        case .silverShaded, .silverWuhua, .exoticMimi, .orangeWhite,
+             .chinchillaYige, .goldenDatou, .ragdollTagore:
             return true
-        case .tabbyMittens, .tabbyNaonao, .siamese, .shorthair, .classicBlack:
+        case .tabbyMittens, .tabbyNaonao, .munchkinDobby, .siamese, .shorthair, .classicBlack:
             return false
         }
     }
@@ -1198,7 +1319,7 @@ final class CatPhysics {
             bodySquash.velocity -= 0.9
 
         case .giftUnwrap:
-            giftPrizeKind = ChristmasGiftPrize.allCases.randomElement() ?? .driedFish
+            giftPrizeKind = ChristmasGiftPrize.allCases.randomElement() ?? .tunaCan
             giftPoppedChimePlayed = false
             ChristmasStageController.shared.triggerSleighFlybyIfFestive(force: false)
             earTwitch.velocity += 2.6
