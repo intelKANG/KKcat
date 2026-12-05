@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isHandingOverToNewerCopy = false
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.8.0"
     }
 
     private var isEnvironmentAsleep: Bool {
@@ -114,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         catView.onRightClickMenu = { [weak self] event in
             guard let self else { return }
+            self.refreshChristmasSeasonIfNeeded()
             let menu = self.buildMenu(isContextMenu: true)
             NSMenu.popUpContextMenu(menu, with: event, for: self.overlayWindow.catView)
         }
@@ -319,6 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             wsCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 self.isSystemAsleep = false
+                self.refreshChristmasSeasonIfNeeded()
                 self.lastFrameTime = CACurrentMediaTime()
                 self.wakeRenderLoopIfNeeded(forceActive: true)
             }
@@ -377,6 +379,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.handleScreenParametersChanged()
             }
         )
+        appObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .NSCalendarDayChanged,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refreshChristmasSeasonIfNeeded()
+            }
+        )
+        appObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .NSSystemClockDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refreshChristmasSeasonIfNeeded()
+            }
+        )
+        appObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: .NSSystemTimeZoneDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refreshChristmasSeasonIfNeeded()
+            }
+        )
+    }
+
+    private func refreshChristmasSeasonIfNeeded(forceIconRefresh: Bool = false) {
+        let settings = CatSettings.shared
+        let wasActive = settings.effectiveChristmasActive
+        let calendarChanged = settings.refreshSeasonalState()
+        let isActive = settings.effectiveChristmasActive
+        let activeChanged = (wasActive != isActive)
+
+        if !isActive && (activeChanged || forceIconRefresh) {
+            ChristmasStageController.shared.resetAllEphemeralState()
+        }
+
+        if activeChanged || calendarChanged || forceIconRefresh {
+            statusItem?.button?.image = makeMenuBarCatIcon()
+            overlayWindow?.catView.invalidateCachedLayerPoses()
+            overlayWindow?.catView.needsDisplay = true
+            if isActive {
+                wakeRenderLoopIfNeeded()
+            }
+        }
     }
 
     private func handleScreenParametersChanged() {
@@ -665,10 +715,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return preferredActiveCadence
         }
 
-        // Music vibing and distant cursor tracking run at cinema-smooth 24 FPS;
-        // quiet awake idle runs at .idleSlow (15 FPS) for smooth slow breathing & tail sway;
+        // Music vibing, distant cursor tracking, and active Christmas sky/star moments run at 24 FPS;
+        // quiet awake idle (including calm snowfall/garland) runs at .idleSlow (15 FPS);
         // deep sleep drops to .paused (0 Hz).
-        if duo.isMusicVibing || mouseMoving {
+        let christmasHighlight = settings.effectiveChristmasActive && (
+            ChristmasStageController.shared.activeSkyTargetInCanvas != nil
+            || ChristmasStageController.shared.starCelebrateTimer > 0
+        )
+        if duo.isMusicVibing || mouseMoving || christmasHighlight {
             return .active24
         }
 
@@ -689,6 +743,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        refreshChristmasSeasonIfNeeded()
         menu.removeAllItems()
         for item in buildMenu(isContextMenu: false).items {
             item.menu?.removeItem(item)
@@ -696,26 +751,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func makeDuoSpacingMenuItem(selected: DuoSpacing) -> NSMenuItem {
-        let spacingMenu = NSMenu()
-        let spacingOptions: [DuoSpacing] = [.cozy, .balanced, .roomy]
-        for option in spacingOptions {
-            let item = NSMenuItem(
-                title: L10n.duoSpacingOption(option),
-                action: #selector(selectDuoSpacing(_:)),
-                keyEquivalent: ""
+    private func makeSectionHeader(_ title: String) -> NSMenuItem {
+        if #available(macOS 14.0, *) {
+            return NSMenuItem.sectionHeader(title: title)
+        } else {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            item.attributedTitle = NSAttributedString(
+                string: title,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                    .foregroundColor: NSColor.secondaryLabelColor
+                ]
             )
-            item.target = self
-            item.representedObject = option.rawValue
-            item.state = (selected == option) ? .on : .off
-            spacingMenu.addItem(item)
+            return item
         }
-        let parent = NSMenuItem(title: L10n.duoSpacing, action: nil, keyEquivalent: "")
-        parent.submenu = spacingMenu
-        return parent
     }
 
-    private func makeAccessoryMenuItem(isPartner: Bool) -> NSMenuItem {
+    private func populateWardrobeSections(into menu: NSMenu, isPartner: Bool) {
         let settings = CatSettings.shared
         let selectedHat = isPartner ? settings.partnerHat : settings.hat
         let selectedAccessory = isPartner ? settings.partnerAccessory : settings.accessory
@@ -723,7 +776,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let accAction = isPartner ? #selector(selectPartnerAccessory(_:)) : #selector(selectAccessory(_:))
         let clearAction = isPartner ? #selector(clearPartnerAccessories) : #selector(clearPrimaryAccessories)
 
-        let hatsSubmenu = NSMenu()
+        menu.autoenablesItems = false
+
+        menu.addItem(makeSectionHeader(L10n.hatsMenu))
         for hat in CatHat.allCases {
             let item = NSMenuItem(
                 title: L10n.hatName(hat),
@@ -733,15 +788,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.target = self
             item.representedObject = hat.rawValue
             item.state = (selectedHat == hat) ? .on : .off
-            hatsSubmenu.addItem(item)
+            menu.addItem(item)
             if hat == .none {
-                hatsSubmenu.addItem(.separator())
+                menu.addItem(.separator())
             }
         }
-        let hatsParent = NSMenuItem(title: L10n.hatsMenu, action: nil, keyEquivalent: "")
-        hatsParent.submenu = hatsSubmenu
 
-        let neckwearSubmenu = NSMenu()
+        menu.addItem(.separator())
+        menu.addItem(makeSectionHeader(L10n.neckwearMenu))
         for accessory in CatAccessory.allCases {
             let item = NSMenuItem(
                 title: L10n.accessoryName(accessory),
@@ -751,20 +805,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.target = self
             item.representedObject = accessory.rawValue
             item.state = (selectedAccessory == accessory) ? .on : .off
-            neckwearSubmenu.addItem(item)
+            menu.addItem(item)
             if accessory == .none {
-                neckwearSubmenu.addItem(.separator())
+                menu.addItem(.separator())
             }
         }
-        let neckwearParent = NSMenuItem(title: L10n.neckwearMenu, action: nil, keyEquivalent: "")
-        neckwearParent.submenu = neckwearSubmenu
 
-        let accMenu = NSMenu()
-        accMenu.autoenablesItems = false
-        accMenu.addItem(hatsParent)
-        accMenu.addItem(neckwearParent)
-        accMenu.addItem(.separator())
-
+        menu.addItem(.separator())
         let clearItem = NSMenuItem(
             title: L10n.clearAccessories,
             action: clearAction,
@@ -772,42 +819,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         clearItem.target = self
         clearItem.isEnabled = (selectedHat != .none || selectedAccessory != .none)
-        accMenu.addItem(clearItem)
-
-        let parent = NSMenuItem(title: L10n.accessoryMenu, action: nil, keyEquivalent: "")
-        parent.submenu = accMenu
-        return parent
-    }
-
-    private func makeDuoAccessoryMenuItem() -> NSMenuItem {
-        let settings = CatSettings.shared
-        let duoAccMenu = NSMenu()
-
-        let leftSource = makeAccessoryMenuItem(isPartner: false)
-        let leftSubmenu = leftSource.submenu
-        leftSource.submenu = nil
-        let leftItem = NSMenuItem(
-            title: L10n.leftBuddy(L10n.compactBuddyName(settings.coatTheme)),
-            action: nil,
-            keyEquivalent: ""
-        )
-        leftItem.submenu = leftSubmenu
-        duoAccMenu.addItem(leftItem)
-
-        let rightSource = makeAccessoryMenuItem(isPartner: true)
-        let rightSubmenu = rightSource.submenu
-        rightSource.submenu = nil
-        let rightItem = NSMenuItem(
-            title: L10n.rightBuddy(L10n.compactBuddyName(settings.partnerCoatTheme)),
-            action: nil,
-            keyEquivalent: ""
-        )
-        rightItem.submenu = rightSubmenu
-        duoAccMenu.addItem(rightItem)
-
-        let parent = NSMenuItem(title: L10n.accessoryMenu, action: nil, keyEquivalent: "")
-        parent.submenu = duoAccMenu
-        return parent
+        menu.addItem(clearItem)
     }
 
     private func buildMenu(isContextMenu: Bool) -> NSMenu {
@@ -817,8 +829,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let status = engine.status
         let settings = CatSettings.shared
 
-        // MARK: Shared Submenu 1 — Companions
-        let companionsMenu = NSMenu()
         let featuredCoats: [CatCoatTheme] = [.silverWuhua, .silverShaded, .tabbyMittens, .tabbyNaonao, .exoticMimi]
         let classicCoats: [CatCoatTheme] = [.classicBlack, .siamese, .shorthair, .orangeWhite]
 
@@ -840,82 +850,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        let duoToggleItem = NSMenuItem(
-            title: L10n.duoMode,
-            action: #selector(toggleDuoMode),
-            keyEquivalent: ""
-        )
-        duoToggleItem.target = self
-        duoToggleItem.state = settings.duoMode ? .on : .off
-        companionsMenu.addItem(duoToggleItem)
-        companionsMenu.addItem(.separator())
-
-        if !settings.duoMode {
-            populateCoatItems(into: companionsMenu, selected: settings.coatTheme, action: #selector(selectCoatTheme(_:)))
-        } else {
-            let leftMenu = NSMenu()
-            populateCoatItems(into: leftMenu, selected: settings.coatTheme, action: #selector(selectCoatTheme(_:)))
-            leftMenu.addItem(.separator())
-            leftMenu.addItem(makeAccessoryMenuItem(isPartner: false))
-            let leftParent = NSMenuItem(
-                title: L10n.leftBuddy(L10n.compactBuddyName(settings.coatTheme)),
-                action: nil,
-                keyEquivalent: ""
-            )
-            leftParent.submenu = leftMenu
-            companionsMenu.addItem(leftParent)
-
-            let rightMenu = NSMenu()
-            populateCoatItems(into: rightMenu, selected: settings.partnerCoatTheme, action: #selector(selectPartnerCoatTheme(_:)))
-            rightMenu.addItem(.separator())
-            rightMenu.addItem(makeAccessoryMenuItem(isPartner: true))
-            let rightParent = NSMenuItem(
-                title: L10n.rightBuddy(L10n.compactBuddyName(settings.partnerCoatTheme)),
-                action: nil,
-                keyEquivalent: ""
-            )
-            rightParent.submenu = rightMenu
-            companionsMenu.addItem(rightParent)
-
-            let swapItem = NSMenuItem(
-                title: L10n.swapSides,
-                action: #selector(swapDuoSides),
-                keyEquivalent: ""
-            )
-            swapItem.target = self
-            companionsMenu.addItem(swapItem)
-
-            companionsMenu.addItem(makeDuoSpacingMenuItem(selected: settings.duoSpacing))
-
-            let freqMenu = NSMenu()
-            let freqOptions: [DuoActivityFrequency] = [.quiet, .normal, .lively]
-            for freq in freqOptions {
-                let item = NSMenuItem(title: L10n.duoFrequency(freq), action: #selector(selectDuoFrequency(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = freq.rawValue
-                item.state = (settings.duoFrequency == freq) ? .on : .off
-                freqMenu.addItem(item)
-            }
-            let freqParent = NSMenuItem(title: L10n.activity, action: nil, keyEquivalent: "")
-            freqParent.submenu = freqMenu
-            companionsMenu.addItem(freqParent)
-
-            companionsMenu.addItem(.separator())
-
-            let interactItem = NSMenuItem(
-                title: L10n.playTogether,
-                action: #selector(triggerDuoInteractionNow),
-                keyEquivalent: ""
-            )
-            interactItem.target = self
-            companionsMenu.addItem(interactItem)
-        }
-
-        let companionsParent = NSMenuItem(title: L10n.companions, action: nil, keyEquivalent: "")
-        companionsParent.submenu = companionsMenu
-
-        // MARK: Shared Submenu 2 — Appearance
-        let appearanceMenu = NSMenu()
         let roleEyes: [EyeColorTheme] = [.wuhuaEmerald, .emeraldSilver, .oliveMeadow, .naonaoJadeGreen, .mimiCopperAmber, .neonChartreuse, .siameseBlue]
         let generalEyes: [EyeColorTheme] = [.warmAmber, .iceCyan, .referenceHazel]
 
@@ -937,43 +871,138 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
+        func makeBuddyParent(isPartner: Bool) -> NSMenuItem {
+            let buddyMenu = NSMenu()
+            let coat = isPartner ? settings.partnerCoatTheme : settings.coatTheme
+            let eye = isPartner ? settings.partnerEyeTheme : settings.eyeTheme
+            let coatAction = isPartner ? #selector(selectPartnerCoatTheme(_:)) : #selector(selectCoatTheme(_:))
+            let eyeAction = isPartner ? #selector(selectPartnerEyeTheme(_:)) : #selector(selectEyeTheme(_:))
+
+            let switchMenu = NSMenu()
+            populateCoatItems(into: switchMenu, selected: coat, action: coatAction)
+            let switchParent = NSMenuItem(title: L10n.switchCompanionMenu, action: nil, keyEquivalent: "")
+            switchParent.submenu = switchMenu
+            buddyMenu.addItem(switchParent)
+
+            let eyeMenu = NSMenu()
+            populateEyeItems(into: eyeMenu, selected: eye, action: eyeAction)
+            let eyeParent = NSMenuItem(title: L10n.eyeColor, action: nil, keyEquivalent: "")
+            eyeParent.submenu = eyeMenu
+            buddyMenu.addItem(eyeParent)
+
+            buddyMenu.addItem(.separator())
+            populateWardrobeSections(into: buddyMenu, isPartner: isPartner)
+
+            let title = isPartner
+                ? L10n.rightBuddy(L10n.compactBuddyName(coat))
+                : L10n.leftBuddy(L10n.compactBuddyName(coat))
+            let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            parent.submenu = buddyMenu
+            return parent
+        }
+
+        // MARK: Solo vs Duo Primary Submenus (Flat <= 3 levels; Wardrobe == 2 levels)
+        var soloCompanionsParent: NSMenuItem?
+        var soloWardrobeParent: NSMenuItem?
+        var duoSettingsParent: NSMenuItem?
+        var duoLeftBuddyParent: NSMenuItem?
+        var duoRightBuddyParent: NSMenuItem?
+
         if !settings.duoMode {
+            let companionsMenu = NSMenu()
+            let duoToggleItem = NSMenuItem(title: L10n.duoMode, action: #selector(toggleDuoMode), keyEquivalent: "")
+            duoToggleItem.target = self
+            duoToggleItem.state = .off
+            companionsMenu.addItem(duoToggleItem)
+            companionsMenu.addItem(.separator())
+            populateCoatItems(into: companionsMenu, selected: settings.coatTheme, action: #selector(selectCoatTheme(_:)))
+            companionsMenu.addItem(.separator())
+
             let eyeMenu = NSMenu()
             populateEyeItems(into: eyeMenu, selected: settings.eyeTheme, action: #selector(selectEyeTheme(_:)))
             let eyeParent = NSMenuItem(title: L10n.eyeColor, action: nil, keyEquivalent: "")
             eyeParent.submenu = eyeMenu
-            appearanceMenu.addItem(eyeParent)
+            companionsMenu.addItem(eyeParent)
 
-            appearanceMenu.addItem(makeAccessoryMenuItem(isPartner: false))
+            let cParent = NSMenuItem(title: L10n.companions, action: nil, keyEquivalent: "")
+            cParent.submenu = companionsMenu
+            soloCompanionsParent = cParent
+
+            let wardrobeMenu = NSMenu()
+            populateWardrobeSections(into: wardrobeMenu, isPartner: false)
+            let wParent = NSMenuItem(title: L10n.wardrobeMenu, action: nil, keyEquivalent: "")
+            wParent.submenu = wardrobeMenu
+            soloWardrobeParent = wParent
         } else {
-            let leftEyeMenu = NSMenu()
-            populateEyeItems(into: leftEyeMenu, selected: settings.eyeTheme, action: #selector(selectEyeTheme(_:)))
-            let leftEyeParent = NSMenuItem(title: L10n.leftEyeColor, action: nil, keyEquivalent: "")
-            leftEyeParent.submenu = leftEyeMenu
-            appearanceMenu.addItem(leftEyeParent)
+            let duoMenu = NSMenu()
+            let duoToggleItem = NSMenuItem(title: L10n.duoMode, action: #selector(toggleDuoMode), keyEquivalent: "")
+            duoToggleItem.target = self
+            duoToggleItem.state = .on
+            duoMenu.addItem(duoToggleItem)
 
-            let rightEyeMenu = NSMenu()
-            populateEyeItems(into: rightEyeMenu, selected: settings.partnerEyeTheme, action: #selector(selectPartnerEyeTheme(_:)))
-            let rightEyeParent = NSMenuItem(title: L10n.rightEyeColor, action: nil, keyEquivalent: "")
-            rightEyeParent.submenu = rightEyeMenu
-            appearanceMenu.addItem(rightEyeParent)
+            let swapItem = NSMenuItem(title: L10n.swapSides, action: #selector(swapDuoSides), keyEquivalent: "")
+            swapItem.target = self
+            duoMenu.addItem(swapItem)
 
-            appearanceMenu.addItem(makeDuoAccessoryMenuItem())
+            let interactItem = NSMenuItem(title: L10n.playTogether, action: #selector(triggerDuoInteractionNow), keyEquivalent: "")
+            interactItem.target = self
+            duoMenu.addItem(interactItem)
+
+            duoMenu.addItem(.separator())
+            duoMenu.addItem(makeSectionHeader(L10n.duoSpacing))
+            let spacingOptions: [DuoSpacing] = [.cozy, .balanced, .roomy]
+            for option in spacingOptions {
+                let item = NSMenuItem(
+                    title: L10n.duoSpacingOption(option),
+                    action: #selector(selectDuoSpacing(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = option.rawValue
+                item.state = (settings.duoSpacing == option) ? .on : .off
+                duoMenu.addItem(item)
+            }
+
+            duoMenu.addItem(.separator())
+            duoMenu.addItem(makeSectionHeader(L10n.activity))
+            let freqOptions: [DuoActivityFrequency] = [.quiet, .normal, .lively]
+            for freq in freqOptions {
+                let item = NSMenuItem(
+                    title: L10n.duoFrequency(freq),
+                    action: #selector(selectDuoFrequency(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = freq.rawValue
+                item.state = (settings.duoFrequency == freq) ? .on : .off
+                duoMenu.addItem(item)
+            }
+
+            let dParent = NSMenuItem(title: L10n.duoSettingsMenu, action: nil, keyEquivalent: "")
+            dParent.submenu = duoMenu
+            duoSettingsParent = dParent
+
+            duoLeftBuddyParent = makeBuddyParent(isPartner: false)
+            duoRightBuddyParent = makeBuddyParent(isPartner: true)
         }
 
-        let kbMenu = NSMenu()
+        // MARK: Shared Submenu — Desk & Sound (Flat 2–3 levels)
+        let deskAndSoundMenu = NSMenu()
+        deskAndSoundMenu.addItem(makeSectionHeader(L10n.keyboard))
         for theme in KeyboardTheme.allCases {
-            let item = NSMenuItem(title: L10n.keyboardTheme(theme), action: #selector(selectKeyboardTheme(_:)), keyEquivalent: "")
+            let item = NSMenuItem(
+                title: L10n.keyboardTheme(theme),
+                action: #selector(selectKeyboardTheme(_:)),
+                keyEquivalent: ""
+            )
             item.target = self
             item.representedObject = theme.rawValue
             item.state = (settings.keyboardTheme == theme) ? .on : .off
-            kbMenu.addItem(item)
+            deskAndSoundMenu.addItem(item)
         }
-        let kbParent = NSMenuItem(title: L10n.keyboard, action: nil, keyEquivalent: "")
-        kbParent.submenu = kbMenu
-        appearanceMenu.addItem(kbParent)
 
-        let padMenu = NSMenu()
+        deskAndSoundMenu.addItem(.separator())
+        deskAndSoundMenu.addItem(makeSectionHeader(L10n.pointerDeviceHeader))
         for mode in PointerPadMode.allCases {
             let item = NSMenuItem(
                 title: L10n.pointerPadName(mode),
@@ -983,31 +1012,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.target = self
             item.representedObject = mode.rawValue
             item.state = (settings.pointerPadMode == mode) ? .on : .off
-            padMenu.addItem(item)
-            if mode == .auto {
-                padMenu.addItem(.separator())
-            }
+            deskAndSoundMenu.addItem(item)
         }
-        let padParent = NSMenuItem(title: L10n.pointingPadMenu, action: nil, keyEquivalent: "")
-        padParent.submenu = padMenu
-        appearanceMenu.addItem(padParent)
 
-        appearanceMenu.addItem(.separator())
+        deskAndSoundMenu.addItem(.separator())
+        deskAndSoundMenu.addItem(makeSectionHeader(L10n.typingAndPurrHeader))
+        for profile in KeySoundProfile.allCases {
+            let item = NSMenuItem(
+                title: L10n.keySoundName(profile),
+                action: #selector(selectKeySoundProfile(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = profile.rawValue
+            item.state = (settings.keySoundProfile == profile) ? .on : .off
+            deskAndSoundMenu.addItem(item)
+        }
+
+        let purrItem = NSMenuItem(
+            title: L10n.catPurrSound,
+            action: #selector(togglePurrSound),
+            keyEquivalent: ""
+        )
+        purrItem.target = self
+        purrItem.state = settings.purrSoundEnabled ? .on : .off
+        deskAndSoundMenu.addItem(purrItem)
+
+        deskAndSoundMenu.addItem(.separator())
 
         let legendsItem = NSMenuItem(title: L10n.keycapLegends, action: #selector(toggleKeyLegends), keyEquivalent: "")
         legendsItem.target = self
         legendsItem.state = settings.showKeyLegends ? .on : .off
-        appearanceMenu.addItem(legendsItem)
+        deskAndSoundMenu.addItem(legendsItem)
 
         let badgesItem = NSMenuItem(title: L10n.keyBadges, action: #selector(toggleKeyBadges), keyEquivalent: "")
         badgesItem.target = self
         badgesItem.state = settings.showKeyBadges ? .on : .off
-        appearanceMenu.addItem(badgesItem)
+        deskAndSoundMenu.addItem(badgesItem)
 
         let headphonesItem = NSMenuItem(title: L10n.musicHeadphones, action: #selector(toggleMusicHeadphones), keyEquivalent: "")
         headphonesItem.target = self
         headphonesItem.state = settings.musicHeadphones ? .on : .off
-        appearanceMenu.addItem(headphonesItem)
+        deskAndSoundMenu.addItem(headphonesItem)
 
         let marqueeMenu = NSMenu()
         let marqueeOffItem = NSMenuItem(title: L10n.off, action: #selector(disableKeyboardMarquee), keyEquivalent: "")
@@ -1018,7 +1064,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let marqueeOptions: [KeyboardMarqueeMode] = [.sweep, .loop, .ripple, .all]
         for mode in marqueeOptions {
-            let item = NSMenuItem(title: L10n.marqueeMode(mode), action: #selector(selectKeyboardMarqueeMode(_:)), keyEquivalent: "")
+            let item = NSMenuItem(
+                title: L10n.marqueeMode(mode),
+                action: #selector(selectKeyboardMarqueeMode(_:)),
+                keyEquivalent: ""
+            )
             item.target = self
             item.representedObject = mode.rawValue
             item.state = (settings.keyboardMarquee && settings.marqueeMode == mode) ? .on : .off
@@ -1026,12 +1076,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let marqueeParent = NSMenuItem(title: L10n.keyboardRGB, action: nil, keyEquivalent: "")
         marqueeParent.submenu = marqueeMenu
-        appearanceMenu.addItem(marqueeParent)
+        deskAndSoundMenu.addItem(marqueeParent)
 
-        let appearanceParent = NSMenuItem(title: L10n.appearance, action: nil, keyEquivalent: "")
-        appearanceParent.submenu = appearanceMenu
+        let deskAndSoundParent = NSMenuItem(title: L10n.deskAndSoundMenu, action: nil, keyEquivalent: "")
+        deskAndSoundParent.submenu = deskAndSoundMenu
 
-        // MARK: Shared Submenu 3 — Window
+        // MARK: Shared Submenu — Christmas Mode (Flat 2 levels)
+        let christmasMenu = NSMenu()
+        christmasMenu.addItem(makeSectionHeader(L10n.christmasTriggerHeader))
+        for mode in ChristmasMode.allCases {
+            let item = NSMenuItem(
+                title: L10n.christmasModeOption(mode),
+                action: #selector(selectChristmasMode(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = mode.rawValue
+            item.state = (settings.christmasMode == mode) ? .on : .off
+            christmasMenu.addItem(item)
+        }
+
+        christmasMenu.addItem(.separator())
+        christmasMenu.addItem(makeSectionHeader(L10n.christmasElementsHeader))
+
+        let xmasSnowItem = NSMenuItem(
+            title: L10n.christmasSnowToggle,
+            action: #selector(toggleChristmasSnow),
+            keyEquivalent: ""
+        )
+        xmasSnowItem.target = self
+        xmasSnowItem.state = settings.christmasSnow ? .on : .off
+        christmasMenu.addItem(xmasSnowItem)
+
+        let xmasDecorItem = NSMenuItem(
+            title: L10n.christmasDeskDecorToggle,
+            action: #selector(toggleChristmasDeskDecor),
+            keyEquivalent: ""
+        )
+        xmasDecorItem.target = self
+        xmasDecorItem.state = settings.christmasDeskDecor ? .on : .off
+        christmasMenu.addItem(xmasDecorItem)
+
+        let xmasInteractionsItem = NSMenuItem(
+            title: L10n.christmasInteractionsToggle,
+            action: #selector(toggleChristmasInteractions),
+            keyEquivalent: ""
+        )
+        xmasInteractionsItem.target = self
+        xmasInteractionsItem.state = settings.christmasInteractions ? .on : .off
+        christmasMenu.addItem(xmasInteractionsItem)
+
+        christmasMenu.addItem(.separator())
+
+        let giftItem = NSMenuItem(
+            title: L10n.unwrapChristmasGiftNow,
+            action: #selector(triggerChristmasGiftAction),
+            keyEquivalent: ""
+        )
+        giftItem.target = self
+        christmasMenu.addItem(giftItem)
+
+        let christmasTitle = settings.effectiveChristmasActive
+            ? L10n.christmasModeActiveMenu
+            : L10n.christmasModeMenu
+        let christmasParent = NSMenuItem(title: christmasTitle, action: nil, keyEquivalent: "")
+        christmasParent.submenu = christmasMenu
+
+        // MARK: Shared Submenu — Window (Flat 2 levels)
         let windowMenu = NSMenu()
 
         let winEditItem = NSMenuItem(
@@ -1042,41 +1153,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         winEditItem.target = self
         winEditItem.state = settings.isEditMode ? .on : .off
         windowMenu.addItem(winEditItem)
-
-        let scaleMenu = NSMenu()
-        let scaleOptions: [(String, Double)] = [
-            ("75%", 0.75),
-            ("100%", 1.00),
-            ("125%", 1.25),
-            ("150%", 1.50)
-        ]
-        for (label, value) in scaleOptions {
-            let item = NSMenuItem(title: label, action: #selector(selectScale(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = NSNumber(value: value)
-            item.state = (abs(Double(settings.scale) - value) < 0.02) ? .on : .off
-            scaleMenu.addItem(item)
-        }
-        let scaleParent = NSMenuItem(title: L10n.scale, action: nil, keyEquivalent: "")
-        scaleParent.submenu = scaleMenu
-        windowMenu.addItem(scaleParent)
-
-        let opacityMenu = NSMenu()
-        let opacityOptions: [(String, Double)] = [
-            ("100%", 1.00),
-            ("75%", 0.75),
-            ("50%", 0.50)
-        ]
-        for (label, value) in opacityOptions {
-            let item = NSMenuItem(title: label, action: #selector(selectWindowOpacity(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = NSNumber(value: value)
-            item.state = (abs(settings.windowOpacity - value) < 0.02) ? .on : .off
-            opacityMenu.addItem(item)
-        }
-        let opacityParent = NSMenuItem(title: L10n.opacity, action: nil, keyEquivalent: "")
-        opacityParent.submenu = opacityMenu
-        windowMenu.addItem(opacityParent)
 
         let resetPosItem = NSMenuItem(
             title: L10n.resetPosition,
@@ -1117,6 +1193,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoHideFsItem.state = settings.autoHideFullscreen ? .on : .off
         windowMenu.addItem(autoHideFsItem)
 
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(makeSectionHeader(L10n.scale))
+        let scaleOptions: [(String, Double)] = [
+            ("75%", 0.75),
+            ("100%", 1.00),
+            ("125%", 1.25),
+            ("150%", 1.50)
+        ]
+        for (label, value) in scaleOptions {
+            let item = NSMenuItem(title: label, action: #selector(selectScale(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = NSNumber(value: value)
+            item.state = (abs(Double(settings.scale) - value) < 0.02) ? .on : .off
+            windowMenu.addItem(item)
+        }
+
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(makeSectionHeader(L10n.opacity))
+        let opacityOptions: [(String, Double)] = [
+            ("100%", 1.00),
+            ("75%", 0.75),
+            ("50%", 0.50)
+        ]
+        for (label, value) in opacityOptions {
+            let item = NSMenuItem(title: label, action: #selector(selectWindowOpacity(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = NSNumber(value: value)
+            item.state = (abs(settings.windowOpacity - value) < 0.02) ? .on : .off
+            windowMenu.addItem(item)
+        }
+
         let windowParent = NSMenuItem(title: L10n.window, action: nil, keyEquivalent: "")
         windowParent.submenu = windowMenu
 
@@ -1131,11 +1238,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 topPlayItem.target = self
                 menu.addItem(topPlayItem)
 
-                menu.addItem(makeDuoAccessoryMenuItem())
-                menu.addItem(makeDuoSpacingMenuItem(selected: settings.duoSpacing))
+                if let left = duoLeftBuddyParent { menu.addItem(left) }
+                if let right = duoRightBuddyParent { menu.addItem(right) }
+                if let duoSettings = duoSettingsParent { menu.addItem(duoSettings) }
             } else {
-                menu.addItem(makeAccessoryMenuItem(isPartner: false))
+                if let companions = soloCompanionsParent { menu.addItem(companions) }
+                if let wardrobe = soloWardrobeParent { menu.addItem(wardrobe) }
             }
+
+            menu.addItem(christmasParent)
+            menu.addItem(.separator())
+            menu.addItem(deskAndSoundParent)
+            menu.addItem(windowParent)
 
             let topEditItem = NSMenuItem(
                 title: L10n.resizeAndFlip,
@@ -1146,10 +1260,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             topEditItem.state = settings.isEditMode ? .on : .off
             menu.addItem(topEditItem)
 
-            menu.addItem(.separator())
-            menu.addItem(companionsParent)
-            menu.addItem(appearanceParent)
-            menu.addItem(windowParent)
             menu.addItem(.separator())
 
             let hideItem = NSMenuItem(
@@ -1181,8 +1291,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(.separator())
         }
 
-        menu.addItem(companionsParent)
-        menu.addItem(appearanceParent)
+        if !settings.duoMode {
+            if let companions = soloCompanionsParent { menu.addItem(companions) }
+            if let wardrobe = soloWardrobeParent { menu.addItem(wardrobe) }
+        } else {
+            if let duoSettings = duoSettingsParent { menu.addItem(duoSettings) }
+            if let left = duoLeftBuddyParent { menu.addItem(left) }
+            if let right = duoRightBuddyParent { menu.addItem(right) }
+        }
+
+        menu.addItem(deskAndSoundParent)
+        menu.addItem(christmasParent)
         menu.addItem(windowParent)
         menu.addItem(.separator())
 
@@ -1197,7 +1316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(visItem)
 
-        // Settings submenu
+        // Settings submenu (Flat 2 levels)
         let settingsMenu = NSMenu()
 
         let autoStartItem = NSMenuItem(
@@ -1227,36 +1346,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ecoItem.state = !settings.highFrameRate ? .on : .off
         ecoItem.toolTip = L10n.ecoModeTooltip
         settingsMenu.addItem(ecoItem)
-
-        settingsMenu.addItem(.separator())
-
-        let typingSoundMenu = NSMenu()
-        for profile in KeySoundProfile.allCases {
-            let item = NSMenuItem(
-                title: L10n.keySoundName(profile),
-                action: #selector(selectKeySoundProfile(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = profile.rawValue
-            item.state = (settings.keySoundProfile == profile) ? .on : .off
-            typingSoundMenu.addItem(item)
-            if profile == .off {
-                typingSoundMenu.addItem(.separator())
-            }
-        }
-        let typingSoundParent = NSMenuItem(title: L10n.typingSoundMenu, action: nil, keyEquivalent: "")
-        typingSoundParent.submenu = typingSoundMenu
-        settingsMenu.addItem(typingSoundParent)
-
-        let purrItem = NSMenuItem(
-            title: L10n.catPurrSound,
-            action: #selector(togglePurrSound),
-            keyEquivalent: ""
-        )
-        purrItem.target = self
-        purrItem.state = settings.purrSoundEnabled ? .on : .off
-        settingsMenu.addItem(purrItem)
 
         if status.needsAttention {
             let resetTCCItem = NSMenuItem(
@@ -1862,6 +1951,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wakeRenderLoopIfNeeded(forceActive: true)
     }
 
+    @objc private func selectChristmasMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = ChristmasMode(rawValue: raw) else { return }
+        CatSettings.shared.christmasMode = mode
+        refreshChristmasSeasonIfNeeded(forceIconRefresh: true)
+        if CatSettings.shared.effectiveChristmasActive {
+            wakeRenderLoopIfNeeded(forceActive: true)
+        }
+    }
+
+    @objc private func toggleChristmasSnow() {
+        CatSettings.shared.christmasSnow.toggle()
+        overlayWindow.catView.invalidateCachedLayerPoses()
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func toggleChristmasDeskDecor() {
+        CatSettings.shared.christmasDeskDecor.toggle()
+        overlayWindow.catView.invalidateCachedLayerPoses()
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func toggleChristmasInteractions() {
+        CatSettings.shared.christmasInteractions.toggle()
+        overlayWindow.catView.invalidateCachedLayerPoses()
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func triggerChristmasGiftAction() {
+        let settings = CatSettings.shared
+        if !settings.effectiveChristmasActive {
+            settings.christmasMode = .on
+            refreshChristmasSeasonIfNeeded(forceIconRefresh: true)
+        }
+        if !isPetVisible {
+            isPetVisible = true
+            overlayWindow.applyEffectiveOpacity(hiddenByFullscreen: hiddenByFullscreen)
+            overlayWindow.orderFrontRegardless()
+        }
+        overlayWindow.catView.duoEngine.leftPhysics.triggerChristmasGiftNow()
+        overlayWindow.catView.invalidateCachedLayerPoses()
+        overlayWindow.catView.needsDisplay = true
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
     @objc private func selectEyeTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let theme = EyeColorTheme(rawValue: raw) else { return }
@@ -1912,10 +2049,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - Crisp Vector Menu Bar Cat Silhouette Icon
 
     private func makeMenuBarCatIcon() -> NSImage {
+        let isChristmas = CatSettings.shared.effectiveChristmasActive
         let size = NSSize(width: 18, height: 18)
         let img = NSImage(size: size, flipped: true) { _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             ctx.setFillColor(NSColor.black.cgColor)
+
+            if isChristmas {
+                // Cat silhouette shifted slightly down so a jaunty template Santa hat perches on the crown/left ear
+                let headPath = CGMutablePath()
+                headPath.move(to: CGPoint(x: 3.0, y: 10.0))
+                headPath.addLine(to: CGPoint(x: 3.4, y: 7.8))
+                headPath.addQuadCurve(to: CGPoint(x: 10.6, y: 6.8), control: CGPoint(x: 7.0, y: 7.1))
+                headPath.addLine(to: CGPoint(x: 14.5, y: 3.8))
+                headPath.addLine(to: CGPoint(x: 15.0, y: 10.0))
+                headPath.addCurve(to: CGPoint(x: 9.0, y: 17.0), control1: CGPoint(x: 16.0, y: 14.3), control2: CGPoint(x: 13.0, y: 17.0))
+                headPath.addCurve(to: CGPoint(x: 3.0, y: 10.0), control1: CGPoint(x: 5.0, y: 17.0), control2: CGPoint(x: 2.0, y: 14.3))
+                headPath.closeSubpath()
+
+                // Punch out cute cat eyes
+                headPath.addEllipse(in: CGRect(x: 5.4, y: 10.3, width: 2.4, height: 2.2))
+                headPath.addEllipse(in: CGRect(x: 10.2, y: 10.3, width: 2.4, height: 2.2))
+
+                ctx.addPath(headPath)
+                ctx.fillPath(using: .evenOdd)
+
+                // Tilted Santa cap perched above the negative-space cutout brim
+                let capPath = CGMutablePath()
+                capPath.move(to: CGPoint(x: 2.8, y: 5.9))
+                capPath.addQuadCurve(to: CGPoint(x: 10.8, y: 5.0), control: CGPoint(x: 6.7, y: 4.8))
+                capPath.addCurve(to: CGPoint(x: 2.8, y: 2.8), control1: CGPoint(x: 9.4, y: 1.4), control2: CGPoint(x: 5.6, y: 0.7))
+                capPath.addQuadCurve(to: CGPoint(x: 2.8, y: 5.9), control: CGPoint(x: 4.0, y: 4.2))
+                capPath.closeSubpath()
+                ctx.addPath(capPath)
+                ctx.fillPath()
+
+                // Crisp pom-pom dot at the drooping tip
+                ctx.fillEllipse(in: CGRect(x: 0.5, y: 2.4, width: 2.6, height: 2.6))
+                return true
+            }
 
             // Cute cat head silhouette with ears
             let path = CGMutablePath()

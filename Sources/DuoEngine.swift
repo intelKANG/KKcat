@@ -65,6 +65,10 @@ final class DuoEngine {
     private var sparkCooldown: CGFloat = 0
     private var boopHeartSpawned: Bool = false
     private var boopTwitchCount: Int = 0
+    private var snowballFirstLaunched: Bool = false
+    private var snowballReturnLaunched: Bool = false
+    private var snowballFirstImpactReacted: Bool = false
+    private var snowballReturnImpactReacted: Bool = false
 
     // Spacebar alternation & burst tracking
     private var spaceTurnIsLeft: Bool = true
@@ -133,6 +137,7 @@ final class DuoEngine {
     func routeKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil) {
         let now = timestamp ?? CACurrentMediaTime()
         let settings = CatSettings.shared
+        ChristmasStageController.shared.recordKeyPress()
 
         guard settings.duoMode else {
             leftPhysics.duoRole = .solo
@@ -159,7 +164,7 @@ final class DuoEngine {
         }
         lastKeyDownTime = now
 
-        if (interactionKind == .playFight || interactionKind == .boopPlay),
+        if (interactionKind == .playFight || interactionKind == .boopPlay || interactionKind == .snowballToss),
            (rapidKeyBurstCount >= 3 || InputEngine.shared.currentKPM >= 120 || InputEngine.shared.activeKeys.count >= 2) {
             cancelActiveInteraction()
         }
@@ -301,10 +306,11 @@ final class DuoEngine {
     }
 
     private func triggerDuoSocialInteraction(automatic: Bool) {
-        guard CatSettings.shared.duoMode else { return }
+        let settings = CatSettings.shared
+        guard settings.duoMode else { return }
 
-        let freq = CatSettings.shared.duoFrequency
-        let allKinds: [DuoInteractionKind]
+        let freq = settings.duoFrequency
+        var allKinds: [DuoInteractionKind]
         if freq == .quiet {
             // Keep quiet coding peaceful: prefer .snuggle / .boopPlay over .playFight
             if automatic || Double.random(in: 0..<1) < 0.80 {
@@ -314,6 +320,9 @@ final class DuoEngine {
             }
         } else {
             allKinds = [.snuggle, .playFight, .boopPlay]
+        }
+        if settings.effectiveChristmasActive && settings.christmasInteractions {
+            allKinds.append(.snowballToss)
         }
         let candidates = allKinds.filter { $0 != lastInteractionKind }
         let chosen = candidates.randomElement() ?? .snuggle
@@ -338,6 +347,10 @@ final class DuoEngine {
         sparkCooldown = 0
         boopHeartSpawned = false
         boopTwitchCount = 0
+        snowballFirstLaunched = false
+        snowballReturnLaunched = false
+        snowballFirstImpactReacted = false
+        snowballReturnImpactReacted = false
         instigatorIsLeft = Bool.random()
         let freq = CatSettings.shared.duoFrequency
         lastObservedFrequency = freq
@@ -360,6 +373,10 @@ final class DuoEngine {
         interactionElapsed = 0
         interactionProgress = 0
         interactionDuration = 0
+        snowballFirstLaunched = false
+        snowballReturnLaunched = false
+        snowballFirstImpactReacted = false
+        snowballReturnImpactReacted = false
         clearDuoOverrides(on: leftPhysics)
         clearDuoOverrides(on: rightPhysics)
     }
@@ -402,6 +419,7 @@ final class DuoEngine {
             leftPhysics.isDuoInteractionActive = false
             clearDuoOverrides(on: leftPhysics)
             leftPhysics.step(dt: dt, windowFrameInScreen: windowFrameInScreen, pollGlobalMouse: true)
+            stepChristmasStage(dt: dt, windowFrameInScreen: windowFrameInScreen)
             return
         }
 
@@ -555,6 +573,43 @@ final class DuoEngine {
                 duoSparks.remove(at: i)
             }
         }
+
+        stepChristmasStage(dt: dt, windowFrameInScreen: windowFrameInScreen)
+    }
+
+    private func stepChristmasStage(dt: CGFloat, windowFrameInScreen: CGRect) {
+        let settings = CatSettings.shared
+        let isDuo = settings.duoMode
+        let spacing = settings.duoSpacing.points
+        let settled = isDeeplySettled
+
+        var cursorInDeskSpace: CGPoint? = nil
+        if settings.effectiveChristmasActive && !settled {
+            let engine = InputEngine.shared
+            let now = CACurrentMediaTime()
+            let mouseLoc = engine.lastMouseLocation
+            if (now - engine.lastMouseMoveTime) < 1.5
+                && windowFrameInScreen.width > 1
+                && windowFrameInScreen.height > 1
+                && windowFrameInScreen.contains(mouseLoc) {
+                let canvasSize = isDuo
+                    ? CGSize(width: 368.0 + spacing, height: 320.0)
+                    : CatPhysics.soloCanvasSize
+                let rawX = (mouseLoc.x - windowFrameInScreen.minX) / windowFrameInScreen.width * canvasSize.width
+                let canvasY = (windowFrameInScreen.maxY - mouseLoc.y) / windowFrameInScreen.height * canvasSize.height
+                let unflippedX = settings.flipHorizontal ? (canvasSize.width - rawX) : rawX
+                let kbOffsetX: CGFloat = isDuo ? (4.0 + 0.5 * spacing) : 0.0
+                cursorInDeskSpace = CGPoint(x: unflippedX - kbOffsetX, y: canvasY)
+            }
+        }
+
+        ChristmasStageController.shared.step(
+            dt: dt,
+            isDuo: isDuo,
+            duoSpacing: spacing,
+            isDeeplySettled: settled,
+            cursorInDeskSpace: cursorInDeskSpace
+        )
     }
 
     // MARK: - Interaction Choreography
@@ -739,7 +794,141 @@ final class DuoEngine {
             }
 
         case .snowballToss:
-            break
+            // 3.6s: playful Duo snowball toss & return volley!
+            let instigator = instigatorIsLeft ? leftPhysics : rightPhysics
+            let target = instigatorIsLeft ? rightPhysics : leftPhysics
+            let dir: CGFloat = instigatorIsLeft ? 1.0 : -1.0
+            let env = smoothEnvelope(p, fadeIn: 0.10, fadeOut: 0.12)
+
+            instigator.duoHeadYawOverride = dir * 0.72 * env
+            target.duoHeadYawOverride = -dir * 0.65 * env
+
+            if p < 0.26 {
+                // 0.0...0.26: Instigator packs snow with inner paw, turning toward partner
+                let packU = p / 0.26
+                let packBounce = abs(sin(packU * .pi * 3.0)) * 7.0
+                instigator.duoHuntBoost = 0.65 * packU
+                instigator.duoHeadPitchOverride = 0.22 * (1.0 - packU * 0.6)
+                instigator.duoHeadTiltOverride = -dir * 0.10 * packU
+                if instigatorIsLeft {
+                    leftPhysics.duoPawOverride.right = CGPoint(x: 214, y: 234 - packBounce)
+                } else {
+                    rightPhysics.duoPawOverride.left = CGPoint(x: 154, y: 234 - packBounce)
+                }
+            } else if p < 0.44 {
+                // ~0.26: Instigator lobs paw forward & spawns first snowball arc
+                let lobU = min(1.0, (p - 0.26) / 0.14)
+                let lobArc = sin(lobU * .pi)
+                instigator.duoHuntBoost = 0.85 * (1.0 - lobU * 0.5)
+                instigator.duoHeadPitchOverride = -0.18 * lobArc
+                instigator.duoHeadTiltOverride = dir * 0.12 * lobArc
+                if instigatorIsLeft {
+                    leftPhysics.duoPawOverride.right = CGPoint(x: 218 + lobArc * 16, y: 204 - lobArc * 36)
+                } else {
+                    rightPhysics.duoPawOverride.left = CGPoint(x: 150 - lobArc * 16, y: 204 - lobArc * 36)
+                }
+
+                if !snowballFirstLaunched {
+                    snowballFirstLaunched = true
+                    let instigatorPawWorld = CGPoint(
+                        x: instigator.worldOffsetX + (instigatorIsLeft ? 228.0 : 140.0),
+                        y: 174.0
+                    )
+                    let targetCrownWorld = CGPoint(
+                        x: target.worldOffsetX + CatPhysics.seatAnchor.x + target.bodyShiftX.value,
+                        y: 100.0 + target.headOffsetY.value
+                    )
+                    ChristmasStageController.shared.spawnDuoSnowball(
+                        from: instigatorPawWorld,
+                        to: targetCrownWorld,
+                        duration: 0.48
+                    )
+                    instigator.earTwitch.velocity += dir * 3.2
+                }
+            }
+
+            // First snowball impact on target's crown (~0.39 = 0.26 + 0.48 / 3.6)
+            if p >= 0.39 && p < 0.54 {
+                let recoilU = (p - 0.39) / 0.15
+                let recoilEnv = sin(recoilU * .pi)
+                target.duoEarFoldBoost = 0.55 * recoilEnv
+                target.duoSnuggleSquint = 0.72 * recoilEnv
+                target.duoHeadTiltOverride = dir * 0.24 * recoilEnv
+                target.duoHeadPitchOverride = -0.16 * recoilEnv
+                if !snowballFirstImpactReacted {
+                    snowballFirstImpactReacted = true
+                    target.earTwitch.velocity += dir * 5.0
+                    target.bodySquash.velocity -= 1.2
+                    let hitPt = CGPoint(
+                        x: target.worldOffsetX + CatPhysics.seatAnchor.x + target.bodyShiftX.value,
+                        y: 102.0 + target.headOffsetY.value
+                    )
+                    spawnImpactBurst(at: hitPt)
+                }
+            }
+
+            // ~0.52...0.82: Target packs snow & lobs playful return snowball at ~0.62
+            if p >= 0.52 && p < 0.62 {
+                let packU = (p - 0.52) / 0.10
+                let packBounce = abs(sin(packU * .pi * 2.0)) * 7.0
+                target.duoHuntBoost = 0.75 * packU
+                target.duoHeadPitchOverride = 0.20 * (1.0 - packU * 0.5)
+                target.duoHeadTiltOverride = dir * 0.10 * packU
+                if instigatorIsLeft {
+                    rightPhysics.duoPawOverride.left = CGPoint(x: 154, y: 234 - packBounce)
+                } else {
+                    leftPhysics.duoPawOverride.right = CGPoint(x: 214, y: 234 - packBounce)
+                }
+            } else if p >= 0.62 && p < 0.82 {
+                let lobU = min(1.0, (p - 0.62) / 0.16)
+                let lobArc = sin(lobU * .pi)
+                target.duoHuntBoost = 0.85 * (1.0 - lobU * 0.5)
+                target.duoHeadPitchOverride = -0.18 * lobArc
+                target.duoHeadTiltOverride = -dir * 0.12 * lobArc
+                if instigatorIsLeft {
+                    rightPhysics.duoPawOverride.left = CGPoint(x: 150 - lobArc * 16, y: 204 - lobArc * 36)
+                } else {
+                    leftPhysics.duoPawOverride.right = CGPoint(x: 218 + lobArc * 16, y: 204 - lobArc * 36)
+                }
+
+                if !snowballReturnLaunched {
+                    snowballReturnLaunched = true
+                    let targetPawWorld = CGPoint(
+                        x: target.worldOffsetX + (instigatorIsLeft ? 140.0 : 228.0),
+                        y: 174.0
+                    )
+                    let instigatorCrownWorld = CGPoint(
+                        x: instigator.worldOffsetX + CatPhysics.seatAnchor.x + instigator.bodyShiftX.value,
+                        y: 100.0 + instigator.headOffsetY.value
+                    )
+                    ChristmasStageController.shared.spawnDuoSnowball(
+                        from: targetPawWorld,
+                        to: instigatorCrownWorld,
+                        duration: 0.48
+                    )
+                    target.earTwitch.velocity -= dir * 3.2
+                }
+            }
+
+            // ~0.74: Return snowball impact on instigator's crown!
+            if p >= 0.74 && p < 0.92 {
+                let recoilU = (p - 0.74) / 0.18
+                let recoilEnv = sin(recoilU * .pi)
+                instigator.duoEarFoldBoost = 0.55 * recoilEnv
+                instigator.duoSnuggleSquint = 0.75 * recoilEnv
+                instigator.duoHeadTiltOverride = -dir * 0.24 * recoilEnv
+                instigator.duoHeadPitchOverride = -0.16 * recoilEnv
+                if !snowballReturnImpactReacted {
+                    snowballReturnImpactReacted = true
+                    instigator.earTwitch.velocity -= dir * 5.2
+                    instigator.bodySquash.velocity -= 1.2
+                    let hitPt = CGPoint(
+                        x: instigator.worldOffsetX + CatPhysics.seatAnchor.x + instigator.bodyShiftX.value,
+                        y: 102.0 + instigator.headOffsetY.value
+                    )
+                    spawnImpactBurst(at: hitPt)
+                }
+            }
         }
     }
 

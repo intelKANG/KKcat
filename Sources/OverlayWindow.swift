@@ -128,6 +128,10 @@ private struct DeskPose {
         let marqueeMode: KeyboardMarqueeMode
         let isMarqueeAnimating: Bool
         let leftPawOnMouse: Bool
+        let christmasDeskDecorActive: Bool
+        let treeOrnamentStage: Int
+        let snowDustBucket: Int
+        let festiveDeskPhaseBucket: Int
     }
 
     let staticState: StaticState
@@ -146,6 +150,8 @@ private struct DeskPose {
         colorSpaceName: CFString?
     ) {
         let animatingMarquee = physics.isMarqueeAnimating
+        let stage = ChristmasStageController.shared
+        let decorActive = settings.effectiveChristmasActive && settings.christmasDeskDecor
         staticState = StaticState(
             keyboardTheme: settings.keyboardTheme,
             eyeTheme: settings.eyeTheme,
@@ -160,7 +166,11 @@ private struct DeskPose {
             colorSpaceName: colorSpaceName,
             marqueeMode: settings.marqueeMode,
             isMarqueeAnimating: animatingMarquee,
-            leftPawOnMouse: physics.leftPawOnMouse
+            leftPawOnMouse: physics.leftPawOnMouse,
+            christmasDeskDecorActive: decorActive,
+            treeOrnamentStage: decorActive ? stage.treeOrnamentStage : 0,
+            snowDustBucket: decorActive ? Int((stage.snowAccumulation * 20).rounded()) : 0,
+            festiveDeskPhaseBucket: stage.deskAnimationBucket
         )
         hasKeyGlow = !physics.keyGlow.isEmpty
         marqueePhase = animatingMarquee ? physics.marqueePhase : 0
@@ -210,6 +220,8 @@ private struct BuddyPose {
         let hasOverriddenRightPaw: Bool
         let isHappyClosedEyes: Bool
         let isBlissfulSquint: Bool
+        let christmasActive: Bool
+        let christmasInteractions: Bool
     }
 
     let staticState: StaticState
@@ -254,6 +266,8 @@ private struct BuddyPose {
         duoSpacing: DuoSpacing,
         isRightBuddy: Bool,
         flipped: Bool,
+        christmasActive: Bool,
+        christmasInteractions: Bool,
         size: CGSize,
         pixelSize: (Int, Int),
         colorSpaceName: CFString?
@@ -277,7 +291,9 @@ private struct BuddyPose {
             hasOverriddenLeftPaw: duoMode && physics.duoPawOverride.left != nil,
             hasOverriddenRightPaw: duoMode && physics.duoPawOverride.right != nil,
             isHappyClosedEyes: physics.isHappyClosedEyes,
-            isBlissfulSquint: physics.isBlissfulSquint
+            isBlissfulSquint: physics.isBlissfulSquint,
+            christmasActive: christmasActive,
+            christmasInteractions: christmasInteractions
         )
 
         let activeSize = duoMode ? CGSize(width: 368.0 + duoSpacing.points, height: 320.0) : CatPhysics.soloCanvasSize
@@ -287,6 +303,7 @@ private struct BuddyPose {
         hasEffects = !physics.sparkles.isEmpty
             || !physics.musicNotes.isEmpty
             || physics.isSoloPlaying
+            || physics.crossEyeAmount > 0.01
             || physics.bellyUpBlend > 0.005
             || physics.snackCheekPuff > 0.005
             || effectiveAnger > 0.02
@@ -387,6 +404,8 @@ private struct OverlayPose {
         let language: String
         let showPermissionPill: Bool
         let permissionPillText: String
+        let christmasActive: Bool
+        let christmasSnow: Bool
     }
 
     let staticState: StaticState
@@ -401,9 +420,11 @@ private struct OverlayPose {
             || right.duoPawOverride.left != nil || right.duoPawOverride.right != nil
         )
         let hasKeycaps = !left.floatingKeycaps.isEmpty || (isDuo && !right.floatingKeycaps.isEmpty)
+        let hasChristmasOverlay = ChristmasStageController.shared.hasVisibleOverlay(isDeeplySettled: duoEngine.isDeeplySettled)
         return hasOverriddenPaws
             || !duoEngine.duoSparks.isEmpty
             || hasKeycaps
+            || hasChristmasOverlay
             || settings.isEditMode
             || status.needsAttention
     }
@@ -433,14 +454,17 @@ private struct OverlayPose {
             isEditMode: settings.isEditMode,
             language: settings.language,
             showPermissionPill: status.needsAttention,
-            permissionPillText: status.permissionPillText
+            permissionPillText: status.permissionPillText,
+            christmasActive: settings.effectiveChristmasActive,
+            christmasSnow: settings.christmasSnow
         )
         let hasOverriddenPaws = isDuo && (
             left.duoPawOverride.left != nil || left.duoPawOverride.right != nil
             || right.duoPawOverride.left != nil || right.duoPawOverride.right != nil
         )
         let hasKeycaps = !left.floatingKeycaps.isEmpty || (isDuo && !right.floatingKeycaps.isEmpty)
-        hasAnimatingContent = hasOverriddenPaws || !duoEngine.duoSparks.isEmpty || hasKeycaps
+        let hasChristmasOverlay = ChristmasStageController.shared.hasVisibleOverlay(isDeeplySettled: duoEngine.isDeeplySettled)
+        hasAnimatingContent = hasOverriddenPaws || !duoEngine.duoSparks.isEmpty || hasKeycaps || hasChristmasOverlay
     }
 
     func visiblyDiffers(from previous: OverlayPose) -> Bool {
@@ -570,7 +594,7 @@ final class CatCanvasView: NSView {
         }
     }
 
-    private func invalidateCachedLayerPoses() {
+    func invalidateCachedLayerPoses() {
         lastDeskPose = nil
         lastLeftBuddyPose = nil
         lastRightBuddyPose = nil
@@ -705,6 +729,8 @@ final class CatCanvasView: NSView {
             duoSpacing: duoSpacing,
             isRightBuddy: false,
             flipped: flipped,
+            christmasActive: settings.effectiveChristmasActive,
+            christmasInteractions: settings.christmasInteractions,
             size: viewSize,
             pixelSize: (leftGeo.pixelWidth, leftGeo.pixelHeight),
             colorSpaceName: csName
@@ -753,6 +779,8 @@ final class CatCanvasView: NSView {
                 duoSpacing: duoSpacing,
                 isRightBuddy: true,
                 flipped: flipped,
+                christmasActive: settings.effectiveChristmasActive,
+                christmasInteractions: settings.christmasInteractions,
                 size: viewSize,
                 pixelSize: (rightGeo.pixelWidth, rightGeo.pixelHeight),
                 colorSpaceName: csName
@@ -872,6 +900,8 @@ final class CatCanvasView: NSView {
             duoSpacing: duoSpacing,
             isRightBuddy: false,
             flipped: flipped,
+            christmasActive: settings.effectiveChristmasActive,
+            christmasInteractions: settings.christmasInteractions,
             size: viewSize,
             pixelSize: (leftGeo.pixelWidth, leftGeo.pixelHeight),
             colorSpaceName: csName
@@ -898,6 +928,8 @@ final class CatCanvasView: NSView {
                 duoSpacing: duoSpacing,
                 isRightBuddy: true,
                 flipped: flipped,
+                christmasActive: settings.effectiveChristmasActive,
+                christmasInteractions: settings.christmasInteractions,
                 size: viewSize,
                 pixelSize: (rightGeo.pixelWidth, rightGeo.pixelHeight),
                 colorSpaceName: csName

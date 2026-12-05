@@ -1400,6 +1400,16 @@ enum ChristmasStageRenderer {
         ctx.restoreGState()
     }
 
+    private static let earmuffVelvetGradient: CGGradient? = CGGradient(
+        colorsSpace: rgbSpace,
+        colors: [
+            CGColor(colorSpace: rgbSpace, components: [0.85, 0.16, 0.22, 1.0])!,
+            CGColor(colorSpace: rgbSpace, components: [0.78, 0.12, 0.18, 1.0])!,
+            CGColor(colorSpace: rgbSpace, components: [0.53, 0.06, 0.10, 1.0])!
+        ] as CFArray,
+        locations: [0.0, 0.46, 1.0]
+    )
+
     // MARK: - 3. Sleeping Cozy Nordic Knit Blanket
 
     static func drawSleepingNordicBlanket(
@@ -1409,50 +1419,65 @@ enum ChristmasStageRenderer {
         lieS: CGFloat,
         bodySquash: CGFloat,
         bodyTilt: CGFloat,
-        coat: CatCoatTheme
+        coat: CatCoatTheme,
+        headCenter: CGPoint? = nil
     ) {
         guard lieS > 0.55 else { return }
         let alpha = max(0, min(1.0, (lieS - 0.55) / 0.35))
         guard alpha > 0.005 else { return }
-        _ = coat
+
+        let isWideCat = (coat == .exoticMimi || coat == .silverShaded)
+        let halfW: CGFloat = isWideCat ? 48.0 : 41.5
+        let chinGuardY: CGFloat = (headCenter?.y ?? (seatY - 20.0)) + (isWideCat ? 21.5 : 20.5)
+        let centerDipY: CGFloat = max(seatY - 1.0, chinGuardY)
+        let shoulderTopY: CGFloat = max(seatY - 6.0, centerDipY - 6.5)
+        let bottomY: CGFloat = max(seatY + 17.0, centerDipY + 16.0)
+        let midY: CGFloat = (centerDipY + bottomY) * 0.5
+
+        // Convert key Y heights into blanket-local coords centered at (seatX + 1.5, midY)
+        let localCenterDip = centerDipY - midY
+        let localShoulderTop = shoulderTopY - midY
+        let localBottom = bottomY - midY
+        // Cubic Bezier control Y so B(0.5) hits localCenterDip cleanly underneath the chin
+        let cuffCtrlY = localCenterDip + (localCenterDip - localShoulderTop) / 3.0
 
         ctx.saveGState()
         ctx.setAlpha(alpha)
-        ctx.translateBy(x: seatX + 3.0, y: seatY - 7.0)
-        ctx.rotate(by: bodyTilt * 0.45)
-        ctx.scaleBy(x: 1.0, y: max(0.84, min(1.12, bodySquash)))
+        ctx.translateBy(x: seatX + 1.5, y: midY)
+        ctx.rotate(by: bodyTilt * 0.35)
+        ctx.scaleBy(x: 1.0, y: max(0.88, min(1.08, bodySquash)))
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
 
-        // Cozy draped blanket contour hugging the curled sleeping cat's lower back
+        // Cozy draped blanket contour tucked strictly BELOW chin/muzzle in a concave U-curve
         let blanket = CGMutablePath()
-        blanket.move(to: CGPoint(x: -36.0, y: -12.0))
+        blanket.move(to: CGPoint(x: -halfW, y: localShoulderTop))
         blanket.addCurve(
-            to: CGPoint(x: 34.0, y: -15.0),
-            control1: CGPoint(x: -14.0, y: -28.0),
-            control2: CGPoint(x: 16.0, y: -28.0)
+            to: CGPoint(x: halfW, y: localShoulderTop),
+            control1: CGPoint(x: -halfW * 0.42, y: cuffCtrlY),
+            control2: CGPoint(x: halfW * 0.42, y: cuffCtrlY)
         )
         blanket.addCurve(
-            to: CGPoint(x: 41.0, y: 12.0),
-            control1: CGPoint(x: 42.0, y: -6.0),
-            control2: CGPoint(x: 44.5, y: 4.5)
+            to: CGPoint(x: halfW * 0.90, y: localBottom - 1.5),
+            control1: CGPoint(x: halfW + 4.0, y: localShoulderTop + 5.0),
+            control2: CGPoint(x: halfW + 2.5, y: localBottom - 5.5)
         )
         blanket.addCurve(
-            to: CGPoint(x: -38.0, y: 13.0),
-            control1: CGPoint(x: 18.0, y: 20.5),
-            control2: CGPoint(x: -16.0, y: 21.0)
+            to: CGPoint(x: -halfW * 0.90, y: localBottom - 1.5),
+            control1: CGPoint(x: halfW * 0.38, y: localBottom + 3.0),
+            control2: CGPoint(x: -halfW * 0.38, y: localBottom + 3.0)
         )
         blanket.addCurve(
-            to: CGPoint(x: -36.0, y: -12.0),
-            control1: CGPoint(x: -43.5, y: 4.5),
-            control2: CGPoint(x: -42.5, y: -5.5)
+            to: CGPoint(x: -halfW, y: localShoulderTop),
+            control1: CGPoint(x: -(halfW + 2.5), y: localBottom - 5.5),
+            control2: CGPoint(x: -(halfW + 4.0), y: localShoulderTop + 5.0)
         )
         blanket.closeSubpath()
 
-        // Soft blanket shadow onto fur
+        // Soft blanket shadow onto lower fur
         ctx.saveGState()
-        ctx.translateBy(x: 0, y: 2.2)
-        ctx.setFillColor(red: 0.08, green: 0.02, blue: 0.02, alpha: 0.24)
+        ctx.translateBy(x: 0, y: 1.8)
+        ctx.setFillColor(red: 0.08, green: 0.02, blue: 0.02, alpha: 0.22)
         ctx.addPath(blanket)
         ctx.fillPath()
         ctx.restoreGState()
@@ -1464,58 +1489,69 @@ enum ChristmasStageRenderer {
 
         let woolColors = [
             CGColor(colorSpace: rgbSpace, components: [0.80, 0.17, 0.23, 1.0])!,
-            CGColor(colorSpace: rgbSpace, components: [0.64, 0.11, 0.17, 1.0])!
+            CGColor(colorSpace: rgbSpace, components: [0.62, 0.10, 0.16, 1.0])!
         ] as CFArray
         if let grad = CGGradient(colorsSpace: rgbSpace, colors: woolColors, locations: [0.0, 1.0]) {
             ctx.drawLinearGradient(
                 grad,
-                start: CGPoint(x: 0, y: -26.0),
-                end: CGPoint(x: 0, y: 20.0),
-                options: []
+                start: CGPoint(x: 0, y: localShoulderTop),
+                end: CGPoint(x: 0, y: localBottom + 3.0),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
             )
         }
 
-        // Cream Fair-Isle snowflake horizontal band across center
-        let bandY: CGFloat = -2.0
-        ctx.setFillColor(red: 0.97, green: 0.94, blue: 0.87, alpha: 0.92)
-        ctx.fill(CGRect(x: -44.0, y: bandY - 5.2, width: 88.0, height: 10.4))
+        // Cream Fair-Isle snowflake band curving neatly across the lower body
+        let bandCenterY = (localCenterDip + localBottom) * 0.5 + 1.0
+        let bandSideY = localShoulderTop + (localBottom - localShoulderTop) * 0.56
+        let bandCtrlY = bandCenterY + (bandCenterY - bandSideY) / 3.0
 
-        // Pine-green stitched borders above & below Fair-Isle band
-        ctx.setStrokeColor(red: 0.12, green: 0.39, blue: 0.23, alpha: 0.95)
-        ctx.setLineWidth(1.5)
-        ctx.setLineDash(phase: 0, lengths: [2.8, 2.2])
-        ctx.move(to: CGPoint(x: -42.0, y: bandY - 5.2))
-        ctx.addLine(to: CGPoint(x: 42.0, y: bandY - 5.2))
-        ctx.move(to: CGPoint(x: -42.0, y: bandY + 5.2))
-        ctx.addLine(to: CGPoint(x: 42.0, y: bandY + 5.2))
+        let bandPath = CGMutablePath()
+        bandPath.move(to: CGPoint(x: -(halfW + 4.0), y: bandSideY))
+        bandPath.addCurve(
+            to: CGPoint(x: halfW + 4.0, y: bandSideY),
+            control1: CGPoint(x: -halfW * 0.42, y: bandCtrlY),
+            control2: CGPoint(x: halfW * 0.42, y: bandCtrlY)
+        )
+        ctx.setStrokeColor(red: 0.97, green: 0.94, blue: 0.87, alpha: 0.93)
+        ctx.setLineWidth(7.6)
+        ctx.addPath(bandPath)
         ctx.strokePath()
+
+        // Pine-green stitched borders above & below the curved Fair-Isle band
+        ctx.setStrokeColor(red: 0.12, green: 0.39, blue: 0.23, alpha: 0.94)
+        ctx.setLineWidth(1.3)
+        ctx.setLineDash(phase: 0, lengths: [2.6, 2.0])
+        for dy: CGFloat in [-4.0, 4.0] {
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: dy)
+            ctx.addPath(bandPath)
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
         ctx.setLineDash(phase: 0, lengths: [])
 
-        // Tiny crimson Nordic snowflakes & diamond motifs inside the cream band
-        for sx in stride(from: -26.0 as CGFloat, through: 26.0, by: 13.0) {
+        // Tiny crimson Nordic snowflakes along the curved cream band
+        let flakeXs: [CGFloat] = [-28.0, -14.0, 0.0, 14.0, 28.0]
+        for sx in flakeXs {
+            let frac = abs(sx) / max(1.0, halfW)
+            let sy = bandCenterY + (bandSideY - bandCenterY) * (frac * frac)
             drawMiniSnowflakeGlyph(
                 in: ctx,
-                center: CGPoint(x: sx, y: bandY),
-                radius: 3.4,
+                center: CGPoint(x: sx, y: sy),
+                radius: 2.75,
                 color: (0.72, 0.14, 0.20, 0.95),
-                lineWidth: 1.0
+                lineWidth: 0.95
             )
         }
-        // Subtle cream knit chevron stitches on the crimson folds
-        ctx.setFillColor(red: 0.98, green: 0.94, blue: 0.86, alpha: 0.65)
-        for sx in stride(from: -28.0 as CGFloat, through: 28.0, by: 9.5) {
-            ctx.fillEllipse(in: CGRect(x: sx - 1.1, y: bandY - 12.2, width: 2.2, height: 2.2))
-            ctx.fillEllipse(in: CGRect(x: sx - 1.1, y: bandY + 10.0, width: 2.2, height: 2.2))
-        }
 
-        // Cream folded fleece top collar cuff
+        // Cream folded fleece top collar cuff hugging the concave U-curve right below chin
         ctx.setStrokeColor(red: 0.98, green: 0.95, blue: 0.89, alpha: 0.96)
-        ctx.setLineWidth(4.4)
-        ctx.move(to: CGPoint(x: -36.0, y: -12.0))
+        ctx.setLineWidth(4.0)
+        ctx.move(to: CGPoint(x: -halfW, y: localShoulderTop))
         ctx.addCurve(
-            to: CGPoint(x: 34.0, y: -15.0),
-            control1: CGPoint(x: -14.0, y: -27.0),
-            control2: CGPoint(x: 16.0, y: -27.0)
+            to: CGPoint(x: halfW, y: localShoulderTop),
+            control1: CGPoint(x: -halfW * 0.42, y: cuffCtrlY),
+            control2: CGPoint(x: halfW * 0.42, y: cuffCtrlY)
         )
         ctx.strokePath()
 
@@ -1559,44 +1595,84 @@ enum ChristmasStageRenderer {
         guard progress > 0.01 && progress < 0.96 else { return }
 
         ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
         if progress < 0.68 {
             let fadeIn = min(1.0, progress / 0.14)
             let wobble: CGFloat = progress > 0.52 ? sin((progress - 0.52) * 48.0) * 0.18 : 0
-            let scale = 0.75 + 0.25 * fadeIn
+            let scale = 0.78 + 0.22 * fadeIn
             ctx.translateBy(x: nosePoint.x, y: nosePoint.y - 1.2)
             ctx.rotate(by: wobble)
             ctx.scaleBy(x: scale, y: scale)
             ctx.setAlpha(fadeIn)
 
-            drawSoftGlow(in: ctx, center: .zero, radius: 8.0, r: 0.82, g: 0.95, b: 1.0, alpha: 0.52)
-            if let sprite = crystalFlakeSprite {
-                ctx.draw(sprite, in: CGRect(x: -5.8, y: -5.8, width: 11.6, height: 11.6))
-            } else {
-                drawMiniSnowflakeGlyph(
-                    in: ctx,
-                    center: .zero,
-                    radius: 5.0,
-                    color: (0.97, 0.99, 1.0, 0.98),
-                    lineWidth: 1.2
-                )
+            // Soft glacial-blue ambient halo so the crystal reads vividly on BOTH white & dark muzzles
+            drawSoftGlow(in: ctx, center: .zero, radius: 9.8, r: 0.22, g: 0.52, b: 0.86, alpha: 0.40)
+
+            let armR: CGFloat = 6.9
+            let crystal = CGMutablePath()
+            for arm in 0..<6 {
+                let ang = CGFloat(arm) * (.pi / 3.0)
+                let ca = cos(ang)
+                let sa = sin(ang)
+                crystal.move(to: .zero)
+                crystal.addLine(to: CGPoint(x: ca * armR, y: sa * armR))
+
+                let bx = ca * (armR * 0.56)
+                let by = sa * (armR * 0.56)
+                let branchLen: CGFloat = 2.55
+                for bSign: CGFloat in [-1, 1] {
+                    let bAng = ang + bSign * 0.60
+                    crystal.move(to: CGPoint(x: bx, y: by))
+                    crystal.addLine(to: CGPoint(x: bx + cos(bAng) * branchLen, y: by + sin(bAng) * branchLen))
+                }
             }
+
+            // 1. Crisp glacial-blue contrast backing outline (#2B6CB0)
+            ctx.setStrokeColor(red: 0.17, green: 0.42, blue: 0.69, alpha: 0.94)
+            ctx.setLineWidth(2.75)
+            ctx.addPath(crystal)
+            ctx.strokePath()
+
+            // 2. Luminous icy-blue crystal facets (#7CC4FA)
+            ctx.setStrokeColor(red: 0.49, green: 0.77, blue: 0.98, alpha: 0.98)
+            ctx.setLineWidth(1.55)
+            ctx.addPath(crystal)
+            ctx.strokePath()
+
+            // 3. Crisp snow-white inner crystal core veins + central gem
+            ctx.setStrokeColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.96)
+            ctx.setLineWidth(0.75)
+            ctx.addPath(crystal)
+            ctx.strokePath()
+
+            ctx.setFillColor(red: 0.17, green: 0.42, blue: 0.69, alpha: 0.92)
+            ctx.fillEllipse(in: CGRect(x: -2.4, y: -2.4, width: 4.8, height: 4.8))
+            ctx.setFillColor(red: 0.58, green: 0.84, blue: 1.0, alpha: 0.98)
+            ctx.fillEllipse(in: CGRect(x: -1.8, y: -1.8, width: 3.6, height: 3.6))
+            ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.98)
+            ctx.fillEllipse(in: CGRect(x: -1.05, y: -1.05, width: 2.1, height: 2.1))
         } else if progress <= 0.95 {
-            // 4 tiny melting glistening ice droplets drifting off the nose
+            // 4 tiny melting glistening ice droplets drifting off the nose (with glacial-blue rim for white muzzles!)
             let u = (progress - 0.68) / 0.27
             let alpha = max(0, 1.0 - u)
             let drops: [(dx: CGFloat, dy: CGFloat, r: CGFloat)] = [
-                (-3.8, 1.2, 1.45),
-                (3.6, 0.6, 1.35),
-                (-1.2, 4.2, 1.25),
-                (2.0, 4.8, 1.15)
+                (-4.0, 1.2, 1.60),
+                (3.8, 0.6, 1.50),
+                (-1.3, 4.2, 1.40),
+                (2.1, 4.8, 1.30)
             ]
             for d in drops {
                 let x = nosePoint.x + d.dx * (0.6 + u * 1.1)
                 let y = nosePoint.y + d.dy + u * 8.5
-                ctx.setFillColor(red: 0.80, green: 0.94, blue: 1.0, alpha: 0.90 * alpha)
-                ctx.fillEllipse(in: CGRect(x: x - d.r, y: y - d.r, width: d.r * 2.0, height: d.r * 2.0))
-                ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.85 * alpha)
-                ctx.fillEllipse(in: CGRect(x: x - d.r * 0.45, y: y - d.r * 0.55, width: d.r * 0.7, height: d.r * 0.7))
+                let rect = CGRect(x: x - d.r, y: y - d.r, width: d.r * 2.0, height: d.r * 2.0)
+                ctx.setFillColor(red: 0.49, green: 0.77, blue: 0.98, alpha: 0.94 * alpha)
+                ctx.fillEllipse(in: rect)
+                ctx.setStrokeColor(red: 0.17, green: 0.42, blue: 0.69, alpha: 0.80 * alpha)
+                ctx.setLineWidth(0.75)
+                ctx.strokeEllipse(in: rect)
+                ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.92 * alpha)
+                ctx.fillEllipse(in: CGRect(x: x - d.r * 0.45, y: y - d.r * 0.55, width: d.r * 0.75, height: d.r * 0.75))
             }
         }
         ctx.restoreGState()
@@ -1658,38 +1734,78 @@ enum ChristmasStageRenderer {
             drawHollySprig(in: ctx, center: CGPoint(x: crown.x, y: crown.y - 1.5), scale: 0.92)
         }
 
-        // 2. Fluffy white shearling fleece puff rings around both earcups
+        // 2. Plush crimson-velvet earmuff domes + tight smooth snow-white shearling trim (clean Duo spacing!)
         for (cup, sign): ((pt: CGPoint, z: CGFloat), CGFloat) in [(leftCup, -1.0), (rightCup, 1.0)] {
-            let depthScale = max(0.76, min(1.08, 0.92 + cup.z * 0.008))
-            let rx: CGFloat = 6.2 * depthScale
-            let ry: CGFloat = 11.2 * depthScale
-            let puffCount = 10
+            let depthScale = max(0.76, min(1.06, 0.92 + cup.z * 0.008))
+            let rx: CGFloat = 4.9 * depthScale
+            let ry: CGFloat = 9.5 * depthScale
+            let puffCount = 12
 
             ctx.saveGState()
-            ctx.translateBy(x: cup.pt.x + sign * 0.8, y: cup.pt.y)
+            ctx.translateBy(x: cup.pt.x + sign * 0.4, y: cup.pt.y)
             ctx.rotate(by: -sign * 0.08)
 
-            // Subtle cream fleece back-halo
-            ctx.setFillColor(red: 0.94, green: 0.92, blue: 0.88, alpha: 0.94)
+            // Tight, smooth snow-white shearling fleece trim hugging the inner earcup rim
+            ctx.setFillColor(red: 0.91, green: 0.89, blue: 0.85, alpha: 0.95)
             for k in 0..<puffCount {
                 let a = CGFloat(k) * (2.0 * .pi / CGFloat(puffCount))
-                let px = cos(a) * rx
+                let px = cos(a) * rx - sign * 0.4
                 let py = sin(a) * ry
-                let pr: CGFloat = (2.6 + CGFloat(k % 2) * 0.55) * depthScale
+                let pr: CGFloat = (1.85 + CGFloat(k % 2) * 0.30) * depthScale
                 ctx.fillEllipse(in: CGRect(x: px - pr, y: py - pr, width: pr * 2.0, height: pr * 2.0))
             }
-            // Bright snow-white shearling highlights
-            ctx.setFillColor(red: 1.0, green: 0.99, blue: 0.97, alpha: 0.94)
+            ctx.setFillColor(red: 0.99, green: 0.98, blue: 0.96, alpha: 0.96)
             for k in 0..<puffCount {
-                let a = CGFloat(k) * (2.0 * .pi / CGFloat(puffCount)) + 0.15
-                let px = cos(a) * (rx * 0.92)
-                let py = sin(a) * (ry * 0.92) - 0.5
-                let pr: CGFloat = 2.0 * depthScale
+                let a = CGFloat(k) * (2.0 * .pi / CGFloat(puffCount)) + 0.14
+                let px = cos(a) * (rx * 0.95) - sign * 0.4
+                let py = sin(a) * (ry * 0.95) - 0.35
+                let pr: CGFloat = 1.75 * depthScale
                 ctx.fillEllipse(in: CGRect(x: px - pr, y: py - pr, width: pr * 2.0, height: pr * 2.0))
             }
-            // Tiny crimson holly berry accent on top of each earmuff
-            ctx.setFillColor(red: 0.88, green: 0.14, blue: 0.22, alpha: 0.96)
-            ctx.fillEllipse(in: CGRect(x: -1.6, y: -ry - 2.0, width: 3.2, height: 3.2))
+
+            // Plush crimson-velvet earmuff dome (#C81F2D -> #88101A) covering the outer shell
+            let domeW: CGFloat = 9.2 * depthScale
+            let domeH: CGFloat = 17.6 * depthScale
+            let domeRect = CGRect(
+                x: -domeW * 0.5 + sign * 1.1,
+                y: -domeH * 0.5,
+                width: domeW,
+                height: domeH
+            )
+            let domePath = CGPath(roundedRect: domeRect, cornerWidth: domeW * 0.48, cornerHeight: domeW * 0.48, transform: nil)
+
+            ctx.saveGState()
+            ctx.addPath(domePath)
+            ctx.clip()
+            if let grad = earmuffVelvetGradient {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: domeRect.minX, y: domeRect.minY),
+                    end: CGPoint(x: domeRect.maxX, y: domeRect.maxY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            } else {
+                ctx.setFillColor(red: 0.78, green: 0.12, blue: 0.18, alpha: 1.0)
+                ctx.fill(domeRect)
+            }
+            // Soft velvet upper sheen highlight
+            ctx.setFillColor(red: 1.0, green: 0.74, blue: 0.76, alpha: 0.34)
+            ctx.fillEllipse(in: CGRect(
+                x: domeRect.minX + domeW * 0.16,
+                y: domeRect.minY + domeH * 0.12,
+                width: domeW * 0.44,
+                height: domeH * 0.34
+            ))
+            ctx.restoreGState()
+
+            // Crisp deep-crimson velvet rim + tiny ruby-gold top accent
+            ctx.setStrokeColor(red: 0.42, green: 0.05, blue: 0.08, alpha: 0.88)
+            ctx.setLineWidth(0.95)
+            ctx.addPath(domePath)
+            ctx.strokePath()
+
+            ctx.setFillColor(red: 0.94, green: 0.76, blue: 0.30, alpha: 0.94)
+            ctx.fillEllipse(in: CGRect(x: domeRect.midX - 1.35, y: domeRect.minY - 1.5, width: 2.7, height: 2.7))
 
             ctx.restoreGState()
         }

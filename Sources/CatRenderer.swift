@@ -412,6 +412,25 @@ enum CatRenderer {
         ] as CFArray,
         locations: [0.0, 0.35, 0.78, 1.0]
     )
+    private static let hollyBellGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA.hex(0xFFF8CC).cgColor,
+            RGBA.hex(0xF7C948).cgColor,
+            RGBA.hex(0xCC8A16).cgColor,
+            RGBA.hex(0x875208).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.36, 0.78, 1.0]
+    )
+    private static let santaVelvetGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA.hex(0xDF343F).cgColor,
+            RGBA.hex(0xC9242E).cgColor,
+            RGBA.hex(0x98161E).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.48, 1.0]
+    )
     private static let tangerineGradient: CGGradient? = CGGradient(
         colorsSpace: sharedRGBSpace,
         colors: [
@@ -466,6 +485,15 @@ enum CatRenderer {
             RGBA.hex(0xC8564D).cgColor  // Deeper coral-rose rim
         ] as CFArray,
         locations: [0.0, 0.56, 1.0]
+    )
+    private static let festiveYarnBallGradient: CGGradient? = CGGradient(
+        colorsSpace: sharedRGBSpace,
+        colors: [
+            RGBA.hex(0xEE525B).cgColor, // Warm velvet crimson upper highlight
+            RGBA.hex(0xC9242E).cgColor, // Rich holiday crimson body
+            RGBA.hex(0x8A141C).cgColor  // Deep berry-crimson rim
+        ] as CFArray,
+        locations: [0.0, 0.54, 1.0]
     )
     private static let butterflyUpperWingGradient: CGGradient? = CGGradient(
         colorsSpace: sharedRGBSpace,
@@ -734,8 +762,10 @@ enum CatRenderer {
     private static let cgColorWhite          = RGBA.white.cgColor
     private static let cgColorBadgeText      = RGBA(0.12, 0.12, 0.14, 1.0).cgColor
     private static let cgColorPermissionText = RGBA(0.95, 0.97, 0.90, 1.0).cgColor
-    private static let cgColorKeyLegendDark  = RGBA(0.14, 0.14, 0.16, 0.78).cgColor
-    private static let cgColorKeyLegendLight = RGBA(0.88, 0.90, 0.92, 0.82).cgColor
+    private static let cgColorKeyLegendDark      = RGBA(0.14, 0.14, 0.16, 0.78).cgColor
+    private static let cgColorKeyLegendLight     = RGBA(0.88, 0.90, 0.92, 0.82).cgColor
+    private static let cgColorKeyLegendHollyGold = RGBA.hex(0xE8C66A, 0.94).cgColor
+    private static let cgColorKeyLegendHollyDark = RGBA.hex(0x2C221A, 0.86).cgColor
     private static let cgColorScarfGold      = RGBA.hex(0xF6D87E).cgColor
     private static let cgColorScarfShadow    = RGBA.hex(0x6B0A10, 0.86).cgColor
 
@@ -993,6 +1023,14 @@ enum CatRenderer {
             flipped: flipped,
             marquee: physics.isMarqueeAnimating
         )
+        if settings.effectiveChristmasActive && settings.christmasDeskDecor {
+            ChristmasStageRenderer.drawDeskFestiveProps(
+                in: ctx,
+                controller: ChristmasStageController.shared,
+                physics: physics,
+                isDuo: isDuo
+            )
+        }
         ctx.restoreGState()
     }
 
@@ -1096,6 +1134,16 @@ enum CatRenderer {
             }
 
             ctx.restoreGState()
+        }
+
+        if settings.effectiveChristmasActive {
+            ChristmasStageRenderer.drawForegroundOverlay(
+                in: ctx,
+                controller: ChristmasStageController.shared,
+                isDuo: isDuo,
+                canvasSize: canvasSize,
+                flipped: flipped
+            )
         }
 
         if settings.isEditMode {
@@ -1305,6 +1353,20 @@ enum CatRenderer {
             coat: coat
         )
 
+        // 5a. Christmas Mode Cozy Sleeping Nordic Blanket over curled lower torso (head, neckwear, paws & wrapped tail stay in front!)
+        if CatSettings.shared.effectiveChristmasActive && CatSettings.shared.christmasInteractions && lieS > 0.55 {
+            ChristmasStageRenderer.drawSleepingNordicBlanket(
+                in: ctx,
+                seatX: seatX,
+                seatY: seatY,
+                lieS: lieS,
+                bodySquash: physics.bodySquash.value,
+                bodyTilt: physics.bodyTilt.value,
+                coat: coat,
+                headCenter: localHeadCenter
+            )
+        }
+
         // 5b. Wearable Neck Accessories (scarves & collars hugging neck under chin & whiskers!)
         if physics.assignedAccessory != .none {
             drawNeckAccessory(
@@ -1496,12 +1558,18 @@ enum CatRenderer {
 
         let leftCup = projectHead3D(x: -spreadX, y: -2.0, z: 4.0, yawRad: yawRad, pitchRad: pitchRad)
         let rightCup = projectHead3D(x: spreadX, y: -2.0, z: 4.0, yawRad: yawRad, pitchRad: pitchRad)
+        var crownTopPt: CGPoint?
+        var leftCtrlPt: CGPoint?
+        var rightCtrlPt: CGPoint?
 
         // Omit top headband arc when wearing a hat so hats never collide with headphones!
         if physics.assignedHat == .none {
             let crownTop = projectHead3D(x: 0, y: crownY, z: 6.0, yawRad: yawRad, pitchRad: pitchRad).pt
             let leftCtrl = projectHead3D(x: -spreadX * 0.88, y: crownY * 0.92, z: 5.0, yawRad: yawRad, pitchRad: pitchRad).pt
             let rightCtrl = projectHead3D(x: spreadX * 0.88, y: crownY * 0.92, z: 5.0, yawRad: yawRad, pitchRad: pitchRad).pt
+            crownTopPt = crownTop
+            leftCtrlPt = leftCtrl
+            rightCtrlPt = rightCtrl
 
             // Sleek arched headband over the crown
             let band = CGMutablePath()
@@ -1576,6 +1644,18 @@ enum CatRenderer {
             drawCup(leftCup, sign: -1)
         }
 
+        if CatSettings.shared.effectiveChristmasActive {
+            ChristmasStageRenderer.drawFestiveEarmuffAccents(
+                in: ctx,
+                leftCup: leftCup,
+                rightCup: rightCup,
+                crownTop: crownTopPt,
+                leftCtrl: leftCtrlPt,
+                rightCtrl: rightCtrlPt,
+                hasHat: physics.assignedHat != .none
+            )
+        }
+
         ctx.restoreGState()
     }
 
@@ -1586,6 +1666,7 @@ enum CatRenderer {
         isFlipped: Bool
     ) {
         let primary = eyePrimaryRGBA(eyeTheme)
+        let christmasActive = CatSettings.shared.effectiveChristmasActive
         for note in physics.musicNotes {
             let p = max(0, min(1, note.age / max(0.001, note.lifetime)))
             let fadeIn = min(1.0, p / 0.16)
@@ -1595,6 +1676,7 @@ enum CatRenderer {
 
             let noteScale: CGFloat = 0.78 + 0.28 * min(1.0, p / 0.25)
             let sway = sin(p * .pi * 2.6 + (note.isDoubleNote ? 1.2 : 0.0)) * 0.16
+            let noteSeed = Int(abs(note.velocity.x * 137.0 + note.velocity.y * 53.0))
 
             ctx.saveGState()
             ctx.setAlpha(alpha)
@@ -1605,6 +1687,48 @@ enum CatRenderer {
             let outlineRGBA = RGBA(0.08, 0.09, 0.11, 0.58)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
+
+            if christmasActive && (noteSeed % 3 == 0) {
+                // Festive alternating warm-gold / ice-white 6-arm mini snowflake on every 3rd music note!
+                let isWarmGold = ((noteSeed / 3) % 2 == 0)
+                let flakeColor = isWarmGold ? RGBA.hex(0xF5D06B, 0.98) : RGBA.hex(0xEDF7FF, 0.98)
+                let flakeOutline = isWarmGold ? RGBA.hex(0x5E3E0B, 0.56) : RGBA.hex(0x1C3448, 0.52)
+                let armR: CGFloat = 5.4
+
+                let flake = CGMutablePath()
+                for arm in 0..<6 {
+                    let ang = CGFloat(arm) * (.pi / 3.0)
+                    let ca = cos(ang)
+                    let sa = sin(ang)
+                    flake.move(to: .zero)
+                    flake.addLine(to: CGPoint(x: ca * armR, y: sa * armR))
+
+                    let branchBaseX = ca * (armR * 0.58)
+                    let branchBaseY = sa * (armR * 0.58)
+                    let branchLen: CGFloat = 2.0
+                    for bSign: CGFloat in [-1, 1] {
+                        let bAng = ang + bSign * 0.62
+                        flake.move(to: CGPoint(x: branchBaseX, y: branchBaseY))
+                        flake.addLine(to: CGPoint(x: branchBaseX + cos(bAng) * branchLen, y: branchBaseY + sin(bAng) * branchLen))
+                    }
+                }
+
+                flakeOutline.setStroke(in: ctx)
+                ctx.setLineWidth(2.4)
+                ctx.addPath(flake)
+                ctx.strokePath()
+
+                flakeColor.setStroke(in: ctx)
+                ctx.setLineWidth(1.25)
+                ctx.addPath(flake)
+                ctx.strokePath()
+
+                RGBA.white.withAlpha(0.95).setFill(in: ctx)
+                ctx.fillEllipse(in: CGRect(x: -1.1, y: -1.1, width: 2.2, height: 2.2))
+
+                ctx.restoreGState()
+                continue
+            }
 
             if note.isDoubleNote {
                 // Vector beamed eighth-note pair (♫)
@@ -2448,9 +2572,9 @@ enum CatRenderer {
             borderColor = RGBA(0.20, 0.19, 0.18, 1.0)
             wheelColor = RGBA(0.88, 0.42, 0.24, 1.0)
         case .christmasHolly:
-            bodyColor = RGBA(0.76, 0.14, 0.19, 1.0)
-            borderColor = RGBA(0.11, 0.24, 0.16, 1.0)
-            wheelColor = RGBA(0.95, 0.78, 0.30, 1.0)
+            bodyColor = RGBA.hex(0xF7F3E8)
+            borderColor = RGBA.hex(0x183626)
+            wheelColor = RGBA.hex(0xB8292F)
         }
 
         // Mouse body (palm-rest dome toward cat at top, click buttons & scroll wheel away from cat at bottom!)
@@ -2458,11 +2582,12 @@ enum CatRenderer {
         ctx.fillEllipse(in: bodyRect)
 
         // Subtle click flash highlight (cat-facing: left button = inner right side, right button = outer left side!)
+        let clickFlashRGBA = (theme == .christmasHolly) ? RGBA.hex(0xE8C66A, 0.45) : RGBA(0.79, 0.95, 0.25, 0.38)
         if physics.mousePressLeft.value > 0.05 {
             ctx.saveGState()
             ctx.addEllipse(in: bodyRect)
             ctx.clip()
-            ctx.setFillColor(red: 0.79, green: 0.95, blue: 0.25, alpha: 0.38 * physics.mousePressLeft.value)
+            clickFlashRGBA.withAlpha(clickFlashRGBA.a * physics.mousePressLeft.value).setFill(in: ctx)
             ctx.fill(CGRect(x: 0, y: 0, width: 14, height: 17))
             ctx.restoreGState()
         }
@@ -2470,7 +2595,7 @@ enum CatRenderer {
             ctx.saveGState()
             ctx.addEllipse(in: bodyRect)
             ctx.clip()
-            ctx.setFillColor(red: 0.79, green: 0.95, blue: 0.25, alpha: 0.38 * physics.mousePressRight.value)
+            clickFlashRGBA.withAlpha(clickFlashRGBA.a * physics.mousePressRight.value).setFill(in: ctx)
             ctx.fill(CGRect(x: -14, y: 0, width: 14, height: 17))
             ctx.restoreGState()
         }
@@ -2490,7 +2615,8 @@ enum CatRenderer {
         ctx.addPath(wheelPath)
         ctx.fillPath()
         if midPress > 0.05 {
-            ctx.setStrokeColor(red: 0.79, green: 0.95, blue: 0.25, alpha: 0.85 * midPress)
+            let wheelRing = (theme == .christmasHolly) ? RGBA.hex(0xE8C66A, 0.88 * midPress) : RGBA(0.79, 0.95, 0.25, 0.85 * midPress)
+            wheelRing.setStroke(in: ctx)
             ctx.setLineWidth(1.2)
             ctx.addPath(wheelPath)
             ctx.strokePath()
@@ -2619,15 +2745,15 @@ enum CatRenderer {
             glassSeam = RGBA(0.60, 0.57, 0.51, 0.58)
             lusterAlpha = 0.32
         case .christmasHolly:
-            wedgeTop = RGBA(0.14, 0.32, 0.22, 1.0)
-            wedgeBot = RGBA(0.08, 0.20, 0.14, 1.0)
-            wedgeBorder = RGBA(0.05, 0.12, 0.08, 0.84)
-            rimFill = RGBA(0.84, 0.68, 0.32, 1.0)
-            rimCatchlight = RGBA(1.0, 0.94, 0.76, 0.72)
-            glassTop = RGBA(0.96, 0.93, 0.88, 1.0)
-            glassBot = RGBA(0.90, 0.86, 0.80, 1.0)
-            glassSeam = RGBA(0.64, 0.20, 0.22, 0.48)
-            lusterAlpha = 0.36
+            wedgeTop = RGBA.hex(0x183626)
+            wedgeBot = RGBA.hex(0x0F2419)
+            wedgeBorder = RGBA.hex(0x07130C, 0.92)
+            rimFill = RGBA.hex(0x234B35)
+            rimCatchlight = RGBA.hex(0xE8C66A, 0.86)
+            glassTop = RGBA.hex(0x254F38)
+            glassBot = RGBA.hex(0x163424)
+            glassSeam = RGBA.hex(0xE8C66A, 0.46)
+            lusterAlpha = 0.16
         }
 
         let bounds = outerShadow.boundingBoxOfPath.union(rimPath.boundingBoxOfPath).insetBy(dx: -3, dy: -3)
@@ -2668,7 +2794,7 @@ enum CatRenderer {
             tctx.addPath(rimPath)
             tctx.fillPath()
 
-            wedgeBorder.withAlpha(key.theme == .midnightHacker ? 0.82 : 0.45).setStroke(in: tctx)
+            wedgeBorder.withAlpha((key.theme == .midnightHacker || key.theme == .christmasHolly) ? 0.82 : 0.45).setStroke(in: tctx)
             tctx.setLineWidth(0.85)
             tctx.addPath(rimPath)
             tctx.strokePath()
@@ -2775,13 +2901,13 @@ enum CatRenderer {
             case .retroCream:
                 baseGlow = baseEye.blended(with: RGBA(0.90, 0.48, 0.22, 1.0), t: 0.52)
             case .christmasHolly:
-                baseGlow = baseEye.blended(with: RGBA(0.96, 0.76, 0.24, 1.0), t: 0.58)
+                baseGlow = baseEye.blended(with: RGBA.hex(0xF5D06A), t: 0.78)
             }
             let clickTint = rightPress > leftPress
-                ? baseGlow.blended(with: RGBA(0.96, 0.52, 0.24, 1.0), t: 0.50)
+                ? baseGlow.blended(with: (theme == .christmasHolly ? RGBA.hex(0xE8534A) : RGBA(0.96, 0.52, 0.24, 1.0)), t: 0.45)
                 : baseGlow
 
-            let touchAlphaBase: CGFloat = (theme == .midnightHacker) ? 0.36 : 0.24
+            let touchAlphaBase: CGFloat = (theme == .midnightHacker || theme == .christmasHolly) ? 0.36 : 0.24
 
             ctx.saveGState()
             ctx.addPath(artwork.glassPath)
@@ -2796,7 +2922,7 @@ enum CatRenderer {
 
             if pressMax > 0.02 {
                 let rippleRadius = 4.8 + pressMax * 7.4
-                let ringAlpha = ((theme == .midnightHacker) ? 0.68 : 0.50) * pressMax
+                let ringAlpha = ((theme == .midnightHacker || theme == .christmasHolly) ? 0.72 : 0.50) * pressMax
                 clickTint.withAlpha(ringAlpha).setStroke(in: ctx)
                 ctx.setLineWidth(1.2)
                 ctx.strokeEllipse(in: CGRect(
@@ -2919,7 +3045,10 @@ enum CatRenderer {
         }
         guard let artwork = keyboardArtwork else { return }
 
-        let glowRGBA = eyeGlowRGBA(eyeTheme)
+        let baseGlowRGBA = eyeGlowRGBA(eyeTheme)
+        let glowRGBA = (theme == .christmasHolly)
+            ? baseGlowRGBA.blended(with: RGBA.hex(0xF5D26E, 0.90), t: 0.50)
+            : baseGlowRGBA
         if !marquee {
             if let idle = artwork.idle {
                 idle.draw(in: ctx)
@@ -3030,12 +3159,13 @@ enum CatRenderer {
             keyBorderColor = RGBA(0.52, 0.49, 0.45, 0.86)
             accentColor = RGBA(0.88, 0.42, 0.24, 1.0)
         case .christmasHolly:
-            baseColor = RGBA(0.08, 0.20, 0.14, 1.0)
-            deckColor = RGBA(0.12, 0.29, 0.20, 1.0)
-            keyColor = RGBA(0.97, 0.94, 0.88, 1.0)
-            keyBorderColor = RGBA(0.58, 0.52, 0.44, 0.82)
-            accentColor = RGBA(0.78, 0.16, 0.20, 1.0)
+            baseColor = RGBA.hex(0x0F2419)
+            deckColor = RGBA.hex(0x183626)
+            keyColor = RGBA.hex(0xF7F3E8)
+            keyBorderColor = RGBA.hex(0x0C1C13, 0.88)
+            accentColor = RGBA.hex(0xB8292F)
         }
+        let hollyModifierColor = RGBA.hex(0x234B35)
 
         let lowerChassis = roundedQuadPath(
             tl: CGPoint(x: tl.x, y: tl.y + caseDepth),
@@ -3055,9 +3185,46 @@ enum CatRenderer {
             baseColor.setFill(in: ctx)
             ctx.addPath(lowerChassis)
             ctx.fillPath()
-            deckColor.setFill(in: ctx)
-            ctx.addPath(topChassis)
-            ctx.fillPath()
+            if style.theme == .christmasHolly {
+                // Deep pine-forest anodized aluminum chassis gradient + festive warm-gold specular rim highlight!
+                ctx.saveGState()
+                ctx.addPath(topChassis)
+                ctx.clip()
+                if let deckGrad = CGGradient(
+                    colorsSpace: sharedRGBSpace,
+                    colors: [RGBA.hex(0x1F4430).cgColor, deckColor.cgColor, baseColor.cgColor] as CFArray,
+                    locations: [0.0, 0.55, 1.0]
+                ) {
+                    ctx.drawLinearGradient(
+                        deckGrad,
+                        start: tl,
+                        end: br,
+                        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                    )
+                } else {
+                    deckColor.setFill(in: ctx)
+                    ctx.fill(bounds)
+                }
+                ctx.restoreGState()
+
+                // Champagne-gold anodized rim bevel around top deck
+                RGBA.hex(0xE8C66A, 0.68).setStroke(in: ctx)
+                ctx.setLineWidth(1.15)
+                ctx.addPath(topChassis)
+                ctx.strokePath()
+
+                // Crisp top-edge warm-gold specular catchlight
+                RGBA.hex(0xF8E196, 0.86).setStroke(in: ctx)
+                ctx.setLineWidth(0.90)
+                ctx.setLineCap(.round)
+                ctx.move(to: CGPoint(x: tl.x + 5.0, y: tl.y + 0.55))
+                ctx.addLine(to: CGPoint(x: tr.x - 5.0, y: tr.y + 0.55))
+                ctx.strokePath()
+            } else {
+                deckColor.setFill(in: ctx)
+                ctx.addPath(topChassis)
+                ctx.fillPath()
+            }
         }
 
         // Individual 3D mechanical keycaps — vector paths + cached CoreText CTLine legends (zero per-key bitmaps!)
@@ -3083,7 +3250,25 @@ enum CatRenderer {
             let kPath = roundedQuadPath(tl: kTL, tr: kTR, br: kBR, bl: kBL, radius: 1.6)
             let center = CGPoint(x: (kTL.x + kTR.x + kBR.x + kBL.x) * 0.25,
                                  y: (kTL.y + kTR.y + kBR.y + kBL.y) * 0.25)
-            let fill = cap.isAmberAccent ? accentColor : keyColor
+            let isHollyModifier: Bool
+            switch cap.key {
+            case .backspace, .tab, .capsLock, .leftShift, .rightShift,
+                 .leftControl, .leftOption, .leftCommand, .rightCommand, .rightOption,
+                 .fn, .rightControl, .forwardDelete,
+                 .arrowUp, .arrowLeft, .arrowDown, .arrowRight:
+                isHollyModifier = true
+            default:
+                isHollyModifier = false
+            }
+
+            let fill: RGBA
+            if cap.isAmberAccent {
+                fill = accentColor
+            } else if style.theme == .christmasHolly && isHollyModifier {
+                fill = hollyModifierColor
+            } else {
+                fill = keyColor
+            }
 
             var legendLayout: KeyLegendLayout?
             if style.showLegends {
@@ -3098,7 +3283,12 @@ enum CatRenderer {
                             sv: ((sv0 + ki.top) + (sv1 - ki.bottom)) * 0.5
                         )
                     }
-                    let textCG = (cap.isAmberAccent || style.theme != .midnightHacker) ? cgColorKeyLegendDark : cgColorKeyLegendLight
+                    let textCG: CGColor
+                    if style.theme == .christmasHolly {
+                        textCG = (cap.isAmberAccent || isHollyModifier) ? cgColorKeyLegendHollyGold : cgColorKeyLegendHollyDark
+                    } else {
+                        textCG = (cap.isAmberAccent || style.theme != .midnightHacker) ? cgColorKeyLegendDark : cgColorKeyLegendLight
+                    }
                     let font = legend.count <= 1 ? fontKeyLegendSingle : fontKeyLegendMulti
                     let tlLine = makeTextLine(text: legend, font: font, color: textCG)
                     var transform = CGAffineTransform(translationX: labelCenter.x, y: labelCenter.y).rotated(by: .pi + 0.052)
@@ -4178,10 +4368,47 @@ enum CatRenderer {
         }
         if physics.yawnAmount > 0.03 {
             drawYawnMouth(in: ctx, yawRad: yawRad, pitchRad: pitchRad, yawn: physics.yawnAmount, coat: coat)
+            if CatSettings.shared.effectiveChristmasActive && CatSettings.shared.christmasInteractions && physics.yawnAmount > 0.18 {
+                let baseMouthY: CGFloat = (coat == .exoticMimi) ? 12.2 : 15.8
+                let mouthOrigin = projectHead3D(
+                    x: 0,
+                    y: baseMouthY + max(0, min(1, physics.yawnAmount)) * 2.4,
+                    z: 30.2,
+                    yawRad: yawRad,
+                    pitchRad: pitchRad
+                ).pt
+                ChristmasStageRenderer.drawYawnWinterBreath(
+                    in: ctx,
+                    mouthOrigin: mouthOrigin,
+                    yawn: physics.yawnAmount,
+                    time: physics.time
+                )
+            }
         }
 
         // 2. 3D-Projected Whiskers (outer-side whiskers poke out past silhouette when turning!)
         drawWhiskers3D(in: ctx, yawRad: yawRad, pitchRad: pitchRad, physics: physics, coat: coat)
+
+        // 2b. Christmas Mode perched nose snowflake + melting ice droplets (.noseSnowflake)
+        if CatSettings.shared.effectiveChristmasActive && physics.isSoloPlaying && physics.soloPlayKind == .noseSnowflake {
+            let noseLocalY: CGFloat
+            let noseLocalZ: CGFloat
+            if coat == .exoticMimi {
+                noseLocalY = 4.0
+                noseLocalZ = 30.0
+            } else if coat == .siamese {
+                noseLocalY = 8.2
+                noseLocalZ = 29.2
+            } else if patterned(coat) {
+                noseLocalY = 9.8
+                noseLocalZ = 29.8
+            } else {
+                noseLocalY = 9.2
+                noseLocalZ = 29.5
+            }
+            let noseTip = projectHead3D(x: 0, y: noseLocalY, z: noseLocalZ, yawRad: yawRad, pitchRad: pitchRad).pt
+            ChristmasStageRenderer.drawNoseSnowflake(in: ctx, nosePoint: noseTip, progress: physics.soloPlayProgress)
+        }
 
         // 3. Expressive emotion badges: Anger vein (💢) & Dizzy orbiting stars (✦) & Scruff pinch!
         let anger = max(0, min(1, physics.angerIntensity.value))
@@ -4990,8 +5217,6 @@ enum CatRenderer {
         // Pupil morphs smoothly from vertical almond/oval -> HUGE round black boba pupil when hunting!
         let gaze = physics.eyeGaze.point
         let gazeScale: CGFloat = isExoticEye ? 0.74 : (isNaonaoEye ? 0.88 : 1.0)
-        let px = gaze.x * (4.2 - hunt * 1.2) * gazeScale
-        let py = gaze.y * (3.6 - hunt * 1.0) * gazeScale
         let pScale = physics.pupilScale.value
         let isMimiPupil = (isExoticEye || eyeTheme == .mimiCopperAmber)
         let isNaonaoPupil = (isNaonaoEye || eyeTheme == .naonaoJadeGreen)
@@ -5002,6 +5227,13 @@ enum CatRenderer {
         let huntDiameter: CGFloat = isWuhuaEye ? 20.2 : (isMimiPupil ? 13.4 : (isNaonaoEye ? 16.8 : 18.8))
         let pupilW = normalW + (huntDiameter - normalW) * hunt
         let pupilH = normalH + (huntDiameter - normalH) * hunt
+        // Cross-eyed inward gaze toward nose tip during .noseSnowflake (left pupil +X, right pupil -X, clamped cleanly inside iris!)
+        let crossEye = max(0, min(1, physics.crossEyeAmount))
+        let crossShiftX: CGFloat = crossEye > 0.01 ? (-sign * 3.4 * crossEye) : 0.0
+        let rawPx = gaze.x * (4.2 - hunt * 1.2) * gazeScale + crossShiftX
+        let maxPupilOffsetX = max(1.6, rx - max(2.6, pupilW * 0.34))
+        let px = crossEye > 0.01 ? max(-maxPupilOffsetX, min(maxPupilOffsetX, rawPx)) : rawPx
+        let py = gaze.y * (3.6 - hunt * 1.0) * gazeScale
         let pupilRect = CGRect(x: px - pupilW * 0.5, y: py - pupilH * 0.5, width: pupilW, height: pupilH)
         if eyeTheme == .emeraldSilver {
             // Subtle warm olive-amber inner collar right around the pupil (visible in close-up photo!)
@@ -5903,6 +6135,10 @@ enum CatRenderer {
             drawSoloButterfly(in: ctx, physics: physics)
         case .snackMunch:
             drawSoloSnackMunch(in: ctx, physics: physics, coat: coat, headCenter: headCenter)
+        case .ornamentBat, .giftUnwrap:
+            if CatSettings.shared.effectiveChristmasActive {
+                ChristmasStageRenderer.drawSoloFestivePlayProps(in: ctx, physics: physics, coat: coat, headCenter: headCenter)
+            }
         default:
             break
         }
@@ -7491,9 +7727,297 @@ enum CatRenderer {
             RGBA.hex(0xEB3B3B).setFill(in: ctx)
             ctx.fillEllipse(in: CGRect(x: bowX - 1.8, y: bowY - 1.8, width: 3.6, height: 3.6))
 
-        case .santaHat, .reindeerAntlers:
-            // Wave 2 xmas-renderer replaces these stubs with full festive hat artwork.
-            break
+        case .santaHat:
+            // 6. 圣诞红帽: Plush drooping crimson-velvet Santa cap + scalloped cloud-white shearling brim + bouncy pom-pom!
+            let halfW: CGFloat = 24.8 * hatWidthScale
+            let rimY: CGFloat = 10.8
+            let pomBounce: CGFloat = bounceY * 0.55
+            let tipPt = CGPoint(x: halfW * 1.24, y: -3.6 + pomBounce)
+
+            // Soft drop shadow cast onto crown fur
+            RGBA(0.08, 0.03, 0.03, 0.22).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -(halfW + 1.5), y: rimY - 2.6, width: (halfW + 1.5) * 2.0, height: 6.4))
+
+            // Plush drooping crimson-velvet cap curving jauntily to viewer-right
+            let cap = CGMutablePath()
+            cap.move(to: CGPoint(x: -halfW * 0.92, y: rimY - 2.6))
+            cap.addCurve(
+                to: CGPoint(x: -1.5, y: -21.8),
+                control1: CGPoint(x: -halfW * 1.04, y: -8.6),
+                control2: CGPoint(x: -halfW * 0.56, y: -22.2)
+            )
+            cap.addCurve(
+                to: tipPt,
+                control1: CGPoint(x: halfW * 0.68, y: -21.4),
+                control2: CGPoint(x: halfW * 1.26, y: -13.6 + pomBounce * 0.5)
+            )
+            cap.addCurve(
+                to: CGPoint(x: halfW * 0.88, y: rimY - 2.8),
+                control1: CGPoint(x: halfW * 0.96, y: -2.4 + pomBounce * 0.35),
+                control2: CGPoint(x: halfW * 0.94, y: 3.4)
+            )
+            cap.addQuadCurve(
+                to: CGPoint(x: -halfW * 0.92, y: rimY - 2.6),
+                control: CGPoint(x: 0, y: rimY - 6.8)
+            )
+            cap.closeSubpath()
+
+            ctx.saveGState()
+            ctx.addPath(cap)
+            ctx.clip()
+            if let grad = santaVelvetGradient {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: -halfW * 0.45, y: -22.0),
+                    end: CGPoint(x: halfW * 0.85, y: rimY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            } else {
+                RGBA.hex(0xC9242E).setFill(in: ctx)
+                ctx.fill(cap.boundingBoxOfPath)
+            }
+            // Soft velvet upper-left sheen & natural drooping fold crease
+            RGBA.hex(0xF56E76, 0.34).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -halfW * 0.68, y: -18.8, width: halfW * 0.95, height: 10.5))
+
+            RGBA.hex(0x6E0D14, 0.34).setStroke(in: ctx)
+            ctx.setLineWidth(2.4)
+            ctx.move(to: CGPoint(x: halfW * 0.20, y: -8.8))
+            ctx.addQuadCurve(
+                to: CGPoint(x: halfW * 0.86, y: 1.4),
+                control: CGPoint(x: halfW * 0.58, y: -5.8)
+            )
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            RGBA.hex(0x730E16, 0.90).setStroke(in: ctx)
+            ctx.setLineWidth(1.15)
+            ctx.addPath(cap)
+            ctx.strokePath()
+
+            // Fluffy scalloped cloud-white shearling brim (#FAF8F3 + soft taupe shading #D9D2C5) hugging crown
+            let brimCount = 9
+            let brimSpan = halfW + 1.8
+            var brimCenters: [(pt: CGPoint, r: CGFloat)] = []
+            brimCenters.reserveCapacity(brimCount)
+            for i in 0..<brimCount {
+                let u = CGFloat(i) / CGFloat(brimCount - 1)
+                let bx = -brimSpan + u * (brimSpan * 2.0)
+                let arch = 1.0 - pow((u - 0.5) * 2.0, 2)
+                let by = rimY - 1.2 - arch * 4.4
+                let r: CGFloat = 4.6 + arch * 1.15
+                brimCenters.append((CGPoint(x: bx, y: by), r))
+            }
+
+            // Soft taupe underside rim shadow
+            RGBA.hex(0xD9D2C5).setFill(in: ctx)
+            for puff in brimCenters {
+                ctx.fillEllipse(in: CGRect(x: puff.pt.x - puff.r, y: puff.pt.y - puff.r + 1.2, width: puff.r * 2.0, height: puff.r * 2.0))
+            }
+            // Delicate outer contour around shearling puffs
+            RGBA.hex(0xB5ACA0, 0.85).setStroke(in: ctx)
+            ctx.setLineWidth(1.0)
+            for puff in brimCenters {
+                ctx.strokeEllipse(in: CGRect(x: puff.pt.x - puff.r, y: puff.pt.y - puff.r, width: puff.r * 2.0, height: puff.r * 2.0))
+            }
+            // Plush cloud-white shearling fill
+            RGBA.hex(0xFAF8F3).setFill(in: ctx)
+            for puff in brimCenters {
+                ctx.fillEllipse(in: CGRect(x: puff.pt.x - puff.r * 0.96, y: puff.pt.y - puff.r * 0.96, width: puff.r * 1.92, height: puff.r * 1.92))
+            }
+            // Soft taupe lower-edge fleece shading + crisp snow-white top highlights
+            RGBA.hex(0xD9D2C5, 0.58).setFill(in: ctx)
+            for puff in brimCenters {
+                ctx.fillEllipse(in: CGRect(x: puff.pt.x - puff.r * 0.68, y: puff.pt.y + puff.r * 0.14, width: puff.r * 1.36, height: puff.r * 0.76))
+            }
+            RGBA.white.withAlpha(0.84).setFill(in: ctx)
+            for puff in brimCenters {
+                ctx.fillEllipse(in: CGRect(x: puff.pt.x - puff.r * 0.52, y: puff.pt.y - puff.r * 0.66, width: puff.r * 0.84, height: puff.r * 0.58))
+            }
+
+            // Bouncy snow-white pom-pom at the drooping tip responding gently to bounceY
+            let pomCenter = CGPoint(x: tipPt.x + 2.2, y: tipPt.y + 1.8)
+            let pomR: CGFloat = 6.2
+            RGBA(0.08, 0.04, 0.04, 0.20).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: pomCenter.x - pomR, y: pomCenter.y - pomR + 1.8, width: pomR * 2.0, height: pomR * 2.0))
+
+            let pomRingCount = 7
+            RGBA.hex(0xB5ACA0, 0.85).setStroke(in: ctx)
+            ctx.setLineWidth(1.0)
+            for k in 0..<pomRingCount {
+                let a = CGFloat(k) * (.pi * 2.0 / CGFloat(pomRingCount))
+                let px = pomCenter.x + cos(a) * (pomR * 0.44)
+                let py = pomCenter.y + sin(a) * (pomR * 0.44)
+                let pr: CGFloat = 3.6
+                ctx.strokeEllipse(in: CGRect(x: px - pr, y: py - pr, width: pr * 2.0, height: pr * 2.0))
+            }
+            RGBA.hex(0xFAF8F3).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: pomCenter.x - pomR * 0.88, y: pomCenter.y - pomR * 0.88, width: pomR * 1.76, height: pomR * 1.76))
+            for k in 0..<pomRingCount {
+                let a = CGFloat(k) * (.pi * 2.0 / CGFloat(pomRingCount))
+                let px = pomCenter.x + cos(a) * (pomR * 0.44)
+                let py = pomCenter.y + sin(a) * (pomR * 0.44)
+                let pr: CGFloat = 3.45
+                ctx.fillEllipse(in: CGRect(x: px - pr, y: py - pr, width: pr * 2.0, height: pr * 2.0))
+            }
+            RGBA.hex(0xD9D2C5, 0.56).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: pomCenter.x - pomR * 0.52, y: pomCenter.y + pomR * 0.14, width: pomR * 1.04, height: pomR * 0.62))
+            RGBA.white.withAlpha(0.90).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: pomCenter.x - pomR * 0.44, y: pomCenter.y - pomR * 0.56, width: pomR * 0.72, height: pomR * 0.54))
+
+        case .reindeerAntlers:
+            // 7. 驯鹿鹿角发箍: Warm cocoa-plush headband + symmetrical branched velvety tan antlers + emerald holly & ruby berries!
+            let halfW: CGFloat = 24.4 * hatWidthScale
+            let rimY: CGFloat = 10.6
+
+            // Subtle headband shadow onto forehead fur
+            RGBA(0.08, 0.04, 0.02, 0.18).setStroke(in: ctx)
+            ctx.setLineWidth(6.2)
+            ctx.move(to: CGPoint(x: -halfW, y: rimY + 1.2))
+            ctx.addQuadCurve(to: CGPoint(x: halfW, y: rimY + 1.2), control: CGPoint(x: 0, y: -1.6))
+            ctx.strokePath()
+
+            // Symmetrical branched velvety tan reindeer antlers (#9E6B42 fill, #6A4324 outline, lighter inner highlight)
+            for sign: CGFloat in [-1, 1] {
+                let ax = sign * 12.6 * hatWidthScale
+                let ay: CGFloat = 4.2
+
+                ctx.saveGState()
+                ctx.translateBy(x: ax, y: ay)
+                ctx.scaleBy(x: sign, y: 1.0)
+
+                let antler = CGMutablePath()
+                // Root left edge going up into the inner tine
+                antler.move(to: CGPoint(x: -3.2, y: 0.4))
+                antler.addQuadCurve(to: CGPoint(x: 2.2, y: -11.0), control: CGPoint(x: -0.6, y: -5.4))
+                // Inner upper tine
+                antler.addQuadCurve(to: CGPoint(x: -2.0, y: -20.0), control: CGPoint(x: -2.0, y: -15.4))
+                antler.addCurve(
+                    to: CGPoint(x: 2.0, y: -20.2),
+                    control1: CGPoint(x: -1.8, y: -22.2),
+                    control2: CGPoint(x: 1.4, y: -22.4)
+                )
+                antler.addQuadCurve(to: CGPoint(x: 5.8, y: -13.6), control: CGPoint(x: 3.4, y: -16.8))
+                // Main tall sweeping tip
+                antler.addQuadCurve(to: CGPoint(x: 11.4, y: -25.4), control: CGPoint(x: 7.4, y: -20.2))
+                antler.addCurve(
+                    to: CGPoint(x: 15.6, y: -24.2),
+                    control1: CGPoint(x: 12.6, y: -27.8),
+                    control2: CGPoint(x: 16.0, y: -26.8)
+                )
+                antler.addQuadCurve(to: CGPoint(x: 12.2, y: -14.2), control: CGPoint(x: 14.4, y: -19.0))
+                // Outer mid tine branching outward
+                antler.addQuadCurve(to: CGPoint(x: 19.6, y: -16.8), control: CGPoint(x: 16.0, y: -16.6))
+                antler.addCurve(
+                    to: CGPoint(x: 20.6, y: -12.8),
+                    control1: CGPoint(x: 21.8, y: -16.6),
+                    control2: CGPoint(x: 22.4, y: -14.0)
+                )
+                antler.addQuadCurve(to: CGPoint(x: 9.8, y: -8.6), control: CGPoint(x: 15.4, y: -10.8))
+                // Sweeping outer beam back down to root
+                antler.addQuadCurve(to: CGPoint(x: 3.6, y: 1.0), control: CGPoint(x: 7.4, y: -3.6))
+                antler.closeSubpath()
+
+                RGBA.hex(0x9E6B42).setFill(in: ctx)
+                ctx.addPath(antler)
+                ctx.fillPath()
+
+                // Soft lighter velvety inner highlight along main curve & tines
+                ctx.saveGState()
+                ctx.addPath(antler)
+                ctx.clip()
+                RGBA.hex(0xC69367, 0.56).setStroke(in: ctx)
+                ctx.setLineWidth(2.4)
+                ctx.move(to: CGPoint(x: -0.4, y: -1.5))
+                ctx.addQuadCurve(to: CGPoint(x: 12.4, y: -24.4), control: CGPoint(x: 5.8, y: -12.8))
+                ctx.move(to: CGPoint(x: 2.8, y: -12.4))
+                ctx.addLine(to: CGPoint(x: -0.2, y: -19.8))
+                ctx.move(to: CGPoint(x: 10.6, y: -11.6))
+                ctx.addLine(to: CGPoint(x: 18.8, y: -14.8))
+                ctx.strokePath()
+                ctx.restoreGState()
+
+                RGBA.hex(0x6A4324, 0.94).setStroke(in: ctx)
+                ctx.setLineWidth(1.2)
+                ctx.addPath(antler)
+                ctx.strokePath()
+
+                // Tiny plush root collar cuff where antler joins headband
+                RGBA.hex(0x7D4F2E).setFill(in: ctx)
+                ctx.fillEllipse(in: CGRect(x: -4.2, y: -1.4, width: 8.4, height: 3.8))
+                RGBA.hex(0x52311A, 0.85).setStroke(in: ctx)
+                ctx.setLineWidth(0.95)
+                ctx.strokeEllipse(in: CGRect(x: -4.2, y: -1.4, width: 8.4, height: 3.8))
+
+                ctx.restoreGState()
+            }
+
+            // Cozy warm cocoa-plush headband arc hugging the crown
+            let band = CGMutablePath()
+            band.move(to: CGPoint(x: -halfW, y: rimY))
+            band.addQuadCurve(to: CGPoint(x: halfW, y: rimY), control: CGPoint(x: 0, y: -3.2))
+
+            RGBA.hex(0x4D2E1A, 0.94).setStroke(in: ctx)
+            ctx.setLineWidth(7.2)
+            ctx.addPath(band)
+            ctx.strokePath()
+
+            RGBA.hex(0x7B4E30).setStroke(in: ctx)
+            ctx.setLineWidth(5.0)
+            ctx.addPath(band)
+            ctx.strokePath()
+
+            RGBA.hex(0xAB7A56, 0.60).setStroke(in: ctx)
+            ctx.setLineWidth(1.6)
+            ctx.move(to: CGPoint(x: -halfW * 0.88, y: rimY - 1.2))
+            ctx.addQuadCurve(to: CGPoint(x: halfW * 0.88, y: rimY - 1.2), control: CGPoint(x: 0, y: -4.2))
+            ctx.strokePath()
+
+            // Cute pair of emerald holly leaves (#2B7A4B) + twin ruby berries (#D92638) centered on forehead band!
+            let hollyY: CGFloat = 3.2
+            for sign: CGFloat in [-1, 1] {
+                ctx.saveGState()
+                ctx.translateBy(x: 0, y: hollyY)
+                ctx.scaleBy(x: sign, y: 1.0)
+                ctx.rotate(by: -0.18)
+
+                let leaf = CGMutablePath()
+                leaf.move(to: CGPoint(x: 0, y: 0))
+                leaf.addQuadCurve(to: CGPoint(x: 5.2, y: -3.4), control: CGPoint(x: 2.4, y: -3.2))
+                leaf.addQuadCurve(to: CGPoint(x: 11.4, y: -1.4), control: CGPoint(x: 8.2, y: -3.8))
+                leaf.addQuadCurve(to: CGPoint(x: 7.4, y: 2.6), control: CGPoint(x: 10.0, y: 1.4))
+                leaf.addQuadCurve(to: CGPoint(x: 0, y: 0), control: CGPoint(x: 4.0, y: 3.4))
+                leaf.closeSubpath()
+
+                RGBA.hex(0x2B7A4B).setFill(in: ctx)
+                ctx.addPath(leaf)
+                ctx.fillPath()
+                RGBA.hex(0x164A2B, 0.90).setStroke(in: ctx)
+                ctx.setLineWidth(0.95)
+                ctx.addPath(leaf)
+                ctx.strokePath()
+
+                RGBA.hex(0x63BD86, 0.72).setStroke(in: ctx)
+                ctx.setLineWidth(0.85)
+                ctx.move(to: CGPoint(x: 1.2, y: 0))
+                ctx.addLine(to: CGPoint(x: 8.8, y: -0.8))
+                ctx.strokePath()
+
+                ctx.restoreGState()
+            }
+
+            // Twin glossy ruby holly berries
+            for (bx, by): (CGFloat, CGFloat) in [(-2.3, hollyY + 0.6), (2.3, hollyY + 0.6)] {
+                let br: CGFloat = 2.65
+                let bRect = CGRect(x: bx - br, y: by - br, width: br * 2.0, height: br * 2.0)
+                RGBA.hex(0xD92638).setFill(in: ctx)
+                ctx.fillEllipse(in: bRect)
+                RGBA.hex(0x82101B, 0.92).setStroke(in: ctx)
+                ctx.setLineWidth(0.85)
+                ctx.strokeEllipse(in: bRect)
+                RGBA.white.withAlpha(0.88).setFill(in: ctx)
+                ctx.fillEllipse(in: CGRect(x: bx - 1.1, y: by - 1.2, width: 1.4, height: 1.2))
+            }
         }
 
         ctx.restoreGState()
@@ -8175,9 +8699,364 @@ enum CatRenderer {
 
             ctx.restoreGState()
 
-        case .hollyBellCollar, .nordicSweaterBib:
-            // Wave 2 xmas-renderer replaces these stubs with full festive accessory artwork.
-            break
+        case .hollyBellCollar:
+            // 7. 圣诞铃铛项圈: Braided forest-green & crimson collar strap + twin scalloped emerald holly leaves & ruby berries + swinging 3D golden sleigh bell!
+            let strapW = neckHalfW * 0.94
+            let strap = CGMutablePath()
+            strap.move(to: CGPoint(x: -strapW, y: -8.6))
+            strap.addQuadCurve(to: CGPoint(x: strapW, y: -8.6), control: CGPoint(x: 0, y: 5.2))
+
+            // Deep pine backing outline + forest-green collar base
+            RGBA.hex(0x0E2B1B, 0.94).setStroke(in: ctx)
+            ctx.setLineWidth(7.6)
+            ctx.addPath(strap)
+            ctx.strokePath()
+
+            RGBA.hex(0x1E5E3A).setStroke(in: ctx)
+            ctx.setLineWidth(5.4)
+            ctx.addPath(strap)
+            ctx.strokePath()
+
+            // Braided crimson & champagne-gold diagonal twist segments along the collar curve
+            let braidSegs = 12
+            for i in 0..<braidSegs {
+                let u0 = CGFloat(i) / CGFloat(braidSegs)
+                let u1 = CGFloat(i + 1) / CGFloat(braidSegs)
+                let uMid = (u0 + u1) * 0.5
+                func qPt(_ u: CGFloat) -> CGPoint {
+                    let inv = 1.0 - u
+                    let x = inv * inv * (-strapW) + u * u * strapW
+                    let y = inv * inv * (-8.6) + 2.0 * inv * u * 5.2 + u * u * (-8.6)
+                    return CGPoint(x: x, y: y)
+                }
+                let pA = qPt(u0 + 0.015)
+                let pB = qPt(u1 - 0.015)
+                if i % 2 == 0 {
+                    RGBA.hex(0xC9242E, 0.96).setStroke(in: ctx)
+                    ctx.setLineWidth(3.6)
+                    ctx.move(to: CGPoint(x: pA.x, y: pA.y - 0.8))
+                    ctx.addLine(to: CGPoint(x: pB.x, y: pB.y + 0.8))
+                    ctx.strokePath()
+                } else {
+                    RGBA.hex(0x328255, 0.78).setStroke(in: ctx)
+                    ctx.setLineWidth(2.6)
+                    ctx.move(to: CGPoint(x: pA.x, y: pA.y - 0.7))
+                    ctx.addLine(to: CGPoint(x: pB.x, y: pB.y + 0.7))
+                    ctx.strokePath()
+                }
+                // Delicate champagne-gold twist thread glint at segment joints
+                let pM = qPt(uMid)
+                RGBA.hex(0xE8C66A, 0.72).setStroke(in: ctx)
+                ctx.setLineWidth(0.95)
+                ctx.move(to: CGPoint(x: pM.x - 1.2, y: pM.y - 1.5))
+                ctx.addLine(to: CGPoint(x: pM.x + 1.2, y: pM.y + 1.5))
+                ctx.strokePath()
+            }
+
+            // Gleaming 3D golden sleigh bell hanging below holly clasp, swinging with sway & jiggleY!
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: 1.0 + jiggleY * 0.25)
+            ctx.rotate(by: sway * 1.65)
+
+            // Golden top suspension loop
+            RGBA.hex(0xD69922).setStroke(in: ctx)
+            ctx.setLineWidth(1.8)
+            ctx.strokeEllipse(in: CGRect(x: -2.2, y: -1.0, width: 4.4, height: 4.0))
+
+            let bellR: CGFloat = 7.6
+            let bellCenter = CGPoint(x: 0, y: 8.8)
+            let bellRect = CGRect(x: bellCenter.x - bellR, y: bellCenter.y - bellR, width: bellR * 2.0, height: bellR * 2.0)
+
+            RGBA(0.08, 0.05, 0.02, 0.24).setFill(in: ctx)
+            ctx.fillEllipse(in: bellRect.offsetBy(dx: 0, dy: 1.6))
+
+            ctx.saveGState()
+            ctx.addEllipse(in: bellRect)
+            ctx.clip()
+            if let grad = hollyBellGradient {
+                ctx.drawRadialGradient(
+                    grad,
+                    startCenter: CGPoint(x: -2.8, y: bellCenter.y - 3.0),
+                    startRadius: 0.4,
+                    endCenter: bellCenter,
+                    endRadius: bellR * 1.18,
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            } else {
+                RGBA.hex(0xF7C948).setFill(in: ctx)
+                ctx.fill(bellRect)
+            }
+            ctx.restoreGState()
+
+            // Raised equatorial gold band across middle of sleigh bell
+            let eqBand = CGMutablePath()
+            eqBand.move(to: CGPoint(x: -bellR - 0.5, y: bellCenter.y - 0.8))
+            eqBand.addQuadCurve(to: CGPoint(x: bellR + 0.5, y: bellCenter.y - 0.8), control: CGPoint(x: 0, y: bellCenter.y + 1.5))
+            RGBA.hex(0x875208, 0.88).setStroke(in: ctx)
+            ctx.setLineWidth(2.6)
+            ctx.addPath(eqBand)
+            ctx.strokePath()
+            RGBA.hex(0xFFF0A6).setStroke(in: ctx)
+            ctx.setLineWidth(1.3)
+            ctx.addPath(eqBand)
+            ctx.strokePath()
+
+            RGBA.hex(0x875208, 0.92).setStroke(in: ctx)
+            ctx.setLineWidth(1.1)
+            ctx.strokeEllipse(in: bellRect)
+
+            // Crisp specular sparkle on upper-left dome
+            RGBA.white.withAlpha(0.86).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -4.2, y: bellCenter.y - 4.8, width: 2.8, height: 2.0))
+
+            // Dark horizontal acoustic slit + round bottom jingle hole
+            RGBA.hex(0x2B1B08, 0.94).setStroke(in: ctx)
+            ctx.setLineWidth(1.55)
+            ctx.move(to: CGPoint(x: -3.9, y: bellCenter.y + 3.7))
+            ctx.addLine(to: CGPoint(x: 3.9, y: bellCenter.y + 3.7))
+            ctx.strokePath()
+            RGBA.hex(0x2B1B08, 0.96).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -1.7, y: bellCenter.y + 2.0, width: 3.4, height: 3.4))
+            ctx.restoreGState()
+
+            // Central twin scalloped emerald holly leaves (#2B7A4B) + twin ruby berries (#D92638) perched at the clasp
+            let claspY: CGFloat = -0.4
+            for sign: CGFloat in [-1, 1] {
+                ctx.saveGState()
+                ctx.translateBy(x: 0, y: claspY)
+                ctx.scaleBy(x: sign, y: 1.0)
+                ctx.rotate(by: 0.14)
+
+                let leaf = CGMutablePath()
+                leaf.move(to: CGPoint(x: 0, y: 0))
+                leaf.addQuadCurve(to: CGPoint(x: 5.0, y: -3.2), control: CGPoint(x: 2.2, y: -3.0))
+                leaf.addQuadCurve(to: CGPoint(x: 11.2, y: -1.2), control: CGPoint(x: 8.0, y: -3.6))
+                leaf.addQuadCurve(to: CGPoint(x: 7.2, y: 2.8), control: CGPoint(x: 9.8, y: 1.6))
+                leaf.addQuadCurve(to: CGPoint(x: 0, y: 0), control: CGPoint(x: 3.8, y: 3.4))
+                leaf.closeSubpath()
+
+                RGBA.hex(0x2B7A4B).setFill(in: ctx)
+                ctx.addPath(leaf)
+                ctx.fillPath()
+                RGBA.hex(0x164A2B, 0.92).setStroke(in: ctx)
+                ctx.setLineWidth(0.95)
+                ctx.addPath(leaf)
+                ctx.strokePath()
+
+                RGBA.hex(0x63BD86, 0.72).setStroke(in: ctx)
+                ctx.setLineWidth(0.85)
+                ctx.move(to: CGPoint(x: 1.0, y: 0))
+                ctx.addLine(to: CGPoint(x: 8.6, y: -0.6))
+                ctx.strokePath()
+                ctx.restoreGState()
+            }
+            for (bx, by): (CGFloat, CGFloat) in [(-2.2, claspY + 0.5), (2.2, claspY + 0.5)] {
+                let br: CGFloat = 2.55
+                let bRect = CGRect(x: bx - br, y: by - br, width: br * 2.0, height: br * 2.0)
+                RGBA.hex(0xD92638).setFill(in: ctx)
+                ctx.fillEllipse(in: bRect)
+                RGBA.hex(0x82101B, 0.92).setStroke(in: ctx)
+                ctx.setLineWidth(0.85)
+                ctx.strokeEllipse(in: bRect)
+                RGBA.white.withAlpha(0.88).setFill(in: ctx)
+                ctx.fillEllipse(in: CGRect(x: bx - 1.0, y: by - 1.1, width: 1.35, height: 1.15))
+            }
+
+        case .nordicSweaterBib:
+            // 8. 北欧毛衣披肩: Chunky knitted crimson shoulder sweater collar/capelet (#BA232E + #8A151E ribbed hem) with cream-white Nordic Fair-Isle diamonds & mini 6-point snowflakes (#FAF6EE)!
+            let topW = neckHalfW * 0.94
+            let hemW = neckHalfW * 1.02
+            let capeH: CGFloat = 23.5 * tailScaleY
+            let sideDropY: CGFloat = -7.8 + capeH * 0.52
+            let centerHemY: CGFloat = 2.4 + capeH * 0.86
+
+            ctx.saveGState()
+            ctx.rotate(by: sway * 0.24)
+
+            // Draped knitted capelet silhouette scaled cleanly by neckHalfW & tailScaleY
+            let cape = CGMutablePath()
+            cape.move(to: CGPoint(x: -topW, y: -8.6))
+            cape.addQuadCurve(to: CGPoint(x: topW, y: -8.6), control: CGPoint(x: 0, y: 2.2))
+            cape.addCurve(
+                to: CGPoint(x: hemW, y: sideDropY),
+                control1: CGPoint(x: topW + 2.8, y: -3.2),
+                control2: CGPoint(x: hemW + 2.0, y: sideDropY - 4.6)
+            )
+            cape.addCurve(
+                to: CGPoint(x: 0, y: centerHemY),
+                control1: CGPoint(x: hemW * 0.68, y: centerHemY - 1.2),
+                control2: CGPoint(x: hemW * 0.30, y: centerHemY + 1.2)
+            )
+            cape.addCurve(
+                to: CGPoint(x: -hemW, y: sideDropY),
+                control1: CGPoint(x: -hemW * 0.30, y: centerHemY + 1.2),
+                control2: CGPoint(x: -hemW * 0.68, y: centerHemY - 1.2)
+            )
+            cape.addCurve(
+                to: CGPoint(x: -topW, y: -8.6),
+                control1: CGPoint(x: -(hemW + 2.0), y: sideDropY - 4.6),
+                control2: CGPoint(x: -(topW + 2.8), y: -3.2)
+            )
+            cape.closeSubpath()
+
+            // Soft cozy shadow onto chest fur
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: 2.0)
+            RGBA(0.08, 0.02, 0.02, 0.22).setFill(in: ctx)
+            ctx.addPath(cape)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            // Crimson knit body (#BA232E) with clipped Nordic Fair-Isle geometry & ribbed hem (#8A151E)
+            RGBA.hex(0xBA232E).setFill(in: ctx)
+            ctx.addPath(cape)
+            ctx.fillPath()
+
+            ctx.saveGState()
+            ctx.addPath(cape)
+            ctx.clip()
+
+            // Subtle upper-chest knit warmth highlight & lower drape shadow
+            RGBA.hex(0xD93842, 0.34).setFill(in: ctx)
+            ctx.fillEllipse(in: CGRect(x: -topW * 0.72, y: -4.2, width: topW * 1.44, height: capeH * 0.62))
+
+            // Ribbed bottom hem band (#8A151E) hugging the lower edge
+            let hemCurve = CGMutablePath()
+            hemCurve.move(to: CGPoint(x: -(hemW + 2.0), y: sideDropY - 1.4))
+            hemCurve.addQuadCurve(to: CGPoint(x: hemW + 2.0, y: sideDropY - 1.4), control: CGPoint(x: 0, y: centerHemY + 5.8))
+            RGBA.hex(0x8A151E, 0.94).setStroke(in: ctx)
+            ctx.setLineWidth(5.8 * tailScaleY)
+            ctx.addPath(hemCurve)
+            ctx.strokePath()
+
+            // Vertical ribbed knit stitch grooves along the bottom hem
+            RGBA.hex(0x630D14, 0.72).setStroke(in: ctx)
+            ctx.setLineWidth(1.05)
+            let ribCount = 13
+            for i in 0...ribCount {
+                let u = CGFloat(i) / CGFloat(ribCount)
+                let rx = -hemW + u * (hemW * 2.0)
+                let mid = 1.0 - pow((u - 0.5) * 2.0, 2)
+                let ry = sideDropY + mid * (centerHemY - sideDropY) - 1.8 * tailScaleY
+                ctx.move(to: CGPoint(x: rx, y: ry - 2.6 * tailScaleY))
+                ctx.addLine(to: CGPoint(x: rx, y: ry + 2.8 * tailScaleY))
+            }
+            ctx.strokePath()
+
+            // Pine-green Nordic divider stitch line right above the ribbed hem
+            RGBA.hex(0x1E5A38, 0.92).setStroke(in: ctx)
+            ctx.setLineWidth(1.45)
+            ctx.move(to: CGPoint(x: -(hemW + 1.0), y: sideDropY - 4.6 * tailScaleY))
+            ctx.addQuadCurve(
+                to: CGPoint(x: hemW + 1.0, y: sideDropY - 4.6 * tailScaleY),
+                control: CGPoint(x: 0, y: centerHemY + 0.8 * tailScaleY)
+            )
+            ctx.strokePath()
+
+            // Crisp cream-white (#FAF6EE) Nordic Fair-Isle motif band: alternating mini 6-point snowflakes & geometric diamonds!
+            let motifCount = 5
+            let motifSpan = topW * 0.78
+            for i in 0..<motifCount {
+                let u = CGFloat(i) / CGFloat(motifCount - 1)
+                let mx = -motifSpan + u * (motifSpan * 2.0)
+                let arch = 1.0 - pow((u - 0.5) * 2.0, 2)
+                let my = -1.2 + arch * (10.4 * tailScaleY) + (capeH * 0.14)
+
+                if i % 2 == 0 {
+                    // Mini 6-point Nordic Fair-Isle snowflake (#FAF6EE)
+                    let sr: CGFloat = 3.6 * min(1.0, 0.75 + 0.25 * tailScaleY)
+                    RGBA.hex(0xFAF6EE, 0.96).setStroke(in: ctx)
+                    ctx.setLineWidth(1.1)
+                    for arm in 0..<3 {
+                        let a = CGFloat(arm) * (.pi / 3.0)
+                        let dx = cos(a) * sr
+                        let dy = sin(a) * sr
+                        ctx.move(to: CGPoint(x: mx - dx, y: my - dy))
+                        ctx.addLine(to: CGPoint(x: mx + dx, y: my + dy))
+                    }
+                    ctx.strokePath()
+                    RGBA.hex(0xFAF6EE).setFill(in: ctx)
+                    ctx.fillEllipse(in: CGRect(x: mx - 1.1, y: my - 1.1, width: 2.2, height: 2.2))
+                } else {
+                    // Geometric cream Nordic Fair-Isle diamond with pine-green knit center dot
+                    let dw: CGFloat = 3.5
+                    let dh: CGFloat = 3.9 * min(1.0, 0.75 + 0.25 * tailScaleY)
+                    let diamond = CGMutablePath()
+                    diamond.move(to: CGPoint(x: mx, y: my - dh))
+                    diamond.addLine(to: CGPoint(x: mx + dw, y: my))
+                    diamond.addLine(to: CGPoint(x: mx, y: my + dh))
+                    diamond.addLine(to: CGPoint(x: mx - dw, y: my))
+                    diamond.closeSubpath()
+                    RGBA.hex(0xFAF6EE, 0.96).setFill(in: ctx)
+                    ctx.addPath(diamond)
+                    ctx.fillPath()
+
+                    RGBA.hex(0x1E5A38, 0.92).setFill(in: ctx)
+                    ctx.fillEllipse(in: CGRect(x: mx - 1.0, y: my - 1.0, width: 2.0, height: 2.0))
+                }
+            }
+
+            // Tiny cream-white knitted chevron/seed dots curving near upper neckline
+            RGBA.hex(0xFAF6EE, 0.88).setFill(in: ctx)
+            let dotCount = 9
+            for i in 0..<dotCount {
+                let u = CGFloat(i) / CGFloat(dotCount - 1)
+                let dx = -(topW * 0.84) + u * (topW * 1.68)
+                let arch = 1.0 - pow((u - 0.5) * 2.0, 2)
+                let dy = -5.6 + arch * 9.8
+                ctx.fillEllipse(in: CGRect(x: dx - 1.05, y: dy - 1.05, width: 2.1, height: 2.1))
+            }
+
+            ctx.restoreGState()
+
+            // Crisp deep-crimson outer capelet border (#8A151E)
+            RGBA.hex(0x8A151E, 0.94).setStroke(in: ctx)
+            ctx.setLineWidth(1.25)
+            ctx.addPath(cape)
+            ctx.strokePath()
+
+            // Chunky folded knitted collar roll hugging the neck cleanly under the chin
+            let collarRoll = CGMutablePath()
+            collarRoll.move(to: CGPoint(x: -(topW + 0.8), y: -9.4))
+            collarRoll.addQuadCurve(to: CGPoint(x: topW + 0.8, y: -9.4), control: CGPoint(x: 0, y: 2.4))
+            collarRoll.addQuadCurve(to: CGPoint(x: topW + 1.6, y: -3.6), control: CGPoint(x: topW + 2.8, y: -6.5))
+            collarRoll.addQuadCurve(to: CGPoint(x: -(topW + 1.6), y: -3.6), control: CGPoint(x: 0, y: 9.2))
+            collarRoll.addQuadCurve(to: CGPoint(x: -(topW + 0.8), y: -9.4), control: CGPoint(x: -(topW + 2.8), y: -6.5))
+            collarRoll.closeSubpath()
+
+            RGBA.hex(0xBA232E).setFill(in: ctx)
+            ctx.addPath(collarRoll)
+            ctx.fillPath()
+
+            ctx.saveGState()
+            ctx.addPath(collarRoll)
+            ctx.clip()
+            RGBA.hex(0xDF424D, 0.45).setStroke(in: ctx)
+            ctx.setLineWidth(1.8)
+            ctx.move(to: CGPoint(x: -topW, y: -8.0))
+            ctx.addQuadCurve(to: CGPoint(x: topW, y: -8.0), control: CGPoint(x: 0, y: 3.4))
+            ctx.strokePath()
+
+            // Ribbed turtleneck knit pleats
+            RGBA.hex(0x8A151E, 0.72).setStroke(in: ctx)
+            ctx.setLineWidth(1.1)
+            for k in -5...5 {
+                let u = CGFloat(k) / 5.5
+                let rx = u * topW * 0.92
+                let arch = 1.0 - u * u
+                let ryTop = -8.8 + arch * 6.4
+                ctx.move(to: CGPoint(x: rx, y: ryTop))
+                ctx.addLine(to: CGPoint(x: rx, y: ryTop + 5.8))
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            RGBA.hex(0x8A151E, 0.94).setStroke(in: ctx)
+            ctx.setLineWidth(1.15)
+            ctx.addPath(collarRoll)
+            ctx.strokePath()
+
+            ctx.restoreGState()
         }
 
         ctx.restoreGState()
@@ -8229,24 +9108,26 @@ enum CatRenderer {
         threadPath.move(to: tailStart)
         threadPath.addCurve(to: tailEnd, control1: tailCtrl1, control2: tailCtrl2)
 
+        let isFestiveYarn = CatSettings.shared.effectiveChristmasActive
+
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
-        RGBA.hex(0xC8564D, 0.55).setStroke(in: ctx)
+        (isFestiveYarn ? RGBA.hex(0x7E121B, 0.58) : RGBA.hex(0xC8564D, 0.55)).setStroke(in: ctx)
         ctx.setLineWidth(3.1 * popScale)
         ctx.addPath(threadPath)
         ctx.strokePath()
 
-        RGBA.hex(0xF27D72, 0.96).setStroke(in: ctx)
+        (isFestiveYarn ? RGBA.hex(0xC9242E, 0.96) : RGBA.hex(0xF27D72, 0.96)).setStroke(in: ctx)
         ctx.setLineWidth(2.1 * popScale)
         ctx.addPath(threadPath)
         ctx.strokePath()
 
-        RGBA.hex(0xFFB3A7, 0.68).setStroke(in: ctx)
+        (isFestiveYarn ? RGBA.hex(0xF48A90, 0.66) : RGBA.hex(0xFFB3A7, 0.68)).setStroke(in: ctx)
         ctx.setLineWidth(0.85 * popScale)
         ctx.addPath(threadPath)
         ctx.strokePath()
 
-        // 3. Rich coral-pink sphere with rotated crossing yarn-strand bundles
+        // 3. Rich coral-pink (or Christmas crimson-and-pine!) sphere with rotated crossing yarn-strand bundles
         ctx.saveGState()
         ctx.translateBy(x: pos.x, y: pos.y)
         ctx.scaleBy(x: popScale, y: popScale)
@@ -8258,7 +9139,7 @@ enum CatRenderer {
         ctx.addPath(ballPath)
         ctx.clip()
 
-        if let grad = yarnBallGradient {
+        if let grad = isFestiveYarn ? festiveYarnBallGradient : yarnBallGradient {
             ctx.drawRadialGradient(
                 grad,
                 startCenter: CGPoint(x: -r * 0.34, y: -r * 0.36),
@@ -8268,7 +9149,7 @@ enum CatRenderer {
                 options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
             )
         } else {
-            RGBA.hex(0xF27D72).setFill(in: ctx)
+            (isFestiveYarn ? RGBA.hex(0xC9242E) : RGBA.hex(0xF27D72)).setFill(in: ctx)
             ctx.fill(ballRect)
         }
 
@@ -8278,18 +9159,23 @@ enum CatRenderer {
         ctx.setLineCap(.round)
         let bundleAngles: [CGFloat] = [0.22, 1.28, 2.34]
         let strandOffsets: [CGFloat] = [-5.2, 0.0, 5.2]
-        for angle in bundleAngles {
+        for (bIdx, angle) in bundleAngles.enumerated() {
             ctx.saveGState()
             ctx.rotate(by: angle)
-            for offset in strandOffsets {
+            let isPineStripeBundle = isFestiveYarn && (bIdx != 0)
+            for (sIdx, offset) in strandOffsets.enumerated() {
                 let strand = CGMutablePath()
                 strand.move(to: CGPoint(x: -r * 1.18, y: offset - 2.4))
                 strand.addQuadCurve(
                     to: CGPoint(x: r * 1.18, y: offset + 2.4),
                     control: CGPoint(x: 0, y: offset + 5.0)
                 )
-                RGBA.hex(0xB8473F, 0.48).setStroke(in: ctx)
-                ctx.setLineWidth(2.15)
+                let usePine = isPineStripeBundle && (sIdx == 1 || bIdx == 1)
+                let strandStroke = isFestiveYarn
+                    ? (usePine ? RGBA.hex(0x1E683E, 0.86) : RGBA.hex(0x88141D, 0.52))
+                    : RGBA.hex(0xB8473F, 0.48)
+                strandStroke.setStroke(in: ctx)
+                ctx.setLineWidth(usePine ? 2.45 : 2.15)
                 ctx.addPath(strand)
                 ctx.strokePath()
 
@@ -8299,7 +9185,10 @@ enum CatRenderer {
                     to: CGPoint(x: r * 1.18, y: offset + 1.7),
                     control: CGPoint(x: 0, y: offset + 4.2)
                 )
-                RGBA.hex(0xFFD0C7, 0.56).setStroke(in: ctx)
+                let hiStroke = isFestiveYarn
+                    ? (usePine ? RGBA.hex(0x52B57A, 0.64) : RGBA.hex(0xF58A90, 0.56))
+                    : RGBA.hex(0xFFD0C7, 0.56)
+                hiStroke.setStroke(in: ctx)
                 ctx.setLineWidth(0.95)
                 ctx.addPath(highlight)
                 ctx.strokePath()
@@ -8308,14 +9197,14 @@ enum CatRenderer {
         }
         ctx.restoreGState()
 
-        // Anchored upper-left soft peach sheen so 3D lighting stays consistent as yarn spins
-        RGBA.hex(0xFFE4DE, 0.30).setFill(in: ctx)
+        // Anchored upper-left soft sheen so 3D lighting stays consistent as yarn spins
+        (isFestiveYarn ? RGBA.hex(0xFFD6D9, 0.30) : RGBA.hex(0xFFE4DE, 0.30)).setFill(in: ctx)
         ctx.fillEllipse(in: CGRect(x: -r * 0.68, y: -r * 0.72, width: r * 0.76, height: r * 0.46))
 
         ctx.restoreGState()
 
-        // Crisp deeper coral rim outline
-        RGBA.hex(0xC8564D, 0.80).setStroke(in: ctx)
+        // Crisp deeper rim outline
+        (isFestiveYarn ? RGBA.hex(0x7A1018, 0.86) : RGBA.hex(0xC8564D, 0.80)).setStroke(in: ctx)
         ctx.setLineWidth(1.15)
         ctx.addPath(ballPath)
         ctx.strokePath()

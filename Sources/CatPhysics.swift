@@ -794,6 +794,9 @@ final class CatPhysics {
     private static let universalSoloPlayKinds: [SoloPlayKind] = [
         .yarnBall, .pawLick, .bigStretch, .tailChase, .butterflyChase, .happyWave
     ]
+    private static let christmasSoloPlayKinds: [SoloPlayKind] = [
+        .noseSnowflake, .ornamentBat, .giftUnwrap
+    ]
     private var isSyncingSettingsCoat = false
     private var hasExplicitAssignedCoat = false
     var assignedCoat: CatCoatTheme = .classicBlack {
@@ -850,6 +853,9 @@ final class CatPhysics {
     private var soloPlayQueue: [SoloPlayKind] = [.yarnBall] + CatPhysics.universalSoloPlayKinds.filter { $0 != .yarnBall }.shuffled()
     private var bigStretchSprung = false
     private var snackMunchSparklesSpawned = false
+    private var noseSnowflakeShook = false
+    private var giftPoppedChimePlayed = false
+    private var lastBellCollarChimeTime: CFTimeInterval = 0
     private var bellySparkleCooldown: CGFloat = 0
     private var autonomousSoloPlayCooldown: CGFloat = CGFloat.random(in: 45.0...85.0)
     private var lastSpontaneousMilkeeKind: SoloPlayKind = .bellyUpCute
@@ -889,16 +895,32 @@ final class CatPhysics {
         isSyncingSettingsAccessory = false
     }
 
+    private func activeSoloPlayCandidates(includeMilkee: Bool) -> [SoloPlayKind] {
+        var kinds = Self.universalSoloPlayKinds
+        let settings = CatSettings.shared
+        if settings.effectiveChristmasActive && settings.christmasInteractions {
+            kinds.append(contentsOf: Self.christmasSoloPlayKinds)
+        }
+        if includeMilkee {
+            return [.snackMunch, .bellyUpCute] + kinds
+        }
+        return kinds
+    }
+
     private func handleAssignedCoatChanged(from oldCoat: CatCoatTheme, to newCoat: CatCoatTheme) {
         if newCoat == .silverShaded {
             milkeeExclusiveIntroRemaining = 2
-            soloPlayQueue = [.snackMunch, .bellyUpCute] + Self.universalSoloPlayKinds.shuffled()
+            soloPlayQueue = [.snackMunch, .bellyUpCute] + activeSoloPlayCandidates(includeMilkee: false).shuffled()
             autonomousSoloPlayCooldown = CGFloat.random(in: 45.0...85.0)
         } else {
             milkeeExclusiveIntroRemaining = 0
             soloPlayQueue.removeAll { $0 == .snackMunch || $0 == .bellyUpCute }
+            if !(CatSettings.shared.effectiveChristmasActive && CatSettings.shared.christmasInteractions) {
+                soloPlayQueue.removeAll { Self.christmasSoloPlayKinds.contains($0) }
+            }
             if soloPlayQueue.isEmpty {
-                soloPlayQueue = [.yarnBall] + Self.universalSoloPlayKinds.filter { $0 != .yarnBall }.shuffled()
+                let pool = activeSoloPlayCandidates(includeMilkee: false)
+                soloPlayQueue = [.yarnBall] + pool.filter { $0 != .yarnBall }.shuffled()
             }
             if isSoloPlaying && (soloPlayKind == .snackMunch || soloPlayKind == .bellyUpCute) {
                 cancelSoloPlay()
@@ -913,6 +935,8 @@ final class CatPhysics {
         snackMunchPhase = 0
         snackCheekPuff = 0
         crossEyeAmount = 0
+        noseSnowflakeShook = false
+        giftPoppedChimePlayed = false
     }
 
     // Recent key memory so fast single taps linger visibly (~140ms)
@@ -944,6 +968,7 @@ final class CatPhysics {
         !isMarqueeAnimating
             && !isSoloPlaying
             && bellyUpBlend <= 0.005 && snackCheekPuff <= 0.005 && accessoryJigglePhase <= 0.005
+            && crossEyeAmount <= 0.005
             && keyGlow.isEmpty && floatingKeycaps.isEmpty && sparkles.isEmpty
             && musicHeadphoneIntensity.value <= 0.01 && musicNotes.isEmpty
             && !isBlinking && !isYawning && petHeadIntensity <= 0.01 && petBodyIntensity <= 0.01
@@ -988,9 +1013,14 @@ final class CatPhysics {
             applySettingsAccessory(CatSettings.shared.accessory)
         }
 
+        let christmasPlaysActive = CatSettings.shared.effectiveChristmasActive && CatSettings.shared.christmasInteractions
+        if !christmasPlaysActive {
+            soloPlayQueue.removeAll { Self.christmasSoloPlayKinds.contains($0) }
+        }
+
         if assignedCoat == .silverShaded {
             if soloPlayQueue.isEmpty {
-                var nextBatch = ([.snackMunch, .bellyUpCute] + Self.universalSoloPlayKinds).shuffled()
+                var nextBatch = activeSoloPlayCandidates(includeMilkee: true).shuffled()
                 if nextBatch.first == soloPlayKind, nextBatch.count > 1 {
                     nextBatch.swapAt(0, nextBatch.count - 1)
                 }
@@ -1002,7 +1032,7 @@ final class CatPhysics {
         } else {
             soloPlayQueue.removeAll { $0 == .snackMunch || $0 == .bellyUpCute }
             if soloPlayQueue.isEmpty {
-                var nextBatch = Self.universalSoloPlayKinds.shuffled()
+                var nextBatch = activeSoloPlayCandidates(includeMilkee: false).shuffled()
                 if nextBatch.first == soloPlayKind, nextBatch.count > 1 {
                     nextBatch.swapAt(0, nextBatch.count - 1)
                 }
@@ -1016,19 +1046,20 @@ final class CatPhysics {
     }
 
     private func startAutonomousSoloPlay() {
+        let activeUniversal = activeSoloPlayCandidates(includeMilkee: false)
         let nextKind: SoloPlayKind
         if assignedCoat == .silverShaded {
             if Double.random(in: 0..<1) < 0.65 {
                 nextKind = (lastSpontaneousMilkeeKind == .snackMunch) ? .bellyUpCute : .snackMunch
                 lastSpontaneousMilkeeKind = nextKind
             } else {
-                let candidates = Self.universalSoloPlayKinds.filter { $0 != soloPlayKind }
+                let candidates = activeUniversal.filter { $0 != soloPlayKind }
                 nextKind = candidates.randomElement() ?? .yarnBall
             }
         } else {
-            let candidates = Self.universalSoloPlayKinds.filter { $0 != lastSpontaneousUniversalKind && $0 != soloPlayKind }
+            let candidates = activeUniversal.filter { $0 != lastSpontaneousUniversalKind && $0 != soloPlayKind }
             nextKind = candidates.randomElement()
-                ?? Self.universalSoloPlayKinds.filter { $0 != lastSpontaneousUniversalKind }.randomElement()
+                ?? activeUniversal.filter { $0 != lastSpontaneousUniversalKind }.randomElement()
                 ?? .yarnBall
             lastSpontaneousUniversalKind = nextKind
         }
@@ -1037,9 +1068,15 @@ final class CatPhysics {
 
     /// Triggers the festive Christmas blind-box gift unwrapping solo play immediately.
     func triggerChristmasGiftNow() {
-        giftPrizeKind = ChristmasGiftPrize.allCases.randomElement() ?? .driedFish
+        wakeGently()
+        if isSoloPlaying {
+            cancelSoloPlay()
+        }
         lastLocalInteractTime = CACurrentMediaTime()
         startSoloPlay(.giftUnwrap)
+        if ChristmasStageController.shared.activeSkyEvent == nil {
+            ChristmasStageController.shared.triggerSleighFlybyIfFestive(force: Double.random(in: 0..<1) < 0.35)
+        }
     }
 
     private func startSoloPlay(_ kind: SoloPlayKind) {
@@ -1049,10 +1086,13 @@ final class CatPhysics {
         dizzyTimer = 0
         bigStretchSprung = false
         snackMunchSparklesSpawned = false
+        noseSnowflakeShook = false
+        giftPoppedChimePlayed = false
         bellySparkleCooldown = 0.28
         bellyUpBlend = 0
         snackMunchPhase = 0
         snackCheekPuff = 0
+        crossEyeAmount = 0
 
         soloPlayKind = kind
 
@@ -1066,8 +1106,8 @@ final class CatPhysics {
         case .snackMunch:     soloPlayDuration = 3.6
         case .bellyUpCute:    soloPlayDuration = 4.2
         case .noseSnowflake:  soloPlayDuration = 3.2
-        case .ornamentBat:    soloPlayDuration = 3.6
-        case .giftUnwrap:     soloPlayDuration = 3.8
+        case .ornamentBat:    soloPlayDuration = 3.8
+        case .giftUnwrap:     soloPlayDuration = 4.0
         }
 
         soloPlayElapsed = 0
@@ -1150,8 +1190,19 @@ final class CatPhysics {
                 ))
             }
 
-        case .noseSnowflake, .ornamentBat, .giftUnwrap:
+        case .noseSnowflake:
+            earTwitch.velocity += 2.2
+
+        case .ornamentBat:
+            earTwitch.velocity += 2.8
+            bodySquash.velocity -= 0.9
+
+        case .giftUnwrap:
+            giftPrizeKind = ChristmasGiftPrize.allCases.randomElement() ?? .driedFish
+            giftPoppedChimePlayed = false
+            ChristmasStageController.shared.triggerSleighFlybyIfFestive(force: false)
             earTwitch.velocity += 2.6
+            bodySquash.velocity -= 1.0
         }
     }
 
@@ -1283,6 +1334,9 @@ final class CatPhysics {
                 if scruffLastSign != 0 && sign != scruffLastSign {
                     if now - scruffLastReversalTime < 0.45 {
                         scruffReversalCount += 1
+                        ChristmasStageController.shared.recordCatShake(
+                            at: CGPoint(x: CatPhysics.seatAnchor.x + worldOffsetX, y: 126)
+                        )
                     } else {
                         scruffReversalCount = 1
                     }
@@ -1382,8 +1436,18 @@ final class CatPhysics {
 
         let energy = min(delta / 26.0, 0.35)
         if isHead {
+            let prevHeadIntensity = petHeadIntensity
             petHeadIntensity = min(1.0, petHeadIntensity + energy + 0.08)
             petBodyIntensity = max(petBodyIntensity, petHeadIntensity * 0.6)
+            let activeAccessory = (duoRole == .solo && !hasExplicitAssignedAccessory)
+                ? CatSettings.shared.accessory
+                : assignedAccessory
+            if activeAccessory == .hollyBellCollar,
+               prevHeadIntensity < 0.55 && petHeadIntensity >= 0.55,
+               now - lastBellCollarChimeTime >= 3.0 {
+                lastBellCollarChimeTime = now
+                KeySoundEngine.shared.playHolidayChime(.bellTap)
+            }
         } else {
             petBodyIntensity = min(1.0, petBodyIntensity + energy + 0.07)
         }
@@ -1617,6 +1681,61 @@ final class CatPhysics {
                         isSleepZ: false
                     ))
                 }
+            case .noseSnowflake:
+                bellyUpBlend = 0
+                snackMunchPhase = 0
+                snackCheekPuff = 0
+                if soloProgress < 0.68 {
+                    let u = max(0, min(1, soloProgress / 0.24))
+                    crossEyeAmount = u * u * (3 - 2 * u)
+                } else {
+                    crossEyeAmount = max(0, crossEyeAmount - dt * 12.0)
+                    if !noseSnowflakeShook {
+                        noseSnowflakeShook = true
+                        earTwitch.velocity += 5.2
+                        bodySquash.velocity -= 0.9
+                        let headX = CatPhysics.seatAnchor.x + bodyShiftX.value
+                        let noseY = 124.0 + headOffsetY.value
+                        let flakeOffsets: [(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat)] = [
+                            (-14, -4, -22, -20),
+                            (14, -4, 22, -20),
+                            (-10, 6, -18, -10),
+                            (10, 6, 18, -10)
+                        ]
+                        for o in flakeOffsets {
+                            sparkles.append(PurrSparkle(
+                                position: CGPoint(x: headX + o.dx, y: noseY + o.dy),
+                                velocity: CGPoint(x: o.vx, y: o.vy),
+                                isSleepZ: false
+                            ))
+                        }
+                    }
+                }
+            case .giftUnwrap:
+                bellyUpBlend = 0
+                snackMunchPhase = 0
+                snackCheekPuff = 0
+                if soloProgress >= 0.48 && !giftPoppedChimePlayed {
+                    giftPoppedChimePlayed = true
+                    KeySoundEngine.shared.playHolidayChime(.giftUnwrap)
+                    earTwitch.velocity += 4.8
+                    bodySquash.velocity -= 1.6
+                    headOffsetY.velocity -= 18
+                    let boxX: CGFloat = (soloSideSign < 0) ? 124.0 : 242.0
+                    let boxY: CGFloat = 216.0
+                    let sparkOffsets: [(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat)] = [
+                        (-16, -6, -18, -32),
+                        (0, -14, 0, -38),
+                        (16, -6, 18, -32)
+                    ]
+                    for o in sparkOffsets {
+                        sparkles.append(PurrSparkle(
+                            position: CGPoint(x: boxX + o.dx, y: boxY + o.dy),
+                            velocity: CGPoint(x: o.vx, y: o.vy),
+                            isSleepZ: false
+                        ))
+                    }
+                }
             default:
                 bellyUpBlend = 0
                 snackMunchPhase = 0
@@ -1626,6 +1745,11 @@ final class CatPhysics {
             bellyUpBlend = 0
             snackMunchPhase = 0
             snackCheekPuff = 0
+        }
+        if !isSoloPlaying || soloPlayKind != .noseSnowflake {
+            if crossEyeAmount > 0 {
+                crossEyeAmount = max(0, crossEyeAmount - dt * 8.0)
+            }
         }
 
         if now - lastPetTime > 0.28 {
@@ -1775,6 +1899,14 @@ final class CatPhysics {
                 huntIntensity.target = max(huntIntensity.target, 0.92 * soloEnv)
             case .bellyUpCute:
                 huntIntensity.target = max(huntIntensity.target, 0.72 * soloEnv)
+            case .noseSnowflake:
+                if soloProgress < 0.68 {
+                    huntIntensity.target = max(huntIntensity.target, 0.65 * soloEnv)
+                }
+            case .ornamentBat:
+                huntIntensity.target = max(huntIntensity.target, 0.88 * soloEnv)
+            case .giftUnwrap:
+                huntIntensity.target = max(huntIntensity.target, (soloProgress >= 0.48 ? 0.92 : 0.52) * soloEnv)
             default:
                 break
             }
@@ -2166,9 +2298,52 @@ final class CatPhysics {
                     y: CatPhysics.leftPawRest.y - (42.0 + sin(time * 6.5) * 8.0) * soloEnv
                 )
                 leftPawTyping = true
-            case .noseSnowflake, .ornamentBat, .giftUnwrap:
+            case .noseSnowflake:
                 leftPaw.target = CatPhysics.leftPawRest
                 leftPawTyping = false
+            case .ornamentBat:
+                if soloSideSign < 0 {
+                    let batPhase = soloPlayElapsed * 4.4
+                    let swat = max(0, sin(batPhase))
+                    let damping = max(0.25, 1.0 - soloProgress * 0.35)
+                    let swingX = sin(batPhase) * 34.0 * damping
+                    let targetX = 184.0 + soloSideSign * 16.0 + swingX * 0.45 - 8.0
+                    let targetY = 170.0 - swat * 24.0
+                    leftPaw.target = CGPoint(
+                        x: CatPhysics.leftPawRest.x + (targetX - CatPhysics.leftPawRest.x) * soloEnv,
+                        y: CatPhysics.leftPawRest.y + (targetY - CatPhysics.leftPawRest.y) * soloEnv
+                    )
+                    leftPawTyping = true
+                } else {
+                    leftPaw.target = CatPhysics.leftPawRest
+                    leftPawTyping = false
+                }
+            case .giftUnwrap:
+                if soloSideSign < 0 {
+                    if soloProgress < 0.48 {
+                        let reach = min(1.0, soloProgress / 0.12) * soloEnv
+                        let bap1 = exp(-pow((soloProgress - 0.24) / 0.060, 2.0))
+                        let bap2 = exp(-pow((soloProgress - 0.46) / 0.055, 2.0))
+                        let bap = max(bap1, bap2)
+                        let targetX: CGFloat = 132.0
+                        let targetY: CGFloat = 212.0 + bap * 18.0
+                        leftPaw.target = CGPoint(
+                            x: CatPhysics.leftPawRest.x + (targetX - CatPhysics.leftPawRest.x) * reach,
+                            y: CatPhysics.leftPawRest.y + (targetY - CatPhysics.leftPawRest.y) * reach
+                        )
+                        leftPawTyping = true
+                    } else {
+                        let popRecoil = max(0, 1.0 - (soloProgress - 0.48) / 0.24) * soloEnv
+                        leftPaw.target = CGPoint(
+                            x: CatPhysics.leftPawRest.x - 10.0 * popRecoil,
+                            y: CatPhysics.leftPawRest.y - 26.0 * popRecoil
+                        )
+                        leftPawTyping = popRecoil > 0.15
+                    }
+                } else {
+                    leftPaw.target = CatPhysics.leftPawRest
+                    leftPawTyping = false
+                }
             }
         } else if pointerEngaged {
             if usesTrackpad {
@@ -2295,9 +2470,52 @@ final class CatPhysics {
                     y: CatPhysics.rightPawRest.y - (42.0 - sin(time * 6.5) * 8.0) * soloEnv
                 )
                 rightPawTyping = true
-            case .noseSnowflake, .ornamentBat, .giftUnwrap:
+            case .noseSnowflake:
                 rightPaw.target = CatPhysics.rightPawRest
                 rightPawTyping = false
+            case .ornamentBat:
+                if soloSideSign >= 0 {
+                    let batPhase = soloPlayElapsed * 4.4
+                    let swat = max(0, sin(batPhase))
+                    let damping = max(0.25, 1.0 - soloProgress * 0.35)
+                    let swingX = sin(batPhase) * 34.0 * damping
+                    let targetX = 184.0 + soloSideSign * 16.0 + swingX * 0.45 + 8.0
+                    let targetY = 170.0 - swat * 24.0
+                    rightPaw.target = CGPoint(
+                        x: CatPhysics.rightPawRest.x + (targetX - CatPhysics.rightPawRest.x) * soloEnv,
+                        y: CatPhysics.rightPawRest.y + (targetY - CatPhysics.rightPawRest.y) * soloEnv
+                    )
+                    rightPawTyping = true
+                } else {
+                    rightPaw.target = CatPhysics.rightPawRest
+                    rightPawTyping = false
+                }
+            case .giftUnwrap:
+                if soloSideSign >= 0 {
+                    if soloProgress < 0.48 {
+                        let reach = min(1.0, soloProgress / 0.12) * soloEnv
+                        let bap1 = exp(-pow((soloProgress - 0.24) / 0.060, 2.0))
+                        let bap2 = exp(-pow((soloProgress - 0.46) / 0.055, 2.0))
+                        let bap = max(bap1, bap2)
+                        let targetX: CGFloat = 234.0
+                        let targetY: CGFloat = 212.0 + bap * 18.0
+                        rightPaw.target = CGPoint(
+                            x: CatPhysics.rightPawRest.x + (targetX - CatPhysics.rightPawRest.x) * reach,
+                            y: CatPhysics.rightPawRest.y + (targetY - CatPhysics.rightPawRest.y) * reach
+                        )
+                        rightPawTyping = true
+                    } else {
+                        let popRecoil = max(0, 1.0 - (soloProgress - 0.48) / 0.24) * soloEnv
+                        rightPaw.target = CGPoint(
+                            x: CatPhysics.rightPawRest.x + 10.0 * popRecoil,
+                            y: CatPhysics.rightPawRest.y - 26.0 * popRecoil
+                        )
+                        rightPawTyping = popRecoil > 0.15
+                    }
+                } else {
+                    rightPaw.target = CatPhysics.rightPawRest
+                    rightPawTyping = false
+                }
             }
         } else {
             rightPaw.target = CatPhysics.rightPawRest
@@ -2429,8 +2647,12 @@ final class CatPhysics {
                 soloHeadY = (2.5 + sin(snackMunchPhase) * 1.8) * soloEnv
             case .bellyUpCute:
                 soloHeadY = 4.0 * soloEnv
-            case .noseSnowflake, .ornamentBat, .giftUnwrap:
-                soloHeadY = 0
+            case .noseSnowflake:
+                soloHeadY = (soloProgress < 0.68 ? -2.2 : 0.8) * soloEnv
+            case .ornamentBat:
+                soloHeadY = (-3.5 - max(0, sin(soloPlayElapsed * 4.4)) * 2.5) * soloEnv
+            case .giftUnwrap:
+                soloHeadY = (soloProgress < 0.48 ? 3.5 : -3.2) * soloEnv
             }
         }
         if isSoloPlaying && soloPlayKind == .bigStretch && soloProgress < 0.65 {
@@ -2536,7 +2758,55 @@ final class CatPhysics {
                 headPitch.target = -0.08 * soloEnv
                 soloTiltOverride = sin(soloPlayElapsed * 2.8) * 0.14 * soloEnv
                 soloEyeGazeOverride = CGPoint(x: sin(soloPlayElapsed * 2.4) * 0.16 * soloEnv, y: -0.05 * soloEnv)
-            case .happyWave, .noseSnowflake, .ornamentBat, .giftUnwrap:
+            case .noseSnowflake:
+                if soloProgress < 0.68 {
+                    headYaw.target = 0
+                    headPitch.target = -0.22 * soloEnv
+                    soloTiltOverride = 0.08 * sin(soloProgress * .pi * 1.5) * soloEnv
+                    soloEyeGazeOverride = CGPoint(x: 0, y: 0.24 * crossEyeAmount)
+                } else if soloProgress <= 0.95 {
+                    let shakeU = (soloProgress - 0.68) / 0.27
+                    let damp = max(0, 1.0 - shakeU * 0.65)
+                    let wiggle = sin(shakeU * .pi * 6.0) * damp
+                    headYaw.target = wiggle * 0.34
+                    headPitch.target = -0.05 * (1.0 - shakeU)
+                    soloTiltOverride = wiggle * 0.26
+                    soloEyeGazeOverride = .zero
+                } else {
+                    headYaw.target = 0
+                    headPitch.target = 0
+                    soloTiltOverride = 0
+                    soloEyeGazeOverride = .zero
+                }
+            case .ornamentBat:
+                let sideBias: CGFloat = (soloSideSign < 0) ? -0.45 : 0.45
+                let damping = max(0.25, 1.0 - soloProgress * 0.35)
+                let trackSwing = sin(soloPlayElapsed * 4.4) * 0.24 * damping
+                headYaw.target = max(-0.95, min(0.95, (sideBias + trackSwing) * soloEnv))
+                headPitch.target = -0.34 * soloEnv
+                soloTiltOverride = (sideBias * 0.28 + trackSwing * 0.35) * soloEnv
+                soloEyeGazeOverride = CGPoint(
+                    x: max(-0.95, min(0.95, (sideBias + trackSwing * 1.35) * soloEnv)),
+                    y: -0.48 * soloEnv
+                )
+            case .giftUnwrap:
+                let boxDir: CGFloat = (soloSideSign < 0) ? -1.0 : 1.0
+                if soloProgress < 0.48 {
+                    headYaw.target = boxDir * 0.62 * soloEnv
+                    headPitch.target = 0.42 * soloEnv
+                    soloTiltOverride = boxDir * 0.14 * soloEnv
+                    soloEyeGazeOverride = CGPoint(x: boxDir * 0.72 * soloEnv, y: 0.48 * soloEnv)
+                } else {
+                    let prizeRise = min(1.0, (soloProgress - 0.48) / 0.30)
+                    headYaw.target = boxDir * 0.56 * soloEnv
+                    headPitch.target = (0.26 - 0.52 * prizeRise) * soloEnv
+                    soloTiltOverride = -boxDir * 0.14 * prizeRise * soloEnv
+                    soloEyeGazeOverride = CGPoint(
+                        x: boxDir * 0.64 * soloEnv,
+                        y: (0.22 - 0.58 * prizeRise) * soloEnv
+                    )
+                }
+            case .happyWave:
                 break
             }
         } else if sleepiness > 0.45 {
@@ -2545,6 +2815,28 @@ final class CatPhysics {
         } else {
             headYaw.target = max(-1.0, min(1.0, lookTargetX))
             headPitch.target = max(-1.0, min(1.0, lookTargetY + musicPitchNod))
+        }
+
+        // Sky Shooting Star / Sleigh 2.5D gaze bias when festive interactions are active
+        var skyGazeOverride: CGPoint? = nil
+        if CatSettings.shared.effectiveChristmasActive,
+           CatSettings.shared.christmasInteractions,
+           !typingRecently,
+           !isScruffDragging,
+           sleepiness < 0.45,
+           !isSoloPlaying,
+           duoHeadYawOverride == nil,
+           let skyPt = ChristmasStageController.shared.activeSkyTargetInCanvas {
+            let localSkyX = skyPt.x - worldOffsetX
+            let sdx = max(-0.92, min(0.92, (localSkyX - eyeOriginCanvas.x) / 115.0))
+            let sdy = max(-0.85, min(-0.22, (skyPt.y - eyeOriginCanvas.y) / 95.0))
+            let blend: CGFloat = mouseMovedRecently ? 0.55 : 0.85
+            headYaw.target = max(-1.0, min(1.0, headYaw.target * (1.0 - blend) + sdx * blend))
+            headPitch.target = max(-1.0, min(1.0, headPitch.target * (1.0 - blend) + sdy * blend))
+            skyGazeOverride = CGPoint(
+                x: max(-1.0, min(1.0, (lookTargetX * 0.88) * (1.0 - blend) + (sdx * 0.95) * blend)),
+                y: max(-1.0, min(1.0, (lookTargetY * 0.85) * (1.0 - blend) + (sdy * 0.95) * blend))
+            )
         }
         let headStiff: CGFloat = 88 + hunt * 75
         let headDamp: CGFloat = 14.5 + hunt * 4.5
@@ -2572,6 +2864,8 @@ final class CatPhysics {
             )
         } else if let soloEyeTarget = soloEyeGazeOverride {
             eyeGaze.target = soloEyeTarget
+        } else if let skyEyeTarget = skyGazeOverride {
+            eyeGaze.target = skyEyeTarget
         } else {
             eyeGaze.target = CGPoint(x: lookTargetX * 0.88, y: lookTargetY * 0.85)
         }
@@ -2580,6 +2874,12 @@ final class CatPhysics {
         // Pupil dilation
         if hindFootActive.value > 0.3 {
             pupilScale.target = 1.24
+        } else if isSoloPlaying && soloPlayKind == .noseSnowflake && soloProgress < 0.68 {
+            pupilScale.target = 1.18
+        } else if isSoloPlaying && soloPlayKind == .ornamentBat {
+            pupilScale.target = 1.20
+        } else if isSoloPlaying && soloPlayKind == .giftUnwrap && soloProgress >= 0.48 {
+            pupilScale.target = 1.22
         } else if now - curLastKeyTime > 0.45 && now - curLastMouseClick > 0.45 {
             pupilScale.target = 1.0
         }
