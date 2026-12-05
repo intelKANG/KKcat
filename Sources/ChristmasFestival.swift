@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import QuartzCore
+import CoreText
 
 // MARK: - Seasonal Mode, Calendar & Gift Prizes
 
@@ -23,6 +24,18 @@ enum HolidayCalendar {
         let comps = calendar.dateComponents([.month, .day], from: date)
         guard let month = comps.month, let day = comps.day else { return false }
         return month == 12 && (day == 24 || day == 25)
+    }
+
+    static func isChristmasActive(
+        mode: ChristmasMode,
+        now: Date = Date(),
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> Bool {
+        switch mode {
+        case .on:   return true
+        case .off:  return false
+        case .auto: return isWithinChristmasWindow(now, calendar: calendar)
+        }
     }
 }
 
@@ -188,17 +201,24 @@ final class ChristmasStageController {
     private(set) var giftConfetti: [GiftConfettiParticle] = []
 
     /// True when the festival stage currently has live motion that requires animation frames.
-    /// Always returns `false` in deep sleep (`lastSettled == true`) so idle CPU stays 0%.
+    /// In deep sleep (`lastSettled == true`), ambient snowfall, garland, unopened box wiggle,
+    /// and resting keepsake stay completely frozen so idle CPU drops to 0% once any transient
+    /// burst/banner/bounce settles.
     var hasActiveMotion: Bool {
         let settings = CatSettings.shared
-        guard settings.effectiveChristmasActive, !lastSettled else { return false }
-        let hasActiveGiftAnim =
-            giftPhase == .waitingUnopened
-            || giftPhase == .pouncedOnce
-            || giftPhase == .unwrappedBurst
+        guard settings.effectiveChristmasActive else { return false }
+        let hasTransientGiftFx =
+            giftPhase == .unwrappedBurst
             || giftBannerTimer > 0
             || keepsakeBounceTimer > 0
             || !giftConfetti.isEmpty
+        if lastSettled {
+            return hasTransientGiftFx
+        }
+        let hasActiveGiftAnim =
+            giftPhase == .waitingUnopened
+            || giftPhase == .pouncedOnce
+            || hasTransientGiftFx
         return settings.christmasSnow
             || !snowBursts.isEmpty
             || activeSkyEvent != nil
@@ -213,6 +233,8 @@ final class ChristmasStageController {
     private var keysSinceOrnament: Int = 0
     private var idleSecondsSinceKey: CGFloat = 0
     private var nextSkyEventTimer: CGFloat = CGFloat.random(in: 65.0...115.0)
+    private var autoGiftSpawnTimer: CGFloat = 1.6
+    private var lastAwardedPrize: ChristmasGiftPrize? = nil
     private var lastCanvasWidth: CGFloat = 360.0
     private var lastKbOffsetX: CGFloat = 0.0
 
@@ -315,13 +337,15 @@ final class ChristmasStageController {
         lastCanvasWidth = canvasWidth
         lastKbOffsetX = isDuo ? (4.0 + duoSpacing * 0.5) : 0.0
 
-        // Freeze all ambient festival animations cleanly in deep sleep so idle CPU stays 0%.
+        let dt = max(0.0, min(rawDt, 1.0 / 20.0))
+
+        // Freeze all ambient festival animations (snow, garland, unopened wiggle, resting keepsake)
+        // cleanly in deep sleep so idle CPU stays 0% once any transient unwrap burst/banner finishes.
         if isDeeplySettled {
             prevCursorInDeskSpace = cursorInDeskSpace
+            stepTransientGiftEffects(dt: dt)
             return
         }
-
-        let dt = max(0.0, min(rawDt, 1.0 / 20.0))
 
         // 1. Garland twinkle phase, typing glow boost, and star celebration timer
         garlandPhase += dt * 1.45
@@ -448,15 +472,30 @@ final class ChristmasStageController {
             }
         }
 
-        // 8. Interactive blind-box wobble, unwrap burst timer, banner/bounce decay & confetti
-        if giftPhase != .hidden {
+        // 8. Spontaneous blind-box arrival + wobble + unwrap burst / banner / bounce / confetti
+        if giftPhase == .hidden {
+            autoGiftSpawnTimer -= dt
+            if autoGiftSpawnTimer <= 0 {
+                spawnInteractiveGift(settings: settings)
+            }
+        } else {
             giftPhaseElapsed += dt
             if giftPhase == .waitingUnopened || giftPhase == .pouncedOnce {
-                giftWobblePhase += dt * (giftPhase == .pouncedOnce ? 7.5 : 3.2)
+                giftWobblePhase += dt * (giftPhase == .pouncedOnce ? 8.2 : 3.2)
                 if giftWobblePhase > 10_000 {
                     giftWobblePhase = giftWobblePhase.truncatingRemainder(dividingBy: 2.0 * .pi)
                 }
-            } else if giftPhase == .unwrappedBurst && giftPhaseElapsed >= 1.35 {
+            }
+        }
+        stepTransientGiftEffects(dt: dt)
+    }
+
+    private func stepTransientGiftEffects(dt: CGFloat) {
+        if giftPhase == .unwrappedBurst {
+            if lastSettled {
+                giftPhaseElapsed += dt
+            }
+            if giftPhaseElapsed >= 1.40 {
                 giftPhase = .keepsakeResting
                 giftPhaseElapsed = 0
             }
@@ -475,8 +514,8 @@ final class ChristmasStageController {
                 giftConfetti[i].age += dt
                 giftConfetti[i].x += giftConfetti[i].vx * dt
                 giftConfetti[i].y += giftConfetti[i].vy * dt
-                giftConfetti[i].vx *= (1.0 - min(0.5, dt * 1.9))
-                giftConfetti[i].vy += 115.0 * dt
+                giftConfetti[i].vx *= (1.0 - min(0.5, dt * 1.85))
+                giftConfetti[i].vy += 128.0 * dt
                 giftConfetti[i].rotation += giftConfetti[i].rotSpeed * dt
             }
             giftConfetti.removeAll { $0.age >= $0.lifetime }
@@ -567,6 +606,7 @@ final class ChristmasStageController {
         giftBannerTimer = 0
         keepsakeBounceTimer = 0
         isGiftNewDiscovery = false
+        autoGiftSpawnTimer = 1.6
         giftConfetti.removeAll()
     }
 
@@ -580,36 +620,56 @@ final class ChristmasStageController {
             giftPhase = .pouncedOnce
             giftPhaseElapsed = 0
             giftWobblePhase = 0
+            spawnMiniGiftSparks(count: 8, isRare: false)
             return .pounced
         case .pouncedOnce:
             let prize = rollInteractiveGiftPrize(unlocked: settings.unlockedGiftPrizes)
             let isNew = settings.unlockGiftPrize(prize)
+            lastAwardedPrize = prize
             activeGiftPrize = prize
             isGiftNewDiscovery = isNew
             giftPhase = .unwrappedBurst
             giftPhaseElapsed = 0
-            giftBannerText = prize.localizedName
+            giftBannerText = formattedPrizeBanner(prize: prize, isNew: isNew)
             giftBannerTimer = 3.2
             keepsakeBounceTimer = 0.65
             spawnGiftConfetti(isRare: prize.isSecretRare)
             return .unwrapped(prize, isNew: isNew)
         case .unwrappedBurst:
             guard let prize = activeGiftPrize else { return .none }
-            keepsakeBounceTimer = 0.55
+            keepsakeBounceTimer = 0.65
+            spawnMiniGiftSparks(count: 8, isRare: prize.isSecretRare)
             return .keepsakeTapped(prize)
         case .keepsakeResting:
             guard let prize = activeGiftPrize else { return .none }
-            keepsakeBounceTimer = 0.55
-            giftBannerText = prize.localizedName
+            keepsakeBounceTimer = 0.65
+            giftBannerText = prize.isSecretRare
+                ? "🌟 \(L10n.christmasSecretRareLabel) · \(prize.localizedName)"
+                : "✨ \(prize.localizedName)"
             giftBannerTimer = 2.0
+            spawnMiniGiftSparks(count: 10, isRare: prize.isSecretRare)
             return .keepsakeTapped(prize)
         }
     }
 
+    private func formattedPrizeBanner(prize: ChristmasGiftPrize, isNew: Bool) -> String {
+        if prize.isSecretRare {
+            return "🌟 \(L10n.christmasSecretRareLabel) · \(prize.localizedName)!"
+        }
+        if isNew {
+            return "✨ \(L10n.christmasGiftNewBadge) · \(prize.localizedName)"
+        }
+        return "🎁 \(prize.localizedName) · \(L10n.christmasGiftDuplicateBadge)"
+    }
+
+    /// Prominent, unobstructed right-front desk anchor (bottom-center of box / keepsake),
+    /// cleanly right of the keyboard (`x <= 286`), below the hot cocoa mug (`baseY = 232`),
+    /// and completely clear of the trackpad, mini tree, left paw, and cat faces in Solo & Duo.
     func giftAnchorPoint(in stageRect: CGRect, isDuo: Bool) -> CGPoint {
-        let preferredX = stageRect.minX + (isDuo ? (stageRect.width - 78.0) : 302.0)
-        let clampedX = max(stageRect.minX + 36.0, min(stageRect.maxX - 36.0, preferredX))
-        let clampedY = max(stageRect.minY + 48.0, min(stageRect.maxY - 24.0, stageRect.minY + 266.0))
+        let kbOffsetX: CGFloat = isDuo ? max(0, (stageRect.width - 360.0) * 0.5) : 0.0
+        let preferredX = stageRect.minX + kbOffsetX + 318.0
+        let clampedX = max(stageRect.minX + 38.0, min(stageRect.maxX - 30.0, preferredX))
+        let clampedY = max(stageRect.minY + 56.0, min(stageRect.maxY - 5.0, stageRect.minY + 313.0))
         return CGPoint(x: clampedX, y: clampedY)
     }
 
@@ -618,42 +678,73 @@ final class ChristmasStageController {
         let anchor = giftAnchorPoint(in: stageRect, isDuo: isDuo)
         let dx = localPoint.x - anchor.x
         let dy = localPoint.y - anchor.y
-        return abs(dx) <= 28.0 && dy >= -44.0 && dy <= 14.0
+        return dx >= -23.0 && dx <= 27.0 && dy >= -46.0 && dy <= 6.0
     }
 
+    /// Smart pity draw across all 6 keepsakes:
+    /// - While collection is incomplete (`< 6/6`), ALWAYS awards an uncollected keepsake
+    ///   (small 15% early chance for Secret Rare `.goldenLuckyCat`, guaranteed by box 6 -> 6 boxes = 6/6!).
+    /// - Once all 6 are unlocked, draws randomly across all 6 without immediately repeating the previous prize.
     private func rollInteractiveGiftPrize(unlocked: Set<Int>) -> ChristmasGiftPrize {
-        let regular: [ChristmasGiftPrize] = [.tunaCan, .windupSnowman, .gingerbreadCat, .candyCane, .snowGlobe]
-        // ~12% secret rare chance (boosted slightly once all 5 regular keepsakes are collected)
-        let allRegularCollected = regular.allSatisfy { unlocked.contains($0.rawValue) }
-        let rareChance = allRegularCollected ? 0.35 : 0.12
-        if Double.random(in: 0..<1) < rareChance {
-            return .goldenLuckyCat
+        let all = ChristmasGiftPrize.allCases
+        let uncollected = all.filter { !unlocked.contains($0.rawValue) }
+        if !uncollected.isEmpty {
+            let uncollectedRegular = uncollected.filter { !$0.isSecretRare }
+            if uncollectedRegular.isEmpty {
+                return .goldenLuckyCat
+            }
+            if !unlocked.contains(ChristmasGiftPrize.goldenLuckyCat.rawValue),
+               Double.random(in: 0..<1) < 0.15 {
+                return .goldenLuckyCat
+            }
+            return uncollectedRegular.randomElement() ?? uncollected[0]
         }
-        let missingRegular = regular.filter { !unlocked.contains($0.rawValue) }
-        if !missingRegular.isEmpty && Double.random(in: 0..<1) < 0.72 {
-            return missingRegular.randomElement() ?? .tunaCan
-        }
-        return regular.randomElement() ?? .tunaCan
+
+        let nonRepeat = all.filter { $0 != lastAwardedPrize }
+        return nonRepeat.randomElement() ?? all.randomElement() ?? .tunaCan
     }
 
     private func spawnGiftConfetti(isRare: Bool) {
         giftConfetti.removeAll()
-        let count = isRare ? 26 : 18
+        let count = isRare ? 28 : 24
         giftConfetti.reserveCapacity(count)
         for i in 0..<count {
-            let angle = CGFloat.random(in: (-CGFloat.pi * 0.92)...(-CGFloat.pi * 0.08))
-            let speed = CGFloat.random(in: 55.0...130.0)
+            let angle = CGFloat.random(in: (-CGFloat.pi * 0.94)...(-CGFloat.pi * 0.06))
+            let speed = CGFloat.random(in: 62.0...148.0)
             giftConfetti.append(GiftConfettiParticle(
-                x: CGFloat.random(in: -6.0...6.0),
-                y: CGFloat.random(in: -16.0...(-6.0)),
+                x: CGFloat.random(in: -8.0...8.0),
+                y: CGFloat.random(in: -24.0...(-10.0)),
                 vx: cos(angle) * speed,
-                vy: sin(angle) * speed - 22.0,
-                size: CGFloat.random(in: 3.0...5.4),
+                vy: sin(angle) * speed - 26.0,
+                size: CGFloat.random(in: 3.2...5.8),
                 rotation: CGFloat.random(in: 0...(2.0 * .pi)),
-                rotSpeed: CGFloat.random(in: -7.5...7.5),
+                rotSpeed: CGFloat.random(in: -8.5...8.5),
                 age: 0,
-                lifetime: CGFloat.random(in: 0.75...1.35),
-                colorIndex: i % 5
+                lifetime: CGFloat.random(in: 0.95...1.42),
+                colorIndex: isRare && (i % 3 == 0) ? 1 : (i % 5)
+            ))
+        }
+    }
+
+    private func spawnMiniGiftSparks(count: Int, isRare: Bool) {
+        let maxTotal = 36
+        for i in 0..<count {
+            if giftConfetti.count >= maxTotal {
+                giftConfetti.removeFirst()
+            }
+            let angle = CGFloat.random(in: (-CGFloat.pi * 0.95)...(-CGFloat.pi * 0.05))
+            let speed = CGFloat.random(in: 36.0...84.0)
+            giftConfetti.append(GiftConfettiParticle(
+                x: CGFloat.random(in: -9.0...9.0),
+                y: CGFloat.random(in: -30.0...(-18.0)),
+                vx: cos(angle) * speed,
+                vy: sin(angle) * speed - 12.0,
+                size: CGFloat.random(in: 2.6...4.4),
+                rotation: CGFloat.random(in: 0...(2.0 * .pi)),
+                rotSpeed: CGFloat.random(in: -6.0...6.0),
+                age: 0,
+                lifetime: CGFloat.random(in: 0.45...0.78),
+                colorIndex: isRare ? 1 : ((i % 2 == 0) ? 1 : 4)
             ))
         }
     }
@@ -669,6 +760,7 @@ final class ChristmasStageController {
         prevCursorInDeskSpace = nil
         idleSecondsSinceKey = 0
         lastSettled = false
+        autoGiftSpawnTimer = 1.6
         giftPhase = .hidden
         activeGiftPrize = nil
         giftPhaseElapsed = 0
@@ -686,12 +778,16 @@ final class ChristmasStageController {
 
     func hasVisibleOverlay(isDeeplySettled: Bool) -> Bool {
         let settings = CatSettings.shared
-        guard settings.effectiveChristmasActive, !isDeeplySettled else { return false }
+        guard settings.effectiveChristmasActive else { return false }
+        // Keep unopened blind box & resting desk keepsake visibly resting on desk even in deep sleep.
+        if giftPhase != .hidden {
+            return true
+        }
+        guard !isDeeplySettled else { return false }
         return settings.christmasSnow
             || !snowBursts.isEmpty
             || activeSkyEvent != nil
             || !snowballs.isEmpty
-            || giftPhase != .hidden
             || !giftConfetti.isEmpty
             || giftBannerTimer > 0
     }
@@ -1089,8 +1185,8 @@ enum ChristmasStageRenderer {
     }
 
     private static func drawHotCocoaMug(in ctx: CGContext, controller: ChristmasStageController) {
-        let cx: CGFloat = 314.0
-        let baseY: CGFloat = 268.0
+        let cx: CGFloat = 334.0
+        let baseY: CGFloat = 232.0
         let mugRect = CGRect(x: cx - 11.5, y: baseY - 21.5, width: 23.0, height: 22.0)
 
         ctx.saveGState()
@@ -1410,12 +1506,12 @@ enum ChristmasStageRenderer {
         }
 
         // 1. Sky event: shooting star OR Dec 24-25 golden reindeer sleigh silhouette
-        if let sky = controller.activeSkyEvent {
+        if !controller.lastSettled, let sky = controller.activeSkyEvent {
             drawSkyEvent(in: ctx, event: sky, phase: controller.garlandPhase)
         }
 
-        // 2. Pooled 16 warm candle-lit / 6-arm crystal snowflakes
-        if settings.christmasSnow {
+        // 2. Pooled 16 warm candle-lit / 6-arm crystal snowflakes (frozen/omitted in deep sleep)
+        if settings.christmasSnow && !controller.lastSettled {
             for flake in controller.snowflakes {
                 let rect = CGRect(
                     x: -flake.size * 0.5,
@@ -1440,20 +1536,820 @@ enum ChristmasStageRenderer {
         }
 
         // 3. Shake-off & snowball impact snow burst specks
-        for speck in controller.snowBursts {
-            let lifeFrac = max(0, min(1, 1.0 - speck.age / max(0.01, speck.lifetime)))
-            let r = speck.size * (0.45 + 0.55 * lifeFrac)
-            if speck.warmTint {
-                ctx.setFillColor(red: 1.0, green: 0.95, blue: 0.80, alpha: 0.90 * lifeFrac)
-            } else {
-                ctx.setFillColor(red: 0.94, green: 0.98, blue: 1.0, alpha: 0.92 * lifeFrac)
+        if !controller.lastSettled {
+            for speck in controller.snowBursts {
+                let lifeFrac = max(0, min(1, 1.0 - speck.age / max(0.01, speck.lifetime)))
+                let r = speck.size * (0.45 + 0.55 * lifeFrac)
+                if speck.warmTint {
+                    ctx.setFillColor(red: 1.0, green: 0.95, blue: 0.80, alpha: 0.90 * lifeFrac)
+                } else {
+                    ctx.setFillColor(red: 0.94, green: 0.98, blue: 1.0, alpha: 0.92 * lifeFrac)
+                }
+                ctx.fillEllipse(in: CGRect(x: speck.x - r * 0.5, y: speck.y - r * 0.5, width: r, height: r))
             }
-            ctx.fillEllipse(in: CGRect(x: speck.x - r * 0.5, y: speck.y - r * 0.5, width: r, height: r))
         }
 
         // 4. Duo snowball arcs + frost trail
-        for ball in controller.snowballs {
-            drawSnowballArc(in: ctx, ball: ball)
+        if !controller.lastSettled {
+            for ball in controller.snowballs {
+                drawSnowballArc(in: ctx, ball: ball)
+            }
+        }
+
+        // 5. Persistent 2-click interactive 3D blind box, resting keepsake & confetti burst
+        let stageRect = CGRect(origin: .zero, size: canvasSize)
+        if controller.giftPhase != .hidden || !controller.giftConfetti.isEmpty {
+            drawInteractiveGiftAndConfetti(
+                in: ctx,
+                controller: controller,
+                stageRect: stageRect,
+                isDuo: isDuo
+            )
+        }
+
+        ctx.restoreGState()
+
+        // 6. Un-mirrored floating pill callout & prize reveal banner (drawn after restoring flip!)
+        if controller.giftPhase != .hidden || controller.giftBannerTimer > 0 {
+            drawInteractiveGiftCallouts(
+                in: ctx,
+                controller: controller,
+                stageRect: stageRect,
+                isDuo: isDuo,
+                flipped: flipped
+            )
+        }
+    }
+
+    // MARK: - 2B. Persistent 2-Click Interactive Blind Box, Keepsake, Confetti & Callouts
+
+    private struct CachedGiftTextLine {
+        let line: CTLine
+        let width: CGFloat
+        let ascent: CGFloat
+        let descent: CGFloat
+    }
+
+    private struct GiftTextCacheKey: Hashable {
+        let text: String
+        let style: Int
+    }
+
+    private static var giftTextCache: [GiftTextCacheKey: CachedGiftTextLine] = [:]
+    private static let giftPillFont: CTFont =
+        CTFontCreateUIFontForLanguage(.emphasizedSystem, 10.0, nil)
+        ?? CTFontCreateWithName("HelveticaNeue-Bold" as CFString, 10.0, nil)
+    private static let giftBannerFont: CTFont =
+        CTFontCreateUIFontForLanguage(.emphasizedSystem, 10.8, nil)
+        ?? CTFontCreateWithName("HelveticaNeue-Bold" as CFString, 10.8, nil)
+    private static let giftWhiteColor = CGColor(colorSpace: rgbSpace, components: [1.0, 0.99, 0.95, 1.0])!
+    private static let giftGoldColor = CGColor(colorSpace: rgbSpace, components: [1.0, 0.92, 0.54, 1.0])!
+
+    private static func cachedGiftTextLine(_ text: String, style: Int) -> CachedGiftTextLine {
+        let key = GiftTextCacheKey(text: text, style: style)
+        if let hit = giftTextCache[key] { return hit }
+        if giftTextCache.count >= 48 {
+            giftTextCache.removeAll(keepingCapacity: true)
+        }
+        let font = (style == 0) ? giftPillFont : giftBannerFont
+        let color = (style == 2) ? giftGoldColor : giftWhiteColor
+        let attrs: [CFString: Any] = [
+            kCTFontAttributeName: font,
+            kCTForegroundColorAttributeName: color
+        ]
+        let attrStr = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
+        let line = CTLineCreateWithAttributedString(attrStr)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        let created = CachedGiftTextLine(line: line, width: width, ascent: ascent, descent: descent)
+        giftTextCache[key] = created
+        return created
+    }
+
+    private static func drawFourPointSparkle(
+        in ctx: CGContext,
+        center: CGPoint,
+        radius: CGFloat,
+        color: (CGFloat, CGFloat, CGFloat, CGFloat)
+    ) {
+        guard radius > 0.4, color.3 > 0.01 else { return }
+        let inner = radius * 0.28
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: center.x, y: center.y - radius))
+        path.addQuadCurve(to: CGPoint(x: center.x + radius, y: center.y), control: CGPoint(x: center.x + inner, y: center.y - inner))
+        path.addQuadCurve(to: CGPoint(x: center.x, y: center.y + radius), control: CGPoint(x: center.x + inner, y: center.y + inner))
+        path.addQuadCurve(to: CGPoint(x: center.x - radius, y: center.y), control: CGPoint(x: center.x - inner, y: center.y + inner))
+        path.addQuadCurve(to: CGPoint(x: center.x, y: center.y - radius), control: CGPoint(x: center.x - inner, y: center.y - inner))
+        path.closeSubpath()
+        ctx.setFillColor(red: color.0, green: color.1, blue: color.2, alpha: color.3)
+        ctx.addPath(path)
+        ctx.fillPath()
+    }
+
+    private static func drawInteractiveGiftAndConfetti(
+        in ctx: CGContext,
+        controller: ChristmasStageController,
+        stageRect: CGRect,
+        isDuo: Bool
+    ) {
+        let anchor = controller.giftAnchorPoint(in: stageRect, isDuo: isDuo)
+        let frozen = controller.lastSettled
+        let phase = controller.giftPhase
+        let elapsed = controller.giftPhaseElapsed
+
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+
+        switch phase {
+        case .hidden:
+            break
+
+        case .waitingUnopened:
+            // Smooth bouncy entrance pop-in over first 0.38s
+            let enterU = min(1.0, elapsed / 0.38)
+            let enterScale: CGFloat = enterU < 1.0
+                ? (0.28 + 0.72 * (1.0 - pow(1.0 - enterU, 3.0)) + sin(enterU * .pi) * 0.14)
+                : 1.0
+            // Lively periodic anticipation wiggle/hop every ~2.8s (frozen in deep sleep!)
+            var tilt: CGFloat = 0
+            var hopY: CGFloat = 0
+            var squashX: CGFloat = 1.0
+            var squashY: CGFloat = 1.0
+            var sparkleGlow: CGFloat = 0
+            if !frozen {
+                let cycle = elapsed.truncatingRemainder(dividingBy: 2.8)
+                if cycle < 0.68 {
+                    let u = cycle / 0.68
+                    let env = sin(u * .pi)
+                    tilt = sin(u * .pi * 4.0) * 0.095 * env
+                    hopY = -abs(sin(u * .pi * 2.0)) * 4.2 * env
+                    squashX = 1.0 - 0.06 * env * abs(sin(u * .pi * 2.0))
+                    squashY = 1.0 + 0.07 * env * abs(sin(u * .pi * 2.0))
+                    sparkleGlow = env
+                } else {
+                    // Subtle warm ambient pulse
+                    sparkleGlow = 0.25 + 0.20 * (0.5 + 0.5 * sin(controller.giftWobblePhase))
+                }
+            }
+
+            drawInteractive3DBox(
+                in: ctx,
+                anchor: anchor,
+                scaleX: enterScale * squashX,
+                scaleY: enterScale * squashY,
+                tilt: tilt,
+                hopY: hopY,
+                lidLift: 0,
+                lidTilt: 0,
+                lidOffsetX: 0,
+                lidAlpha: 1.0,
+                boxAlpha: 1.0,
+                rimGlow: frozen ? 0.26 : (0.34 + sparkleGlow * 0.24),
+                peekGlow: 0
+            )
+
+            // Twinkling golden 4-point sparkles around the unopened gift when awake
+            if !frozen {
+                let sPhase = controller.giftWobblePhase
+                let stars: [(dx: CGFloat, dy: CGFloat, phaseOff: CGFloat, maxR: CGFloat)] = [
+                    (-18.5, -34.0, 0.0, 4.4),
+                    (22.5, -36.5, 2.1, 4.0),
+                    (19.0, -14.5, 4.2, 3.3)
+                ]
+                for st in stars {
+                    let tw = max(0, sin(sPhase * 1.45 + st.phaseOff))
+                    let r = st.maxR * (0.35 + 0.65 * tw) * enterScale
+                    drawFourPointSparkle(
+                        in: ctx,
+                        center: CGPoint(x: anchor.x + st.dx, y: anchor.y + st.dy + hopY * 0.5),
+                        radius: r,
+                        color: (1.0, 0.93, 0.52, 0.45 + 0.52 * tw)
+                    )
+                }
+            }
+
+        case .pouncedOnce:
+            // Click 1: playful tilt/squash + loosened lid popping slightly up + warm golden glow peeking out!
+            let hitU = min(1.0, elapsed / 0.42)
+            let damped = exp(-hitU * 3.8)
+            let tilt: CGFloat = frozen
+                ? -0.05
+                : (-0.05 + sin(hitU * .pi * 3.5) * 0.13 * damped + sin(controller.giftWobblePhase * 0.85) * 0.032)
+            let squash = frozen ? 0.0 : (sin(hitU * .pi * 2.0) * 0.10 * damped)
+            let lidLift: CGFloat = frozen ? 3.8 : (3.8 + sin(controller.giftWobblePhase * 1.1) * 1.1 + damped * 1.6)
+            let lidTilt: CGFloat = -0.14 - (frozen ? 0.0 : damped * 0.07)
+
+            drawInteractive3DBox(
+                in: ctx,
+                anchor: anchor,
+                scaleX: 1.0 + squash,
+                scaleY: 1.0 - squash * 0.9,
+                tilt: tilt,
+                hopY: frozen ? 0 : -abs(sin(hitU * .pi)) * 3.2 * damped,
+                lidLift: lidLift,
+                lidTilt: lidTilt,
+                lidOffsetX: -1.5,
+                lidAlpha: 1.0,
+                boxAlpha: 1.0,
+                rimGlow: frozen ? 0.35 : 0.62,
+                peekGlow: frozen ? 0.42 : (0.68 + 0.24 * sin(controller.giftWobblePhase * 1.6))
+            )
+
+            if !frozen {
+                let sPhase = controller.giftWobblePhase * 1.5
+                drawFourPointSparkle(
+                    in: ctx,
+                    center: CGPoint(x: anchor.x - 16.0, y: anchor.y - 39.0),
+                    radius: 4.8 * (0.6 + 0.4 * sin(sPhase)),
+                    color: (1.0, 0.95, 0.58, 0.95)
+                )
+                drawFourPointSparkle(
+                    in: ctx,
+                    center: CGPoint(x: anchor.x + 21.0, y: anchor.y - 38.0),
+                    radius: 4.4 * (0.6 + 0.4 * cos(sPhase + 1.1)),
+                    color: (1.0, 0.90, 0.44, 0.92)
+                )
+            }
+
+        case .unwrappedBurst:
+            // Click 2: lid flies off & fades, box dissolves smoothly, collectible prize hops out & lands on desk!
+            let u = max(0, min(1.0, elapsed / 1.40))
+            let boxAlpha = max(0, min(1.0, 1.0 - (u - 0.28) / 0.36))
+            let lidFlyU = min(1.0, u / 0.58)
+            let lidAlpha = max(0, 1.0 - lidFlyU * lidFlyU)
+            let lidOffsetX = -20.0 * lidFlyU
+            let lidLift = 44.0 * lidFlyU - 22.0 * lidFlyU * lidFlyU
+            let lidTilt = -0.22 - 1.35 * lidFlyU
+
+            if boxAlpha > 0.01 {
+                let popScale = 1.0 + sin(min(1.0, u / 0.22) * .pi) * 0.14
+                drawInteractive3DBox(
+                    in: ctx,
+                    anchor: anchor,
+                    scaleX: popScale,
+                    scaleY: 2.0 - popScale,
+                    tilt: 0,
+                    hopY: 0,
+                    lidLift: lidLift,
+                    lidTilt: lidTilt,
+                    lidOffsetX: lidOffsetX,
+                    lidAlpha: lidAlpha,
+                    boxAlpha: boxAlpha,
+                    rimGlow: 0.65 * boxAlpha,
+                    peekGlow: 0.85 * boxAlpha
+                )
+            }
+
+            if let prize = controller.activeGiftPrize {
+                let popU = min(1.0, u / 0.52)
+                let elasticScale: CGFloat = popU < 1.0
+                    ? (0.20 + 0.80 * (1.0 - pow(1.0 - popU, 3.0)) + sin(popU * .pi) * 0.28)
+                    : 1.0
+                let hopArc = sin(min(1.0, u / 0.72) * .pi) * 20.0
+                let baseCenter = CGPoint(x: anchor.x, y: anchor.y - 16.5)
+                let prizeCenter = CGPoint(x: baseCenter.x, y: baseCenter.y - hopArc)
+
+                // Soft celebration glow expanding behind popped keepsake
+                let glowAlpha = prize.isSecretRare ? 0.68 : (0.55 * (1.0 - u * 0.45))
+                drawSoftGlow(
+                    in: ctx,
+                    center: prizeCenter,
+                    radius: prize.isSecretRare ? 28.0 : 22.0,
+                    r: 1.0,
+                    g: 0.88,
+                    b: 0.38,
+                    alpha: glowAlpha
+                )
+
+                // Contact shadow fading in as box clears and keepsake lands
+                let shadowAlpha = max(0, min(0.24, (u - 0.30) * 0.6))
+                if shadowAlpha > 0.005 {
+                    ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: shadowAlpha)
+                    ctx.fillEllipse(in: CGRect(x: anchor.x - 14.5, y: anchor.y - 3.5, width: 29.0, height: 6.5))
+                }
+
+                ctx.saveGState()
+                ctx.translateBy(x: prizeCenter.x, y: prizeCenter.y)
+                ctx.scaleBy(x: 1.32 * elasticScale, y: 1.32 * elasticScale)
+                drawGiftPrizeIcon(
+                    in: ctx,
+                    prize: prize,
+                    center: .zero,
+                    haloPhase: frozen ? 0 : controller.garlandPhase * 0.85
+                )
+                ctx.restoreGState()
+            }
+
+        case .keepsakeResting:
+            if let prize = controller.activeGiftPrize {
+                var hopY: CGFloat = 0
+                var sx: CGFloat = 1.0
+                var sy: CGFloat = 1.0
+                if controller.keepsakeBounceTimer > 0 {
+                    let b = 1.0 - min(1.0, controller.keepsakeBounceTimer / 0.65)
+                    let hop = sin(b * .pi)
+                    let damp = exp(-b * 2.4)
+                    hopY = -hop * 12.5
+                    let squash = sin(b * .pi * 2.5) * 0.16 * damp
+                    sx = 1.0 + squash
+                    sy = 1.0 - squash * 0.85
+                }
+
+                // Ground contact shadow
+                let shadowScale = max(0.68, 1.0 + hopY * 0.022)
+                ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 0.24)
+                ctx.fillEllipse(in: CGRect(
+                    x: anchor.x - 14.5 * shadowScale,
+                    y: anchor.y - 3.5,
+                    width: 29.0 * shadowScale,
+                    height: 6.5 * shadowScale
+                ))
+
+                let center = CGPoint(x: anchor.x, y: anchor.y - 16.5 + hopY)
+                if prize.isSecretRare {
+                    drawSoftGlow(
+                        in: ctx,
+                        center: center,
+                        radius: 22.0,
+                        r: 1.0,
+                        g: 0.86,
+                        b: 0.34,
+                        alpha: frozen ? 0.28 : (0.34 + 0.12 * sin(controller.garlandPhase * 2.0))
+                    )
+                }
+
+                ctx.saveGState()
+                ctx.translateBy(x: center.x, y: center.y)
+                ctx.scaleBy(x: 1.32 * sx, y: 1.32 * sy)
+                drawGiftPrizeIcon(
+                    in: ctx,
+                    prize: prize,
+                    center: .zero,
+                    haloPhase: frozen ? 0 : controller.garlandPhase * 0.65
+                )
+                ctx.restoreGState()
+            }
+        }
+
+        // Lively confetti & 4-point star particles relative to the blind box anchor
+        if !controller.giftConfetti.isEmpty {
+            let palette: [(CGFloat, CGFloat, CGFloat)] = [
+                (0.92, 0.20, 0.27), // Ruby
+                (0.98, 0.82, 0.30), // Satin Gold
+                (0.18, 0.76, 0.42), // Emerald
+                (0.38, 0.80, 1.00), // Ice Cyan
+                (1.00, 0.98, 0.92)  // Snow Cream
+            ]
+            for (idx, p) in controller.giftConfetti.enumerated() {
+                let lifeFrac = max(0, min(1.0, 1.0 - p.age / max(0.05, p.lifetime)))
+                let fade = min(1.0, lifeFrac * 1.45)
+                guard fade > 0.01 else { continue }
+                let c = palette[abs(p.colorIndex) % palette.count]
+                let px = anchor.x + p.x
+                let py = anchor.y + p.y
+
+                ctx.saveGState()
+                ctx.translateBy(x: px, y: py)
+                ctx.rotate(by: p.rotation)
+                if idx % 3 == 0 {
+                    drawFourPointSparkle(
+                        in: ctx,
+                        center: .zero,
+                        radius: p.size * 0.78,
+                        color: (c.0, c.1, c.2, fade)
+                    )
+                } else {
+                    let w = p.size * 1.15
+                    let h = p.size * 0.56
+                    ctx.setFillColor(red: c.0, green: c.1, blue: c.2, alpha: fade)
+                    ctx.fill(CGRect(x: -w * 0.5, y: -h * 0.5, width: w, height: h))
+                }
+                ctx.restoreGState()
+            }
+        }
+
+        ctx.restoreGState()
+    }
+
+    private static func drawInteractive3DBox(
+        in ctx: CGContext,
+        anchor: CGPoint,
+        scaleX: CGFloat,
+        scaleY: CGFloat,
+        tilt: CGFloat,
+        hopY: CGFloat,
+        lidLift: CGFloat,
+        lidTilt: CGFloat,
+        lidOffsetX: CGFloat,
+        lidAlpha: CGFloat,
+        boxAlpha: CGFloat,
+        rimGlow: CGFloat,
+        peekGlow: CGFloat
+    ) {
+        let boxW: CGFloat = 30.0
+        let boxH: CGFloat = 24.0
+        let depthX: CGFloat = 6.8
+        let depthY: CGFloat = -4.6
+        let halfW = boxW * 0.5
+
+        ctx.saveGState()
+        ctx.setAlpha(boxAlpha)
+
+        // Soft ground contact shadow (shrinks slightly when box hops!)
+        let shadowScale = max(0.75, 1.0 + hopY * 0.03)
+        ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 0.26)
+        ctx.fillEllipse(in: CGRect(
+            x: anchor.x - 17.5 * shadowScale + 2.5,
+            y: anchor.y - 4.2,
+            width: 39.5 * shadowScale,
+            height: 8.2 * shadowScale
+        ))
+
+        // Warm golden festive rim halo behind box
+        if rimGlow > 0.01 {
+            drawSoftGlow(
+                in: ctx,
+                center: CGPoint(x: anchor.x + 2.0, y: anchor.y - 18.0 + hopY),
+                radius: 28.0,
+                r: 1.0,
+                g: 0.85,
+                b: 0.36,
+                alpha: rimGlow
+            )
+        }
+
+        ctx.translateBy(x: anchor.x, y: anchor.y + hopY)
+        ctx.rotate(by: tilt)
+        ctx.scaleBy(x: scaleX, y: scaleY)
+
+        // 1. 3D Right Side Face (#B21726 -> #88101C)
+        let sidePath = CGMutablePath()
+        sidePath.move(to: CGPoint(x: halfW, y: 0))
+        sidePath.addLine(to: CGPoint(x: halfW + depthX, y: depthY))
+        sidePath.addLine(to: CGPoint(x: halfW + depthX, y: -boxH + depthY))
+        sidePath.addLine(to: CGPoint(x: halfW, y: -boxH))
+        sidePath.closeSubpath()
+
+        ctx.saveGState()
+        ctx.addPath(sidePath)
+        ctx.clip()
+        let sideColors = [
+            CGColor(colorSpace: rgbSpace, components: [0.70, 0.09, 0.15, 1.0])!, // #B21726
+            CGColor(colorSpace: rgbSpace, components: [0.54, 0.06, 0.11, 1.0])!
+        ] as CFArray
+        if let grad = CGGradient(colorsSpace: rgbSpace, colors: sideColors, locations: [0.0, 1.0]) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: halfW, y: -boxH),
+                end: CGPoint(x: halfW + depthX, y: 0),
+                options: []
+            )
+        }
+        ctx.restoreGState()
+
+        // Vertical gold satin ribbon on right 3D side
+        let sideRibbon = CGMutablePath()
+        sideRibbon.move(to: CGPoint(x: halfW + depthX * 0.36, y: depthY * 0.36))
+        sideRibbon.addLine(to: CGPoint(x: halfW + depthX * 0.68, y: depthY * 0.68))
+        sideRibbon.addLine(to: CGPoint(x: halfW + depthX * 0.68, y: -boxH + depthY * 0.68))
+        sideRibbon.addLine(to: CGPoint(x: halfW + depthX * 0.36, y: -boxH + depthY * 0.36))
+        sideRibbon.closeSubpath()
+        ctx.setFillColor(red: 0.85, green: 0.68, blue: 0.22, alpha: 0.98)
+        ctx.addPath(sideRibbon)
+        ctx.fillPath()
+
+        // Horizontal gold band on right 3D side
+        let sideBandY: CGFloat = -boxH * 0.50
+        let sideBand = CGMutablePath()
+        sideBand.move(to: CGPoint(x: halfW, y: sideBandY - 2.1))
+        sideBand.addLine(to: CGPoint(x: halfW + depthX, y: sideBandY - 2.1 + depthY))
+        sideBand.addLine(to: CGPoint(x: halfW + depthX, y: sideBandY + 2.1 + depthY))
+        sideBand.addLine(to: CGPoint(x: halfW, y: sideBandY + 2.1))
+        sideBand.closeSubpath()
+        ctx.addPath(sideBand)
+        ctx.fillPath()
+
+        ctx.setStrokeColor(red: 0.40, green: 0.04, blue: 0.08, alpha: 0.85)
+        ctx.setLineWidth(1.0)
+        ctx.addPath(sidePath)
+        ctx.strokePath()
+
+        // 2. Front Face (#D92332 -> #BA1625)
+        let frontRect = CGRect(x: -halfW, y: -boxH, width: boxW, height: boxH)
+        let frontPath = CGPath(roundedRect: frontRect, cornerWidth: 2.2, cornerHeight: 2.2, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(frontPath)
+        ctx.clip()
+        let frontColors = [
+            CGColor(colorSpace: rgbSpace, components: [0.89, 0.17, 0.24, 1.0])!,
+            CGColor(colorSpace: rgbSpace, components: [0.85, 0.14, 0.20, 1.0])!, // #D92332
+            CGColor(colorSpace: rgbSpace, components: [0.71, 0.09, 0.15, 1.0])!
+        ] as CFArray
+        if let grad = CGGradient(colorsSpace: rgbSpace, colors: frontColors, locations: [0.0, 0.52, 1.0]) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: -halfW, y: -boxH),
+                end: CGPoint(x: halfW, y: 0),
+                options: []
+            )
+        }
+        // Subtle glossy diagonal sheen
+        ctx.setFillColor(red: 1.0, green: 0.90, blue: 0.90, alpha: 0.14)
+        ctx.fill(CGRect(x: -halfW + 2.2, y: -boxH + 1.5, width: 5.5, height: boxH - 3.0))
+        ctx.restoreGState()
+
+        // Satin gold cross-ribbon on front face (#F2C94C)
+        ctx.setFillColor(red: 0.95, green: 0.79, blue: 0.30, alpha: 1.0)
+        ctx.fill(CGRect(x: -2.8, y: -boxH, width: 5.6, height: boxH))
+        ctx.fill(CGRect(x: -halfW, y: -boxH * 0.50 - 2.1, width: boxW, height: 4.2))
+        // Satin highlight stripe along vertical ribbon center
+        ctx.setFillColor(red: 1.0, green: 0.94, blue: 0.68, alpha: 0.62)
+        ctx.fill(CGRect(x: -0.9, y: -boxH, width: 1.5, height: boxH))
+
+        ctx.setStrokeColor(red: 0.45, green: 0.05, blue: 0.09, alpha: 0.85)
+        ctx.setLineWidth(1.05)
+        ctx.addPath(frontPath)
+        ctx.strokePath()
+
+        // Warm golden interior peek glow when lid pops up after Click 1
+        if peekGlow > 0.01 {
+            drawSoftGlow(
+                in: ctx,
+                center: CGPoint(x: 2.0, y: -boxH - 1.5),
+                radius: 17.5,
+                r: 1.0,
+                g: 0.92,
+                b: 0.46,
+                alpha: peekGlow
+            )
+            ctx.setFillColor(red: 1.0, green: 0.94, blue: 0.62, alpha: min(0.95, peekGlow))
+            ctx.fillEllipse(in: CGRect(x: -halfW + 3.0, y: -boxH - 3.0, width: boxW - 4.0, height: 5.5))
+        }
+
+        // 3. 3D Overhanging Lid + Top Bevel + Lush Double-Loop Golden Satin Bow
+        if lidAlpha > 0.01 {
+            ctx.saveGState()
+            ctx.setAlpha(boxAlpha * lidAlpha)
+            ctx.translateBy(x: -halfW + lidOffsetX, y: -boxH - lidLift)
+            ctx.rotate(by: lidTilt)
+            ctx.translateBy(x: halfW, y: 0)
+
+            let lidW = boxW + 4.4
+            let lidHalfW = lidW * 0.5
+            let lidH: CGFloat = 6.8
+
+            // Top 3D parallelogram of lid
+            let lidTop = CGMutablePath()
+            lidTop.move(to: CGPoint(x: -lidHalfW, y: -lidH))
+            lidTop.addLine(to: CGPoint(x: -lidHalfW + depthX, y: -lidH + depthY))
+            lidTop.addLine(to: CGPoint(x: lidHalfW + depthX, y: -lidH + depthY))
+            lidTop.addLine(to: CGPoint(x: lidHalfW, y: -lidH))
+            lidTop.closeSubpath()
+            ctx.setFillColor(red: 0.92, green: 0.22, blue: 0.29, alpha: 1.0)
+            ctx.addPath(lidTop)
+            ctx.fillPath()
+
+            // Top lid gold cross-ribbon stripes
+            let topRibV = CGMutablePath()
+            topRibV.move(to: CGPoint(x: -2.9, y: -lidH))
+            topRibV.addLine(to: CGPoint(x: -2.9 + depthX, y: -lidH + depthY))
+            topRibV.addLine(to: CGPoint(x: 2.9 + depthX, y: -lidH + depthY))
+            topRibV.addLine(to: CGPoint(x: 2.9, y: -lidH))
+            topRibV.closeSubpath()
+            ctx.setFillColor(red: 0.98, green: 0.84, blue: 0.36, alpha: 1.0)
+            ctx.addPath(topRibV)
+            ctx.fillPath()
+
+            let topRibH = CGMutablePath()
+            topRibH.move(to: CGPoint(x: -lidHalfW + depthX * 0.36, y: -lidH + depthY * 0.36))
+            topRibH.addLine(to: CGPoint(x: lidHalfW + depthX * 0.36, y: -lidH + depthY * 0.36))
+            topRibH.addLine(to: CGPoint(x: lidHalfW + depthX * 0.68, y: -lidH + depthY * 0.68))
+            topRibH.addLine(to: CGPoint(x: -lidHalfW + depthX * 0.68, y: -lidH + depthY * 0.68))
+            topRibH.closeSubpath()
+            ctx.addPath(topRibH)
+            ctx.fillPath()
+
+            ctx.setStrokeColor(red: 0.50, green: 0.06, blue: 0.11, alpha: 0.82)
+            ctx.setLineWidth(0.95)
+            ctx.addPath(lidTop)
+            ctx.strokePath()
+
+            // Lid 3D right edge
+            let lidSide = CGMutablePath()
+            lidSide.move(to: CGPoint(x: lidHalfW, y: 0.5))
+            lidSide.addLine(to: CGPoint(x: lidHalfW + depthX, y: 0.5 + depthY))
+            lidSide.addLine(to: CGPoint(x: lidHalfW + depthX, y: -lidH + depthY))
+            lidSide.addLine(to: CGPoint(x: lidHalfW, y: -lidH))
+            lidSide.closeSubpath()
+            ctx.setFillColor(red: 0.68, green: 0.09, blue: 0.14, alpha: 1.0)
+            ctx.addPath(lidSide)
+            ctx.fillPath()
+            ctx.setStrokeColor(red: 0.42, green: 0.04, blue: 0.08, alpha: 0.82)
+            ctx.setLineWidth(0.95)
+            ctx.addPath(lidSide)
+            ctx.strokePath()
+
+            // Lid front skirt
+            let lidFrontRect = CGRect(x: -lidHalfW, y: -lidH, width: lidW, height: lidH + 0.5)
+            let lidFrontPath = CGPath(roundedRect: lidFrontRect, cornerWidth: 1.8, cornerHeight: 1.8, transform: nil)
+            ctx.setFillColor(red: 0.88, green: 0.16, blue: 0.23, alpha: 1.0)
+            ctx.addPath(lidFrontPath)
+            ctx.fillPath()
+            ctx.setFillColor(red: 0.96, green: 0.81, blue: 0.32, alpha: 1.0)
+            ctx.fill(CGRect(x: -2.9, y: -lidH, width: 5.8, height: lidH + 0.5))
+            ctx.setStrokeColor(red: 0.46, green: 0.05, blue: 0.10, alpha: 0.85)
+            ctx.setLineWidth(1.0)
+            ctx.addPath(lidFrontPath)
+            ctx.strokePath()
+
+            // Lush double-loop golden satin bow perched on top center of lid
+            let bowCenter = CGPoint(x: depthX * 0.48, y: -lidH + depthY * 0.48)
+            let bowLift = min(2.4, lidLift * 0.35)
+            ctx.saveGState()
+            ctx.translateBy(x: bowCenter.x, y: bowCenter.y - bowLift)
+
+            // Back loops (slightly deeper gold)
+            for sign: CGFloat in [-1, 1] {
+                let backLoop = CGMutablePath()
+                backLoop.move(to: .zero)
+                backLoop.addCurve(
+                    to: CGPoint(x: sign * 11.2, y: -5.8),
+                    control1: CGPoint(x: sign * 3.5, y: -9.8),
+                    control2: CGPoint(x: sign * 12.0, y: -9.6)
+                )
+                backLoop.addCurve(
+                    to: .zero,
+                    control1: CGPoint(x: sign * 10.6, y: -1.4),
+                    control2: CGPoint(x: sign * 4.2, y: 0.6)
+                )
+                backLoop.closeSubpath()
+                ctx.setFillColor(red: 0.92, green: 0.72, blue: 0.20, alpha: 1.0)
+                ctx.addPath(backLoop)
+                ctx.fillPath()
+                ctx.setStrokeColor(red: 0.66, green: 0.46, blue: 0.08, alpha: 0.85)
+                ctx.setLineWidth(0.95)
+                ctx.addPath(backLoop)
+                ctx.strokePath()
+            }
+
+            // Front fuller satin loops (#F2C94C -> #FFE88E)
+            for sign: CGFloat in [-1, 1] {
+                let frontLoop = CGMutablePath()
+                frontLoop.move(to: .zero)
+                frontLoop.addCurve(
+                    to: CGPoint(x: sign * 8.6, y: -3.2),
+                    control1: CGPoint(x: sign * 2.2, y: -7.8),
+                    control2: CGPoint(x: sign * 9.5, y: -7.0)
+                )
+                frontLoop.addCurve(
+                    to: .zero,
+                    control1: CGPoint(x: sign * 7.8, y: 0.6),
+                    control2: CGPoint(x: sign * 3.2, y: 1.2)
+                )
+                frontLoop.closeSubpath()
+                ctx.setFillColor(red: 0.99, green: 0.86, blue: 0.40, alpha: 1.0)
+                ctx.addPath(frontLoop)
+                ctx.fillPath()
+                ctx.setStrokeColor(red: 0.72, green: 0.50, blue: 0.10, alpha: 0.80)
+                ctx.setLineWidth(0.85)
+                ctx.addPath(frontLoop)
+                ctx.strokePath()
+            }
+
+            // Center satin knot jewel
+            let knotRect = CGRect(x: -2.8, y: -2.6, width: 5.6, height: 4.8)
+            let knotPath = CGPath(roundedRect: knotRect, cornerWidth: 1.6, cornerHeight: 1.6, transform: nil)
+            ctx.setFillColor(red: 1.0, green: 0.91, blue: 0.50, alpha: 1.0)
+            ctx.addPath(knotPath)
+            ctx.fillPath()
+            ctx.setStrokeColor(red: 0.70, green: 0.48, blue: 0.08, alpha: 0.85)
+            ctx.setLineWidth(0.85)
+            ctx.addPath(knotPath)
+            ctx.strokePath()
+
+            ctx.restoreGState()
+            ctx.restoreGState()
+        }
+
+        ctx.restoreGState()
+    }
+
+    private static func drawInteractiveGiftCallouts(
+        in ctx: CGContext,
+        controller: ChristmasStageController,
+        stageRect: CGRect,
+        isDuo: Bool,
+        flipped: Bool
+    ) {
+        guard !controller.lastSettled else { return }
+        let rawAnchor = controller.giftAnchorPoint(in: stageRect, isDuo: isDuo)
+        let displayX = flipped ? (stageRect.width - rawAnchor.x) : rawAnchor.x
+
+        ctx.saveGState()
+
+        // 1. Crisp bobbing "Click to open!" pill while blind box awaits Click 1 or Click 2
+        if controller.giftPhase == .waitingUnopened || controller.giftPhase == .pouncedOnce {
+            let enterAlpha = min(1.0, controller.giftPhaseElapsed / 0.25)
+            let isPounced = (controller.giftPhase == .pouncedOnce)
+            let bob = sin(controller.giftWobblePhase * 1.15) * (isPounced ? 1.4 : 1.8)
+            let hintText = L10n.christmasGiftTapToOpenHint
+            let tl = cachedGiftTextLine(hintText, style: 0)
+            let pillW = max(56.0, tl.width + 16.0)
+            let pillH: CGFloat = 18.0
+            let clampedCX = max(stageRect.minX + pillW * 0.5 + 6.0, min(stageRect.maxX - pillW * 0.5 - 6.0, displayX + (flipped ? -2.0 : 2.0)))
+            let pillCY = rawAnchor.y - (isPounced ? 63.0 : 57.0) + bob
+
+            ctx.saveGState()
+            ctx.setAlpha(enterAlpha)
+            let pillRect = CGRect(x: clampedCX - pillW * 0.5, y: pillCY - pillH * 0.5, width: pillW, height: pillH)
+            let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillH * 0.5, cornerHeight: pillH * 0.5, transform: nil)
+
+            // Soft drop shadow
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: 1.5)
+            ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 0.28)
+            ctx.addPath(pillPath)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            // Festive deep-ruby pill with warm satin-gold rim
+            ctx.setFillColor(red: 0.58, green: 0.08, blue: 0.14, alpha: 0.92)
+            ctx.addPath(pillPath)
+            ctx.fillPath()
+            ctx.setStrokeColor(red: 0.96, green: 0.81, blue: 0.34, alpha: 0.95)
+            ctx.setLineWidth(1.1)
+            ctx.addPath(pillPath)
+            ctx.strokePath()
+
+            // Tiny pointer triangle under pill pointing toward bow
+            let arrowX = max(pillRect.minX + 10.0, min(pillRect.maxX - 10.0, displayX))
+            let arrow = CGMutablePath()
+            arrow.move(to: CGPoint(x: arrowX - 3.2, y: pillRect.maxY - 0.5))
+            arrow.addLine(to: CGPoint(x: arrowX + 3.2, y: pillRect.maxY - 0.5))
+            arrow.addLine(to: CGPoint(x: arrowX, y: pillRect.maxY + 3.0))
+            arrow.closeSubpath()
+            ctx.setFillColor(red: 0.58, green: 0.08, blue: 0.14, alpha: 0.92)
+            ctx.addPath(arrow)
+            ctx.fillPath()
+
+            ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            ctx.textPosition = CGPoint(
+                x: clampedCX - tl.width * 0.5,
+                y: pillCY + (tl.ascent - tl.descent) * 0.5
+            )
+            CTLineDraw(tl.line, ctx)
+            ctx.restoreGState()
+        }
+
+        // 2. Floating prize discovery / tap banner (raised cleanly above popping keepsake & star halo!)
+        if controller.giftBannerTimer > 0, let bannerText = controller.giftBannerText, !bannerText.isEmpty {
+            let isRare = controller.activeGiftPrize?.isSecretRare ?? false
+            let fadeOut = min(1.0, controller.giftBannerTimer / 0.45)
+            let fadeIn = min(1.0, max(0.25, (3.25 - controller.giftBannerTimer) / 0.18))
+            let alpha = max(0, min(1.0, min(fadeIn, fadeOut)))
+            let floatLift = min(1.0, max(0, (3.2 - controller.giftBannerTimer) / 3.2)) * 9.0
+
+            let tl = cachedGiftTextLine(bannerText, style: isRare ? 2 : 1)
+            let padX: CGFloat = 10.0
+            let bannerW = min(stageRect.width - 14.0, tl.width + padX * 2.0)
+            let bannerH: CGFloat = 22.0
+            let clampedCX = max(stageRect.minX + bannerW * 0.5 + 7.0, min(stageRect.maxX - bannerW * 0.5 - 7.0, displayX))
+            let bannerCY = max(stageRect.minY + 18.0, rawAnchor.y - 80.0 - floatLift)
+
+            ctx.saveGState()
+            ctx.setAlpha(alpha)
+            let rect = CGRect(x: clampedCX - bannerW * 0.5, y: bannerCY - bannerH * 0.5, width: bannerW, height: bannerH)
+            let path = CGPath(roundedRect: rect, cornerWidth: bannerH * 0.5, cornerHeight: bannerH * 0.5, transform: nil)
+
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: 1.6)
+            ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 0.30)
+            ctx.addPath(path)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            if isRare {
+                ctx.setFillColor(red: 0.24, green: 0.14, blue: 0.04, alpha: 0.94)
+            } else {
+                ctx.setFillColor(red: 0.18, green: 0.08, blue: 0.10, alpha: 0.92)
+            }
+            ctx.addPath(path)
+            ctx.fillPath()
+            ctx.setStrokeColor(red: 0.98, green: 0.82, blue: 0.34, alpha: isRare ? 1.0 : 0.90)
+            ctx.setLineWidth(isRare ? 1.35 : 1.05)
+            ctx.addPath(path)
+            ctx.strokePath()
+
+            ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            ctx.textPosition = CGPoint(
+                x: clampedCX - tl.width * 0.5,
+                y: bannerCY + (tl.ascent - tl.descent) * 0.5
+            )
+            CTLineDraw(tl.line, ctx)
+            ctx.restoreGState()
         }
 
         ctx.restoreGState()
@@ -2250,7 +3146,12 @@ enum ChristmasStageRenderer {
         ctx.restoreGState()
     }
 
-    private static func drawGiftPrizeIcon(in ctx: CGContext, prize: ChristmasGiftPrize, center: CGPoint) {
+    private static func drawGiftPrizeIcon(
+        in ctx: CGContext,
+        prize: ChristmasGiftPrize,
+        center: CGPoint,
+        haloPhase: CGFloat = 0
+    ) {
         ctx.saveGState()
         ctx.translateBy(x: center.x, y: center.y)
         ctx.setLineCap(.round)
@@ -2258,136 +3159,423 @@ enum ChristmasStageRenderer {
 
         switch prize {
         case .tunaCan:
-            // Festive Tuna Can (圣诞金枪鱼罐头)
-            let canRect = CGRect(x: -9.5, y: -5.2, width: 19.0, height: 11.2)
-            let canPath = CGPath(roundedRect: canRect, cornerWidth: 3.0, cornerHeight: 3.0, transform: nil)
-            ctx.setFillColor(red: 0.84, green: 0.16, blue: 0.22, alpha: 1.0)
+            // 1. Festive red-and-gold ring-pull gourmet tuna can with fish emblem & metallic rim highlight
+            let canRect = CGRect(x: -10.5, y: -5.0, width: 21.0, height: 12.2)
+            let canPath = CGPath(roundedRect: canRect, cornerWidth: 3.4, cornerHeight: 3.4, transform: nil)
+            ctx.saveGState()
             ctx.addPath(canPath)
+            ctx.clip()
+            let canColors = [
+                CGColor(colorSpace: rgbSpace, components: [0.92, 0.20, 0.26, 1.0])!,
+                CGColor(colorSpace: rgbSpace, components: [0.76, 0.11, 0.17, 1.0])!,
+                CGColor(colorSpace: rgbSpace, components: [0.58, 0.07, 0.12, 1.0])!
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: rgbSpace, colors: canColors, locations: [0.0, 0.55, 1.0]) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: canRect.minX, y: 0),
+                    end: CGPoint(x: canRect.maxX, y: 0),
+                    options: []
+                )
+            }
+            // Gold trim stripes top & bottom of label
+            ctx.setFillColor(red: 0.96, green: 0.80, blue: 0.30, alpha: 0.98)
+            ctx.fill(CGRect(x: canRect.minX, y: canRect.minY + 1.4, width: canRect.width, height: 1.5))
+            ctx.fill(CGRect(x: canRect.minX, y: canRect.maxY - 2.6, width: canRect.width, height: 1.5))
+            // Glossy vertical sheen
+            ctx.setFillColor(red: 1.0, green: 0.92, blue: 0.92, alpha: 0.22)
+            ctx.fill(CGRect(x: -7.5, y: canRect.minY, width: 3.2, height: canRect.height))
+            ctx.restoreGState()
+
+            ctx.setStrokeColor(red: 0.42, green: 0.05, blue: 0.09, alpha: 0.88)
+            ctx.setLineWidth(0.95)
+            ctx.addPath(canPath)
+            ctx.strokePath()
+
+            // Brushed metallic silver top lid + crisp pull-tab ring
+            let lidRect = CGRect(x: -10.5, y: -7.8, width: 21.0, height: 5.4)
+            ctx.setFillColor(red: 0.88, green: 0.91, blue: 0.95, alpha: 1.0)
+            ctx.fillEllipse(in: lidRect)
+            ctx.setStrokeColor(red: 0.54, green: 0.60, blue: 0.68, alpha: 0.95)
+            ctx.setLineWidth(0.95)
+            ctx.strokeEllipse(in: lidRect)
+            // Inner lid highlight arc
+            ctx.setStrokeColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.78)
+            ctx.setLineWidth(0.85)
+            ctx.strokeEllipse(in: lidRect.insetBy(dx: 2.2, dy: 1.1))
+            // Ring-pull tab popped slightly up
+            ctx.setStrokeColor(red: 0.78, green: 0.83, blue: 0.88, alpha: 1.0)
+            ctx.setLineWidth(1.35)
+            ctx.strokeEllipse(in: CGRect(x: 1.6, y: -10.2, width: 5.2, height: 4.0))
+            ctx.setFillColor(red: 0.60, green: 0.66, blue: 0.72, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -0.6, y: -6.2, width: 2.2, height: 1.6))
+
+            // Golden gourmet fish emblem centered on label
+            ctx.setFillColor(red: 1.0, green: 0.88, blue: 0.40, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -4.8, y: -0.9, width: 7.4, height: 4.0))
+            let tail = CGMutablePath()
+            tail.move(to: CGPoint(x: 2.0, y: 1.1))
+            tail.addLine(to: CGPoint(x: 5.2, y: -1.1))
+            tail.addLine(to: CGPoint(x: 5.2, y: 3.3))
+            tail.closeSubpath()
+            ctx.addPath(tail)
             ctx.fillPath()
-            ctx.setFillColor(red: 0.90, green: 0.93, blue: 0.96, alpha: 1.0)
-            ctx.fillEllipse(in: CGRect(x: -9.5, y: -7.5, width: 19.0, height: 4.8))
-            ctx.setStrokeColor(red: 0.62, green: 0.68, blue: 0.74, alpha: 0.95)
-            ctx.setLineWidth(1.0)
-            ctx.strokeEllipse(in: CGRect(x: -9.5, y: -7.5, width: 19.0, height: 4.8))
-            ctx.setFillColor(red: 0.98, green: 0.84, blue: 0.34, alpha: 1.0)
-            ctx.fillEllipse(in: CGRect(x: -4.2, y: -1.2, width: 8.4, height: 4.2))
+            ctx.setFillColor(red: 0.56, green: 0.08, blue: 0.12, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -3.2, y: 0.4, width: 1.2, height: 1.2))
 
         case .windupSnowman:
-            // Wind-Up Snowman (发条小雪人)
-            ctx.setFillColor(red: 0.97, green: 0.98, blue: 1.0, alpha: 1.0)
-            ctx.fillEllipse(in: CGRect(x: -6.8, y: -1.2, width: 13.6, height: 11.2))
-            ctx.fillEllipse(in: CGRect(x: -5.2, y: -8.6, width: 10.4, height: 9.0))
-            ctx.setStrokeColor(red: 0.74, green: 0.82, blue: 0.90, alpha: 0.9)
+            // 2. Plump snowman with crimson scarf, carrot nose, coal smile & golden wind-up key
+            // Golden butterfly wind-up key on its back (right side)
+            ctx.setStrokeColor(red: 0.86, green: 0.64, blue: 0.16, alpha: 1.0)
+            ctx.setLineWidth(1.55)
+            ctx.move(to: CGPoint(x: 5.2, y: 2.6))
+            ctx.addLine(to: CGPoint(x: 8.2, y: 2.6))
+            ctx.strokePath()
+            ctx.setStrokeColor(red: 0.98, green: 0.82, blue: 0.30, alpha: 1.0)
+            ctx.setLineWidth(1.45)
+            ctx.strokeEllipse(in: CGRect(x: 7.4, y: -0.6, width: 4.4, height: 3.2))
+            ctx.strokeEllipse(in: CGRect(x: 7.4, y: 2.6, width: 4.4, height: 3.2))
+
+            // Plump lower & upper snowballs with cool ice rim shading
+            let lowerRect = CGRect(x: -7.4, y: -1.2, width: 14.8, height: 11.4)
+            let headRect = CGRect(x: -5.6, y: -9.4, width: 11.2, height: 9.4)
+            ctx.setFillColor(red: 0.98, green: 0.99, blue: 1.0, alpha: 1.0)
+            ctx.fillEllipse(in: lowerRect)
+            ctx.setFillColor(red: 0.86, green: 0.92, blue: 0.98, alpha: 0.48)
+            ctx.fillEllipse(in: CGRect(x: -4.2, y: 3.4, width: 10.6, height: 6.2))
+            ctx.setFillColor(red: 0.98, green: 0.99, blue: 1.0, alpha: 1.0)
+            ctx.fillEllipse(in: headRect)
+
+            ctx.setStrokeColor(red: 0.68, green: 0.78, blue: 0.88, alpha: 0.95)
             ctx.setLineWidth(0.95)
-            ctx.strokeEllipse(in: CGRect(x: -6.8, y: -1.2, width: 13.6, height: 11.2))
-            ctx.strokeEllipse(in: CGRect(x: -5.2, y: -8.6, width: 10.4, height: 9.0))
-            // Red scarf & carrot nose
-            ctx.setFillColor(red: 0.86, green: 0.16, blue: 0.22, alpha: 1.0)
-            ctx.fill(CGRect(x: -4.8, y: -1.4, width: 9.6, height: 2.3))
-            ctx.setFillColor(red: 0.96, green: 0.52, blue: 0.14, alpha: 1.0)
-            ctx.fillEllipse(in: CGRect(x: -0.8, y: -4.8, width: 3.4, height: 1.8))
-            // Golden wind-up key on side
-            ctx.setStrokeColor(red: 0.94, green: 0.76, blue: 0.24, alpha: 1.0)
-            ctx.setLineWidth(1.3)
-            ctx.strokeEllipse(in: CGRect(x: 6.2, y: 1.2, width: 4.2, height: 4.2))
+            ctx.strokeEllipse(in: lowerRect)
+            ctx.strokeEllipse(in: headRect)
+
+            // Tiny cozy crimson scarf + hanging scarf tail
+            let scarfPath = CGPath(roundedRect: CGRect(x: -5.4, y: -1.6, width: 10.8, height: 2.8), cornerWidth: 1.2, cornerHeight: 1.2, transform: nil)
+            ctx.setFillColor(red: 0.88, green: 0.16, blue: 0.22, alpha: 1.0)
+            ctx.addPath(scarfPath)
+            ctx.fillPath()
+            let scarfTail = CGPath(roundedRect: CGRect(x: -4.4, y: 0.6, width: 2.6, height: 4.8), cornerWidth: 1.0, cornerHeight: 1.0, transform: nil)
+            ctx.addPath(scarfTail)
+            ctx.fillPath()
+            ctx.setFillColor(red: 0.98, green: 0.84, blue: 0.34, alpha: 0.95)
+            ctx.fill(CGRect(x: -4.4, y: 4.1, width: 2.6, height: 0.9))
+
+            // Coal buttons on tummy
+            ctx.setFillColor(red: 0.18, green: 0.20, blue: 0.24, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -0.9, y: 2.6, width: 1.8, height: 1.8))
+            ctx.fillEllipse(in: CGRect(x: -0.9, y: 5.8, width: 1.8, height: 1.8))
+
+            // Coal eyes + smiling coal dots
+            ctx.fillEllipse(in: CGRect(x: -2.9, y: -6.8, width: 1.6, height: 1.6))
+            ctx.fillEllipse(in: CGRect(x: 1.3, y: -6.8, width: 1.6, height: 1.6))
+            for (sx, sy): (CGFloat, CGFloat) in [(-2.1, -3.2), (-0.7, -2.5), (0.8, -2.5), (2.2, -3.2)] {
+                ctx.fillEllipse(in: CGRect(x: sx - 0.55, y: sy - 0.55, width: 1.1, height: 1.1))
+            }
+
+            // Bright orange carrot nose triangle
+            let carrot = CGMutablePath()
+            carrot.move(to: CGPoint(x: -0.4, y: -5.4))
+            carrot.addLine(to: CGPoint(x: 3.8, y: -4.5))
+            carrot.addLine(to: CGPoint(x: -0.4, y: -3.6))
+            carrot.closeSubpath()
+            ctx.setFillColor(red: 0.98, green: 0.50, blue: 0.12, alpha: 1.0)
+            ctx.addPath(carrot)
+            ctx.fillPath()
 
         case .gingerbreadCat:
-            // Cute iced gingerbread cat cookie (姜饼小猫)
-            for sign: CGFloat in [-1, 1] {
-                let ear = CGMutablePath()
-                ear.move(to: CGPoint(x: sign * 2.5, y: -6.5))
-                ear.addLine(to: CGPoint(x: sign * 7.8, y: -11.2))
-                ear.addLine(to: CGPoint(x: sign * 8.2, y: -4.2))
-                ear.closeSubpath()
-                ctx.setFillColor(red: 0.74, green: 0.44, blue: 0.20, alpha: 1.0)
-                ctx.addPath(ear)
-                ctx.fillPath()
+            // 3. Warm toasted gingerbread cat cookie with white royal-icing contour & red bow tie
+            let cookieOutline = CGMutablePath()
+            cookieOutline.move(to: CGPoint(x: -6.8, y: -5.8))
+            cookieOutline.addLine(to: CGPoint(x: -8.6, y: -11.0))
+            cookieOutline.addLine(to: CGPoint(x: -2.8, y: -7.6))
+            cookieOutline.addQuadCurve(to: CGPoint(x: 2.8, y: -7.6), control: CGPoint(x: 0, y: -8.4))
+            cookieOutline.addLine(to: CGPoint(x: 8.6, y: -11.0))
+            cookieOutline.addLine(to: CGPoint(x: 6.8, y: -5.8))
+            cookieOutline.addCurve(to: CGPoint(x: 8.6, y: 2.8), control1: CGPoint(x: 10.2, y: -3.2), control2: CGPoint(x: 10.2, y: 0.2))
+            cookieOutline.addCurve(to: CGPoint(x: 0, y: 8.6), control1: CGPoint(x: 6.6, y: 7.4), control2: CGPoint(x: 3.4, y: 8.6))
+            cookieOutline.addCurve(to: CGPoint(x: -8.6, y: 2.8), control1: CGPoint(x: -3.4, y: 8.6), control2: CGPoint(x: -6.6, y: 7.4))
+            cookieOutline.addCurve(to: CGPoint(x: -6.8, y: -5.8), control1: CGPoint(x: -10.2, y: 0.2), control2: CGPoint(x: -10.2, y: -3.2))
+            cookieOutline.closeSubpath()
+
+            // Toasted warm cookie gradient
+            ctx.saveGState()
+            ctx.addPath(cookieOutline)
+            ctx.clip()
+            let gColors = [
+                CGColor(colorSpace: rgbSpace, components: [0.80, 0.50, 0.24, 1.0])!,
+                CGColor(colorSpace: rgbSpace, components: [0.66, 0.37, 0.16, 1.0])!
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: rgbSpace, colors: gColors, locations: [0.0, 1.0]) {
+                ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: -11), end: CGPoint(x: 0, y: 9), options: [])
             }
-            let headRect = CGRect(x: -9.5, y: -8.0, width: 19.0, height: 15.5)
-            ctx.setFillColor(red: 0.76, green: 0.46, blue: 0.22, alpha: 1.0)
-            ctx.fillEllipse(in: headRect)
-            ctx.setStrokeColor(red: 0.98, green: 0.95, blue: 0.90, alpha: 0.95)
-            ctx.setLineWidth(1.3)
-            ctx.strokeEllipse(in: headRect)
+            ctx.restoreGState()
+
+            // Crisp piped white royal-icing edge contour
+            ctx.setStrokeColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 0.96)
+            ctx.setLineWidth(1.45)
+            ctx.addPath(cookieOutline)
+            ctx.strokePath()
+
+            // Piped icing eyes, rosy blush & happy cat "w" smile
             ctx.setFillColor(red: 0.99, green: 0.98, blue: 0.96, alpha: 1.0)
-            ctx.fillEllipse(in: CGRect(x: -4.5, y: -2.4, width: 2.2, height: 2.2))
-            ctx.fillEllipse(in: CGRect(x: 2.3, y: -2.4, width: 2.2, height: 2.2))
+            ctx.fillEllipse(in: CGRect(x: -4.6, y: -3.2, width: 2.3, height: 2.3))
+            ctx.fillEllipse(in: CGRect(x: 2.3, y: -3.2, width: 2.3, height: 2.3))
+            ctx.setFillColor(red: 0.96, green: 0.52, blue: 0.56, alpha: 0.72)
+            ctx.fillEllipse(in: CGRect(x: -6.8, y: -0.6, width: 2.6, height: 1.6))
+            ctx.fillEllipse(in: CGRect(x: 4.2, y: -0.6, width: 2.6, height: 1.6))
+            ctx.setStrokeColor(red: 0.99, green: 0.97, blue: 0.93, alpha: 0.98)
+            ctx.setLineWidth(1.15)
+            ctx.move(to: CGPoint(x: -2.4, y: 1.2))
+            ctx.addQuadCurve(to: CGPoint(x: 0, y: 1.4), control: CGPoint(x: -1.2, y: 2.8))
+            ctx.addQuadCurve(to: CGPoint(x: 2.4, y: 1.2), control: CGPoint(x: 1.2, y: 2.8))
+            ctx.strokePath()
+
+            // Festive crimson icing bow tie at chin
+            let bowL = CGMutablePath()
+            bowL.move(to: CGPoint(x: 0, y: 6.4))
+            bowL.addLine(to: CGPoint(x: -4.2, y: 4.4))
+            bowL.addLine(to: CGPoint(x: -4.2, y: 8.4))
+            bowL.closeSubpath()
+            let bowR = CGMutablePath()
+            bowR.move(to: CGPoint(x: 0, y: 6.4))
+            bowR.addLine(to: CGPoint(x: 4.2, y: 4.4))
+            bowR.addLine(to: CGPoint(x: 4.2, y: 8.4))
+            bowR.closeSubpath()
             ctx.setFillColor(red: 0.88, green: 0.16, blue: 0.24, alpha: 1.0)
-            ctx.fillEllipse(in: CGRect(x: -1.3, y: 0.2, width: 2.6, height: 2.0))
+            ctx.addPath(bowL)
+            ctx.addPath(bowR)
+            ctx.fillPath()
+            ctx.setFillColor(red: 0.98, green: 0.84, blue: 0.34, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -1.3, y: 5.1, width: 2.6, height: 2.6))
 
         case .candyCane:
-            // Glossy striped candy cane with festive bow (拐杖糖)
+            // 4. Glossy swirled red-and-white peppermint candy cane with tiny holly sprig
+            ctx.saveGState()
+            ctx.rotate(by: -0.14)
             let cane = CGMutablePath()
-            cane.move(to: CGPoint(x: -2.5, y: 9.5))
-            cane.addLine(to: CGPoint(x: -2.5, y: -4.5))
-            cane.addArc(center: CGPoint(x: 2.0, y: -4.5), radius: 4.5, startAngle: .pi, endAngle: 0.0, clockwise: false)
-            ctx.setStrokeColor(red: 0.99, green: 0.98, blue: 0.97, alpha: 1.0)
-            ctx.setLineWidth(4.8)
+            cane.move(to: CGPoint(x: -2.6, y: 9.8))
+            cane.addLine(to: CGPoint(x: -2.6, y: -4.4))
+            cane.addArc(center: CGPoint(x: 2.2, y: -4.4), radius: 4.8, startAngle: .pi, endAngle: 0.08, clockwise: false)
+
+            // Crisp dark outline + creamy white sugar base
+            ctx.setStrokeColor(red: 0.56, green: 0.12, blue: 0.16, alpha: 0.45)
+            ctx.setLineWidth(6.4)
             ctx.addPath(cane)
             ctx.strokePath()
-            ctx.setStrokeColor(red: 0.88, green: 0.14, blue: 0.20, alpha: 0.98)
-            ctx.setLineWidth(4.2)
-            ctx.setLineDash(phase: 0, lengths: [3.2, 3.4])
+            ctx.setStrokeColor(red: 0.99, green: 0.98, blue: 0.97, alpha: 1.0)
+            ctx.setLineWidth(5.0)
+            ctx.addPath(cane)
+            ctx.strokePath()
+
+            // Peppermint ruby swirl stripes
+            ctx.setStrokeColor(red: 0.90, green: 0.14, blue: 0.21, alpha: 0.98)
+            ctx.setLineWidth(4.4)
+            ctx.setLineDash(phase: 0.8, lengths: [3.2, 3.3])
             ctx.addPath(cane)
             ctx.strokePath()
             ctx.setLineDash(phase: 0, lengths: [])
-            ctx.setFillColor(red: 0.18, green: 0.68, blue: 0.36, alpha: 1.0)
-            ctx.fillEllipse(in: CGRect(x: -6.5, y: -1.5, width: 4.0, height: 3.0))
-            ctx.fillEllipse(in: CGRect(x: -1.5, y: -1.5, width: 4.0, height: 3.0))
+
+            // Glossy sugar catchlight along outer edge
+            ctx.setStrokeColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.62)
+            ctx.setLineWidth(1.15)
+            ctx.move(to: CGPoint(x: -3.8, y: 8.2))
+            ctx.addLine(to: CGPoint(x: -3.8, y: -4.2))
+            ctx.strokePath()
+
+            // Festive holly sprig & berries tied at the crook
+            drawHollySprig(in: ctx, center: CGPoint(x: -2.4, y: -0.6), scale: 0.72)
+            ctx.restoreGState()
 
         case .snowGlobe:
-            // Mini Snow Globe (迷你水晶球)
-            let globeRect = CGRect(x: -8.5, y: -9.5, width: 17.0, height: 15.5)
-            ctx.setFillColor(red: 0.78, green: 0.90, blue: 0.98, alpha: 0.85)
-            ctx.fillEllipse(in: globeRect)
-            ctx.setStrokeColor(red: 0.96, green: 0.98, blue: 1.0, alpha: 0.95)
-            ctx.setLineWidth(1.2)
-            ctx.strokeEllipse(in: globeRect)
-            // Mini spruce inside globe
-            let pine = CGMutablePath()
-            pine.move(to: CGPoint(x: 0, y: -6.2))
-            pine.addLine(to: CGPoint(x: 4.2, y: 2.0))
-            pine.addLine(to: CGPoint(x: -4.2, y: 2.0))
-            pine.closeSubpath()
-            ctx.setFillColor(red: 0.16, green: 0.56, blue: 0.32, alpha: 1.0)
-            ctx.addPath(pine)
-            ctx.fillPath()
-            // Warm wooden base
-            ctx.setFillColor(red: 0.58, green: 0.26, blue: 0.14, alpha: 1.0)
-            ctx.fill(CGRect(x: -6.8, y: 4.4, width: 13.6, height: 4.6))
-
-        case .goldenLuckyCat:
-            // Secret Rare: Golden Lucky Cat (隐藏款·招财金猫)
-            drawFivePointStar(
-                in: ctx,
-                center: CGPoint(x: 0, y: -1.0),
-                outerRadius: 12.2,
-                innerRadius: 5.5,
-                fill: (1.0, 0.92, 0.44, 0.38),
-                stroke: (1.0, 0.86, 0.28, 0.55)
-            )
-            // Ears
-            for sign: CGFloat in [-1, 1] {
-                let ear = CGMutablePath()
-                ear.move(to: CGPoint(x: sign * 2.2, y: -6.2))
-                ear.addLine(to: CGPoint(x: sign * 7.2, y: -10.8))
-                ear.addLine(to: CGPoint(x: sign * 7.4, y: -4.0))
-                ear.closeSubpath()
-                ctx.setFillColor(red: 0.98, green: 0.78, blue: 0.22, alpha: 1.0)
-                ctx.addPath(ear)
+            // 5. Crystal glass dome on walnut pedestal with snow-dusted pine tree & floating snow specks
+            let globeRect = CGRect(x: -9.2, y: -10.4, width: 18.4, height: 16.4)
+            ctx.saveGState()
+            ctx.addEllipse(in: globeRect)
+            ctx.clip()
+            // Deep twilight crystal gradient inside dome
+            let domeColors = [
+                CGColor(colorSpace: rgbSpace, components: [0.34, 0.58, 0.82, 0.92])!,
+                CGColor(colorSpace: rgbSpace, components: [0.64, 0.84, 0.96, 0.92])!,
+                CGColor(colorSpace: rgbSpace, components: [0.92, 0.97, 1.00, 0.96])!
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: rgbSpace, colors: domeColors, locations: [0.0, 0.68, 1.0]) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: 0, y: globeRect.minY),
+                    end: CGPoint(x: 0, y: globeRect.maxY),
+                    options: []
+                )
+            }
+            // Snow drift floor inside globe
+            ctx.setFillColor(red: 0.98, green: 0.99, blue: 1.0, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -9.5, y: 2.2, width: 19.0, height: 6.0))
+            // Mini 2-tier snow-dusted pine tree inside globe
+            for (topY, botY, hw): (CGFloat, CGFloat, CGFloat) in [(-3.4, 3.2, 4.8), (-7.2, -1.2, 3.4)] {
+                let tier = CGMutablePath()
+                tier.move(to: CGPoint(x: 0, y: topY))
+                tier.addLine(to: CGPoint(x: hw, y: botY))
+                tier.addLine(to: CGPoint(x: -hw, y: botY))
+                tier.closeSubpath()
+                ctx.setFillColor(red: 0.13, green: 0.48, blue: 0.27, alpha: 1.0)
+                ctx.addPath(tier)
                 ctx.fillPath()
             }
-            let bodyRect = CGRect(x: -8.2, y: -7.2, width: 16.4, height: 15.6)
-            ctx.setFillColor(red: 0.98, green: 0.80, blue: 0.24, alpha: 1.0)
-            ctx.fillEllipse(in: bodyRect)
-            ctx.setStrokeColor(red: 0.76, green: 0.50, blue: 0.08, alpha: 0.95)
-            ctx.setLineWidth(1.15)
+            // Tiny golden tree topper star
+            ctx.setFillColor(red: 1.0, green: 0.88, blue: 0.34, alpha: 1.0)
+            ctx.fillEllipse(in: CGRect(x: -1.1, y: -8.3, width: 2.2, height: 2.2))
+            // Floating snow specks inside crystal dome
+            let drift = sin(haloPhase * 2.0) * 0.9
+            ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.95)
+            for (sx, sy, r): (CGFloat, CGFloat, CGFloat) in [
+                (-5.2, -5.6 + drift, 1.0), (5.0, -4.4 - drift, 1.1),
+                (-4.0, -0.6 - drift * 0.6, 0.9), (4.6, 0.2 + drift * 0.6, 0.95),
+                (-1.2, -8.8, 0.8)
+            ] {
+                ctx.fillEllipse(in: CGRect(x: sx - r, y: sy - r, width: r * 2.0, height: r * 2.0))
+            }
+            ctx.restoreGState()
+
+            // Glossy curved crystal highlight & glass rim
+            ctx.setStrokeColor(red: 0.96, green: 0.99, blue: 1.0, alpha: 0.95)
+            ctx.setLineWidth(1.25)
+            ctx.strokeEllipse(in: globeRect)
+            ctx.setStrokeColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.72)
+            ctx.setLineWidth(1.4)
+            let shine = CGMutablePath()
+            shine.addArc(center: CGPoint(x: 0, y: -2.2), radius: 6.8, startAngle: .pi * 1.12, endAngle: .pi * 1.44, clockwise: false)
+            ctx.addPath(shine)
+            ctx.strokePath()
+
+            // Walnut wooden pedestal + golden plaque
+            let baseRect = CGRect(x: -7.4, y: 4.4, width: 14.8, height: 5.2)
+            let basePath = CGPath(roundedRect: baseRect, cornerWidth: 1.8, cornerHeight: 1.8, transform: nil)
+            ctx.setFillColor(red: 0.48, green: 0.23, blue: 0.12, alpha: 1.0)
+            ctx.addPath(basePath)
+            ctx.fillPath()
+            ctx.setStrokeColor(red: 0.28, green: 0.12, blue: 0.06, alpha: 0.85)
+            ctx.setLineWidth(0.85)
+            ctx.addPath(basePath)
+            ctx.strokePath()
+            ctx.setFillColor(red: 0.96, green: 0.80, blue: 0.30, alpha: 1.0)
+            ctx.fill(CGRect(x: -3.2, y: 6.1, width: 6.4, height: 1.8))
+
+        case .goldenLuckyCat:
+            // 6. Secret Rare: Radiant gleaming gold Maneki-neko beckoning cat with raised paw,
+            // red collar, gold koban coin & subtle rotating star halo!
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: -1.0)
+            ctx.rotate(by: haloPhase)
+            drawFivePointStar(
+                in: ctx,
+                center: .zero,
+                outerRadius: 13.8,
+                innerRadius: 6.8,
+                fill: (1.0, 0.93, 0.46, 0.34),
+                stroke: (1.0, 0.84, 0.24, 0.62)
+            )
+            ctx.restoreGState()
+
+            // Raised beckoning right paw (waving gently when awake!)
+            let beckon = sin(haloPhase * 4.5) * 0.12
+            ctx.saveGState()
+            ctx.translateBy(x: 6.4, y: -1.5)
+            ctx.rotate(by: -0.35 + beckon)
+            let pawRect = CGRect(x: -2.4, y: -7.2, width: 4.8, height: 8.2)
+            let pawPath = CGPath(roundedRect: pawRect, cornerWidth: 2.3, cornerHeight: 2.3, transform: nil)
+            ctx.setFillColor(red: 1.0, green: 0.85, blue: 0.28, alpha: 1.0)
+            ctx.addPath(pawPath)
+            ctx.fillPath()
+            ctx.setStrokeColor(red: 0.74, green: 0.48, blue: 0.07, alpha: 0.92)
+            ctx.setLineWidth(0.95)
+            ctx.addPath(pawPath)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            // Pointed golden ears with soft sakura inner ears
+            for sign: CGFloat in [-1, 1] {
+                let ear = CGMutablePath()
+                ear.move(to: CGPoint(x: sign * 2.0, y: -6.8))
+                ear.addLine(to: CGPoint(x: sign * 7.2, y: -11.4))
+                ear.addLine(to: CGPoint(x: sign * 7.4, y: -4.2))
+                ear.closeSubpath()
+                ctx.setFillColor(red: 0.98, green: 0.80, blue: 0.24, alpha: 1.0)
+                ctx.addPath(ear)
+                ctx.fillPath()
+                ctx.setStrokeColor(red: 0.74, green: 0.48, blue: 0.08, alpha: 0.92)
+                ctx.setLineWidth(0.9)
+                ctx.addPath(ear)
+                ctx.strokePath()
+
+                let inner = CGMutablePath()
+                inner.move(to: CGPoint(x: sign * 3.4, y: -6.6))
+                inner.addLine(to: CGPoint(x: sign * 6.2, y: -9.5))
+                inner.addLine(to: CGPoint(x: sign * 6.2, y: -5.3))
+                inner.closeSubpath()
+                ctx.setFillColor(red: 0.96, green: 0.56, blue: 0.58, alpha: 0.85)
+                ctx.addPath(inner)
+                ctx.fillPath()
+            }
+
+            // Radiant gleaming metallic gold body & head silhouette
+            let bodyRect = CGRect(x: -8.2, y: -7.6, width: 16.4, height: 16.4)
+            ctx.saveGState()
+            ctx.addEllipse(in: bodyRect)
+            ctx.clip()
+            let goldColors = [
+                CGColor(colorSpace: rgbSpace, components: [1.00, 0.95, 0.58, 1.0])!,
+                CGColor(colorSpace: rgbSpace, components: [0.98, 0.80, 0.24, 1.0])!,
+                CGColor(colorSpace: rgbSpace, components: [0.82, 0.56, 0.08, 1.0])!
+            ] as CFArray
+            if let grad = CGGradient(colorsSpace: rgbSpace, colors: goldColors, locations: [0.0, 0.52, 1.0]) {
+                ctx.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: -6, y: -8),
+                    end: CGPoint(x: 6, y: 9),
+                    options: []
+                )
+            }
+            ctx.restoreGState()
+
+            ctx.setStrokeColor(red: 0.72, green: 0.46, blue: 0.06, alpha: 0.95)
+            ctx.setLineWidth(1.1)
             ctx.strokeEllipse(in: bodyRect)
-            // Red collar & gold coin
-            ctx.setFillColor(red: 0.86, green: 0.14, blue: 0.20, alpha: 1.0)
-            ctx.fill(CGRect(x: -5.8, y: 1.2, width: 11.6, height: 2.2))
-            ctx.setFillColor(red: 1.0, green: 0.94, blue: 0.58, alpha: 1.0)
-            ctx.fillEllipse(in: CGRect(x: -2.4, y: 3.0, width: 4.8, height: 4.8))
+
+            // Happy upturned arc eyes + cute whisker smile
+            ctx.setStrokeColor(red: 0.36, green: 0.20, blue: 0.04, alpha: 0.95)
+            ctx.setLineWidth(1.15)
+            for sign: CGFloat in [-1, 1] {
+                ctx.move(to: CGPoint(x: sign * 1.6, y: -2.8))
+                ctx.addQuadCurve(to: CGPoint(x: sign * 4.8, y: -2.8), control: CGPoint(x: sign * 3.2, y: -4.8))
+            }
+            ctx.strokePath()
+            // Rosy cheeks
+            ctx.setFillColor(red: 0.96, green: 0.44, blue: 0.42, alpha: 0.55)
+            ctx.fillEllipse(in: CGRect(x: -6.4, y: -1.4, width: 2.2, height: 1.4))
+            ctx.fillEllipse(in: CGRect(x: 4.2, y: -1.4, width: 2.2, height: 1.4))
+
+            // Crimson collar with golden bell
+            let collar = CGPath(roundedRect: CGRect(x: -6.4, y: 0.8, width: 12.8, height: 2.4), cornerWidth: 1.0, cornerHeight: 1.0, transform: nil)
+            ctx.setFillColor(red: 0.88, green: 0.14, blue: 0.20, alpha: 1.0)
+            ctx.addPath(collar)
+            ctx.fillPath()
+
+            // Gleaming gold oval Koban coin held on chest
+            let kobanRect = CGRect(x: -3.0, y: 2.6, width: 6.0, height: 6.2)
+            ctx.setFillColor(red: 1.0, green: 0.94, blue: 0.54, alpha: 1.0)
+            ctx.fillEllipse(in: kobanRect)
+            ctx.setStrokeColor(red: 0.72, green: 0.48, blue: 0.06, alpha: 0.95)
+            ctx.setLineWidth(0.9)
+            ctx.strokeEllipse(in: kobanRect)
+            // Tiny golden coin center mark
+            ctx.setStrokeColor(red: 0.76, green: 0.50, blue: 0.08, alpha: 0.9)
+            ctx.setLineWidth(0.8)
+            ctx.move(to: CGPoint(x: -1.2, y: 5.7))
+            ctx.addLine(to: CGPoint(x: 1.2, y: 5.7))
+            ctx.move(to: CGPoint(x: 0, y: 4.4))
+            ctx.addLine(to: CGPoint(x: 0, y: 7.0))
+            ctx.strokePath()
         }
 
         ctx.restoreGState()

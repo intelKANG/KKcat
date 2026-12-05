@@ -406,10 +406,17 @@ private struct OverlayPose {
         let permissionPillText: String
         let christmasActive: Bool
         let christmasSnow: Bool
+        let giftPhase: InteractiveGiftPhase
+        let activeGiftPrize: ChristmasGiftPrize?
     }
 
     let staticState: StaticState
     let hasAnimatingContent: Bool
+    let christmasMotionActive: Bool
+    let giftWobblePhase: CGFloat
+    let giftConfettiCount: Int
+    let giftBannerTimer: CGFloat
+    let keepsakeBounceTimer: CGFloat
 
     static func hasOverlayContent(duoEngine: DuoEngine, settings: CatSettings, status: InputEngineStatus) -> Bool {
         let left = duoEngine.leftPhysics
@@ -440,6 +447,10 @@ private struct OverlayPose {
         let left = duoEngine.leftPhysics
         let right = duoEngine.rightPhysics
         let isDuo = settings.duoMode
+        let stage = ChristmasStageController.shared
+        let xmasActive = settings.effectiveChristmasActive
+        let isSettled = duoEngine.isDeeplySettled
+        let motionActive = xmasActive && !isSettled && stage.hasActiveMotion
         staticState = StaticState(
             duoMode: isDuo,
             duoSpacing: settings.duoSpacing,
@@ -455,20 +466,41 @@ private struct OverlayPose {
             language: settings.language,
             showPermissionPill: status.needsAttention,
             permissionPillText: status.permissionPillText,
-            christmasActive: settings.effectiveChristmasActive,
-            christmasSnow: settings.christmasSnow
+            christmasActive: xmasActive,
+            christmasSnow: settings.christmasSnow,
+            giftPhase: xmasActive ? stage.giftPhase : .hidden,
+            activeGiftPrize: xmasActive ? stage.activeGiftPrize : nil
         )
         let hasOverriddenPaws = isDuo && (
             left.duoPawOverride.left != nil || left.duoPawOverride.right != nil
             || right.duoPawOverride.left != nil || right.duoPawOverride.right != nil
         )
         let hasKeycaps = !left.floatingKeycaps.isEmpty || (isDuo && !right.floatingKeycaps.isEmpty)
-        let hasChristmasOverlay = ChristmasStageController.shared.hasVisibleOverlay(isDeeplySettled: duoEngine.isDeeplySettled)
-        hasAnimatingContent = hasOverriddenPaws || !duoEngine.duoSparks.isEmpty || hasKeycaps || hasChristmasOverlay
+        hasAnimatingContent = hasOverriddenPaws || !duoEngine.duoSparks.isEmpty || hasKeycaps || motionActive
+        christmasMotionActive = motionActive
+        if motionActive {
+            giftWobblePhase = stage.giftWobblePhase
+            giftConfettiCount = stage.giftConfetti.count
+            giftBannerTimer = stage.giftBannerTimer
+            keepsakeBounceTimer = stage.keepsakeBounceTimer
+        } else {
+            giftWobblePhase = 0
+            giftConfettiCount = 0
+            giftBannerTimer = 0
+            keepsakeBounceTimer = 0
+        }
     }
 
     func visiblyDiffers(from previous: OverlayPose) -> Bool {
-        staticState != previous.staticState || hasAnimatingContent || previous.hasAnimatingContent
+        if staticState != previous.staticState { return true }
+        if hasAnimatingContent || previous.hasAnimatingContent { return true }
+        if christmasMotionActive || previous.christmasMotionActive {
+            if abs(giftWobblePhase - previous.giftWobblePhase) >= 0.005 { return true }
+            if giftConfettiCount != previous.giftConfettiCount { return true }
+            if abs(giftBannerTimer - previous.giftBannerTimer) >= 0.01 { return true }
+            if abs(keepsakeBounceTimer - previous.keepsakeBounceTimer) >= 0.005 { return true }
+        }
+        return false
     }
 }
 
@@ -478,6 +510,7 @@ final class CatCanvasView: NSView {
     var onRequestPermission: (() -> Void)?
     var onRightClickMenu: ((NSEvent) -> Void)?
     var onWakeActive: (() -> Void)?
+    var onChristmasGiftChanged: (() -> Void)?
 
     private var lastHoverCanvasPt: CGPoint?
     private var lastHoverWasPartner = false
@@ -1136,10 +1169,10 @@ final class CatCanvasView: NSView {
                 win.ignoresMouseEvents = !shouldCapture
             }
             let locked = settings.lockPosition && !optionHeld
-            if zone == .head || (zone == .body && !locked) {
-                setCustomCursor(.openHand)
-            } else if zone == .permissionPill {
+            if zone == .christmasGift || zone == .permissionPill {
                 setCustomCursor(.pointingHand)
+            } else if zone == .head || (zone == .body && !locked) {
+                setCustomCursor(.openHand)
             } else {
                 resetCursorIfNeeded()
             }
@@ -1197,6 +1230,10 @@ final class CatCanvasView: NSView {
             let zone = hit.zone
             if zone == .permissionPill {
                 onRequestPermission?()
+                return
+            }
+            if zone == .christmasGift {
+                handleChristmasGiftClick()
                 return
             }
 
@@ -1278,6 +1315,49 @@ final class CatCanvasView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         onRightClickMenu?(event)
+    }
+
+    private func handleChristmasGiftClick() {
+        let settings = CatSettings.shared
+        let outcome = ChristmasStageController.shared.handleGiftOrKeepsakeClick(settings: settings)
+        switch outcome {
+        case .none:
+            return
+        case .pounced:
+            duoEngine.leftPhysics.wakeGently()
+            if settings.duoMode {
+                duoEngine.rightPhysics.wakeGently()
+                duoEngine.triggerGiftPounce(unwrapped: false, prize: nil)
+            } else {
+                physics.triggerGiftPounce(unwrapped: false, prize: nil)
+            }
+            KeySoundEngine.shared.playHolidayChime(.bellTap)
+        case .unwrapped(let prize, let isNew):
+            duoEngine.leftPhysics.wakeGently()
+            if settings.duoMode {
+                duoEngine.rightPhysics.wakeGently()
+                duoEngine.triggerGiftPounce(unwrapped: true, prize: prize)
+            } else {
+                physics.triggerGiftPounce(unwrapped: true, prize: prize)
+            }
+            KeySoundEngine.shared.playHolidayChime(
+                prize.isSecretRare ? .treeStar : .giftUnwrap,
+                volume: isNew ? 0.80 : 0.72
+            )
+            onChristmasGiftChanged?()
+        case .keepsakeTapped(let prize):
+            duoEngine.leftPhysics.wakeGently()
+            if settings.duoMode {
+                duoEngine.rightPhysics.wakeGently()
+                duoEngine.triggerGiftPounce(unwrapped: false, prize: prize)
+            } else {
+                physics.triggerGiftPounce(unwrapped: false, prize: prize)
+            }
+            KeySoundEngine.shared.playHolidayChime(.bellTap, volume: 0.56)
+        }
+        invalidateCachedLayerPoses()
+        needsDisplay = true
+        onWakeActive?()
     }
 
     override func magnify(with event: NSEvent) {
@@ -1449,6 +1529,22 @@ final class OverlayWindow: NSPanel {
         setFrameOrigin(origin)
         catView.needsDisplay = true
         Self.saveWindowOrigin(origin)
+    }
+
+    /// Spawns a persistent interactive 3D Christmas blind box on the desk, wakes the
+    /// companion(s) from deep sleep if needed, plays a festive chime, and forces a render.
+    func spawnInteractiveChristmasGift() {
+        let settings = CatSettings.shared
+        catView.duoEngine.leftPhysics.wakeGently()
+        if settings.duoMode {
+            catView.duoEngine.rightPhysics.wakeGently()
+        }
+        ChristmasStageController.shared.spawnInteractiveGift(settings: settings)
+        KeySoundEngine.shared.playHolidayChime(.giftUnwrap)
+        catView.invalidateCachedLayerPoses()
+        catView.needsDisplay = true
+        catView.updateHoverAndClickThrough()
+        catView.onWakeActive?()
     }
 
     fileprivate static func saveWindowOrigin(_ origin: CGPoint) {

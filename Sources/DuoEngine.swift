@@ -239,6 +239,37 @@ final class DuoEngine {
 
     // MARK: - Social Interactions
 
+    /// Unified blind-box / desk keepsake paw pounce & joyful reaction for Solo & Duo modes.
+    func triggerGiftPounce(unwrapped: Bool, prize: ChristmasGiftPrize? = nil) {
+        let now = CACurrentMediaTime()
+        let settings = CatSettings.shared
+        leftLastActiveTime = now
+        if !settings.duoMode {
+            leftPhysics.triggerGiftPounce(unwrapped: unwrapped, prize: prize)
+            return
+        }
+
+        if interactionKind != .none {
+            cancelActiveInteraction()
+        }
+        rightLastActiveTime = now
+
+        if unwrapped {
+            leftPhysics.triggerGiftPounce(unwrapped: true, prize: prize)
+            rightPhysics.triggerGiftPounce(unwrapped: true, prize: prize)
+            if prize?.isSecretRare == true {
+                let midX = 188.0 + 0.5 * settings.duoSpacing.points
+                spawnHeart(at: CGPoint(x: midX - 10.0, y: 112.0))
+                spawnHeart(at: CGPoint(x: midX + 10.0, y: 104.0))
+            }
+        } else {
+            // Right cat sits right beside the right-front blind box and swats it playfully;
+            // left cat perks its ears and glances curiously toward the box!
+            rightPhysics.triggerGiftPounce(unwrapped: false, prize: prize)
+            leftPhysics.triggerGiftGlance(excited: prize != nil)
+        }
+    }
+
     /// Unified double-click playful interaction: triggers a duo social interaction in Duo Mode,
     /// or a joyful solo play bounce/wave in Solo Mode.
     func triggerInteractivePlay() {

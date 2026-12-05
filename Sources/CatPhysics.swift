@@ -422,13 +422,9 @@ final class CatSettings {
 
     @discardableResult
     func applyAnnualAutoChristmasOutfitIfNeeded(now: Date = Date()) -> Bool {
-        let isActive: Bool
-        switch christmasMode {
-        case .on:   isActive = true
-        case .off:  isActive = false
-        case .auto: isActive = HolidayCalendar.isWithinChristmasWindow(now)
+        guard HolidayCalendar.isChristmasActive(mode: christmasMode, now: now) else {
+            return false
         }
-        guard isActive else { return false }
         let currentYear = Calendar.autoupdatingCurrent.component(.year, from: now)
         guard currentYear > lastAutoChristmasDressYear else { return false }
         lastAutoChristmasDressYear = currentYear
@@ -759,6 +755,18 @@ final class CatPhysics {
         return CGPoint(x: pt.x + localKeyOffsetX, y: pt.y)
     }
 
+    /// Scales typing foreleg excursion gently (~0.78x) for Munchkin Dobby so his adorable short
+    /// dwarf forelegs stay crisp and proportional while typing.
+    private func typingPawTarget(for key: PhysicalKey, rest: CGPoint) -> CGPoint {
+        let raw = localKeyboardPoint(for: key)
+        guard assignedCoat == .munchkinDobby else { return raw }
+        let reachScale: CGFloat = 0.78
+        return CGPoint(
+            x: rest.x + (raw.x - rest.x) * reachScale,
+            y: rest.y + (raw.y - rest.y) * reachScale
+        )
+    }
+
     // Rest positions & 2.5D Magic Trackpad geometry
     static let seatAnchor = CGPoint(x: 184, y: 226)
     static let leftPawRest = CGPoint(x: 164, y: 235)
@@ -956,6 +964,12 @@ final class CatPhysics {
     private(set) var snackCheekPuff: CGFloat = 0
     private(set) var crossEyeAmount: CGFloat = 0
     private(set) var giftPrizeKind: ChristmasGiftPrize = .tunaCan
+    private(set) var giftPounceTimer: CGFloat = 0
+    private var giftPounceDuration: CGFloat = 0.55
+    private var giftPounceUnwrapped: Bool = false
+    private var giftPounceGlanceOnly: Bool = false
+    private var giftPounceUseRightPaw: Bool = true
+    private var giftPounceLocalTarget: CGPoint = CGPoint(x: 248, y: 264)
     private(set) var milkeeExclusiveIntroRemaining: Int = 0
     var isDuoInteractionActive: Bool = false
 
@@ -1020,7 +1034,11 @@ final class CatPhysics {
         var kinds = Self.universalSoloPlayKinds
         let settings = CatSettings.shared
         if settings.effectiveChristmasActive && settings.christmasInteractions {
-            kinds.append(contentsOf: Self.christmasSoloPlayKinds)
+            let allowLegacyGiftBox = ChristmasStageController.shared.giftPhase == .hidden
+            for k in Self.christmasSoloPlayKinds {
+                if k == .giftUnwrap && !allowLegacyGiftBox { continue }
+                kinds.append(k)
+            }
         }
         if includeMilkee {
             return [.snackMunch, .bellyUpCute] + kinds
@@ -1070,7 +1088,18 @@ final class CatPhysics {
         let petClose = max(petHeadIntensity * 1.0, petBodyIntensity * 0.62)
         let snuggleClose = duoSnuggleSquint * 0.96
         let sleepClose = max(min(1.0, sleepiness * 1.15), min(1.0, yawnAmount * 1.05))
-        return min(1.0, max(blinkProgress, max(petClose, max(snuggleClose, sleepClose))))
+        let baseClosure = min(1.0, max(blinkProgress, max(petClose, max(snuggleClose, sleepClose))))
+        if assignedCoat == .goldenDatou {
+            let isStartled = scruffDrag.value > 0.15
+                || huntIntensity.value > 0.25
+                || angerIntensity.value > 0.25
+                || dizzyIntensity.value > 0.15
+                || giftPounceTimer > 0.01
+            if !isStartled {
+                return max(0.045, baseClosure)
+            }
+        }
+        return baseClosure
     }
 
     var breathingOffset: CGFloat {
@@ -1088,6 +1117,7 @@ final class CatPhysics {
     var isDeeplySettled: Bool {
         !isMarqueeAnimating
             && !isSoloPlaying
+            && giftPounceTimer <= 0.005
             && bellyUpBlend <= 0.005 && snackCheekPuff <= 0.005 && accessoryJigglePhase <= 0.005
             && crossEyeAmount <= 0.005
             && keyGlow.isEmpty && floatingKeycaps.isEmpty && sparkles.isEmpty
@@ -1187,17 +1217,100 @@ final class CatPhysics {
         startSoloPlay(nextKind)
     }
 
-    /// Triggers the festive Christmas blind-box gift unwrapping solo play immediately.
+    /// Triggers the festive Christmas blind-box surprise on desk immediately.
     func triggerChristmasGiftNow() {
         wakeGently()
         if isSoloPlaying {
             cancelSoloPlay()
         }
         lastLocalInteractTime = CACurrentMediaTime()
-        startSoloPlay(.giftUnwrap)
+        ChristmasStageController.shared.spawnInteractiveGift()
+        triggerGiftPounce(unwrapped: false, prize: nil)
         if ChristmasStageController.shared.activeSkyEvent == nil {
             ChristmasStageController.shared.triggerSleighFlybyIfFestive(force: Double.random(in: 0..<1) < 0.35)
         }
+    }
+
+    /// Playful paw pounce & happy boba-pupil reaction when the user clicks the interactive
+    /// Christmas blind box or taps the resting desk keepsake.
+    func triggerGiftPounce(unwrapped: Bool, prize: ChristmasGiftPrize? = nil) {
+        wakeGently()
+        lastLocalInteractTime = CACurrentMediaTime()
+        if isSoloPlaying && (soloPlayKind == .giftUnwrap || soloPlayKind == .bellyUpCute) {
+            cancelSoloPlay()
+        }
+        if let prize {
+            giftPrizeKind = prize
+        }
+
+        let isDuo = (duoRole != .solo)
+        let stageRect = CGRect(
+            origin: .zero,
+            size: isDuo ? CatPhysics.duoCanvasSize : CatPhysics.soloCanvasSize
+        )
+        let anchor = ChristmasStageController.shared.giftAnchorPoint(in: stageRect, isDuo: isDuo)
+        let localGiftX = anchor.x - worldOffsetX
+        let useRightPaw = (localGiftX >= CatPhysics.seatAnchor.x)
+        let clampedX: CGFloat = useRightPaw
+            ? max(CatPhysics.rightPawRest.x - 16.0, min(CatPhysics.rightPawRest.x + 56.0, localGiftX - 18.0))
+            : max(CatPhysics.leftPawRest.x - 46.0, min(CatPhysics.leftPawRest.x + 16.0, localGiftX + 18.0))
+        let clampedY = max(218.0, min(264.0, anchor.y - 44.0))
+        giftPounceLocalTarget = CGPoint(x: clampedX, y: clampedY)
+        giftPounceUseRightPaw = useRightPaw
+        giftPounceUnwrapped = unwrapped
+        giftPounceGlanceOnly = false
+        giftPounceDuration = unwrapped ? 0.85 : 0.52
+        giftPounceTimer = giftPounceDuration
+
+        // Expressive kinetic squash, ear perk, and boba-pupil burst
+        let isRare = prize?.isSecretRare ?? false
+        bodySquash.velocity -= unwrapped ? (isRare ? 2.6 : 2.1) : 1.4
+        earTwitch.velocity += unwrapped ? 5.2 : 3.6
+        headOffsetY.velocity -= unwrapped ? 24.0 : 9.0
+        pupilScale.target = unwrapped ? (isRare ? 1.32 : 1.26) : 1.22
+        if assignedAccessory != .none {
+            accessoryJigglePhase = max(accessoryJigglePhase, unwrapped ? 0.55 : 0.35)
+        }
+
+        if unwrapped {
+            leftPaw.y.velocity -= 105
+            rightPaw.y.velocity -= 105
+            petHeadIntensity = max(petHeadIntensity, isRare ? 0.72 : 0.52)
+            let headX = CatPhysics.seatAnchor.x + bodyShiftX.value
+            let headY = 86.0 + headOffsetY.value
+            let offsets: [(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat)] = isRare
+                ? [(-38, 4, -18, -32), (-18, -12, -8, -40), (0, -18, 0, -44), (18, -12, 8, -40), (38, 4, 18, -32)]
+                : [(-34, 4, -14, -28), (0, -14, 0, -34), (34, 4, 14, -28)]
+            for o in offsets {
+                sparkles.append(PurrSparkle(
+                    position: CGPoint(x: headX + o.dx, y: headY + o.dy),
+                    velocity: CGPoint(x: o.vx, y: o.vy),
+                    isSleepZ: false
+                ))
+            }
+            if isRare {
+                ChristmasStageController.shared.triggerSleighFlybyIfFestive(force: true)
+            }
+        } else if useRightPaw {
+            rightPaw.y.velocity -= 62
+        } else {
+            leftPaw.y.velocity -= 62
+        }
+    }
+
+    /// Gentle curious glance toward the desk gift box (used by the partner buddy in Duo Mode).
+    func triggerGiftGlance(excited: Bool) {
+        wakeGently()
+        lastLocalInteractTime = CACurrentMediaTime()
+        let stageRect = CGRect(origin: .zero, size: CatPhysics.duoCanvasSize)
+        let anchor = ChristmasStageController.shared.giftAnchorPoint(in: stageRect, isDuo: true)
+        giftPounceLocalTarget = CGPoint(x: anchor.x - worldOffsetX, y: anchor.y - 36.0)
+        giftPounceUnwrapped = excited
+        giftPounceGlanceOnly = true
+        giftPounceDuration = excited ? 0.80 : 0.55
+        giftPounceTimer = giftPounceDuration
+        earTwitch.velocity -= excited ? 4.2 : 2.8
+        pupilScale.target = excited ? 1.24 : 1.16
     }
 
     private func startSoloPlay(_ kind: SoloPlayKind) {
@@ -1691,6 +1804,14 @@ final class CatPhysics {
             }
             return 1.0
         }()
+
+        if giftPounceTimer > 0 {
+            giftPounceTimer = max(0, giftPounceTimer - dt)
+        }
+        let giftPounceProgress: CGFloat = (giftPounceTimer > 0 && giftPounceDuration > 0.01)
+            ? max(0, min(1, 1.0 - giftPounceTimer / giftPounceDuration))
+            : 0
+        let giftPounceEnv: CGFloat = (giftPounceTimer > 0) ? sin(giftPounceProgress * .pi) : 0
 
         if isSoloPlaying {
             let t = soloPlayElapsed
@@ -2347,9 +2468,25 @@ final class CatPhysics {
             leftPawTyping = false
             leftPawOnMouse = false
         } else if let lk = leftKey {
-            leftPaw.target = localKeyboardPoint(for: lk)
+            leftPaw.target = typingPawTarget(for: lk, rest: CatPhysics.leftPawRest)
             leftPawTyping = true
             leftPawOnMouse = false
+        } else if giftPounceEnv > 0.01 && !giftPounceGlanceOnly && (giftPounceUnwrapped || !giftPounceUseRightPaw) {
+            leftPawOnMouse = false
+            if giftPounceUnwrapped {
+                leftPaw.target = CGPoint(
+                    x: CatPhysics.leftPawRest.x - 10.0 * giftPounceEnv,
+                    y: CatPhysics.leftPawRest.y - 32.0 * giftPounceEnv
+                )
+            } else {
+                let reach = sin(min(1.0, giftPounceProgress / 0.65) * .pi)
+                let bapDip = exp(-pow((giftPounceProgress - 0.36) / 0.14, 2.0)) * 14.0
+                leftPaw.target = CGPoint(
+                    x: CatPhysics.leftPawRest.x + (giftPounceLocalTarget.x - CatPhysics.leftPawRest.x) * reach,
+                    y: CatPhysics.leftPawRest.y + (giftPounceLocalTarget.y - CatPhysics.leftPawRest.y) * reach + bapDip
+                )
+            }
+            leftPawTyping = true
         } else if soloEnv > 0.01 {
             leftPawOnMouse = false
             switch soloPlayKind {
@@ -2493,7 +2630,22 @@ final class CatPhysics {
             rightPaw.target = CatPhysics.rightPawRest
             rightPawTyping = false
         } else if let rk = rightKey {
-            rightPaw.target = localKeyboardPoint(for: rk)
+            rightPaw.target = typingPawTarget(for: rk, rest: CatPhysics.rightPawRest)
+            rightPawTyping = true
+        } else if giftPounceEnv > 0.01 && !giftPounceGlanceOnly && (giftPounceUnwrapped || giftPounceUseRightPaw) {
+            if giftPounceUnwrapped {
+                rightPaw.target = CGPoint(
+                    x: CatPhysics.rightPawRest.x + 10.0 * giftPounceEnv,
+                    y: CatPhysics.rightPawRest.y - 32.0 * giftPounceEnv
+                )
+            } else {
+                let reach = sin(min(1.0, giftPounceProgress / 0.65) * .pi)
+                let bapDip = exp(-pow((giftPounceProgress - 0.36) / 0.14, 2.0)) * 14.0
+                rightPaw.target = CGPoint(
+                    x: CatPhysics.rightPawRest.x + (giftPounceLocalTarget.x - CatPhysics.rightPawRest.x) * reach,
+                    y: CatPhysics.rightPawRest.y + (giftPounceLocalTarget.y - CatPhysics.rightPawRest.y) * reach + bapDip
+                )
+            }
             rightPawTyping = true
         } else if soloEnv > 0.01 {
             switch soloPlayKind {
@@ -2841,6 +2993,15 @@ final class CatPhysics {
         if let yawOverride = duoHeadYawOverride {
             headYaw.target = max(-1.0, min(1.0, yawOverride))
             headPitch.target = max(-1.0, min(1.0, duoHeadPitchOverride ?? 0.05))
+        } else if giftPounceEnv > 0.01 && !isScruffDragging {
+            let gdx = max(-0.92, min(0.92, (giftPounceLocalTarget.x - eyeOriginCanvas.x) / 96.0))
+            let gdy: CGFloat = giftPounceUnwrapped
+                ? (0.12 - 0.32 * giftPounceEnv)
+                : max(-0.1, min(0.75, (giftPounceLocalTarget.y - eyeOriginCanvas.y) / 140.0))
+            headYaw.target = gdx * giftPounceEnv
+            headPitch.target = gdy * giftPounceEnv
+            soloTiltOverride = (giftPounceUnwrapped ? -gdx * 0.16 : gdx * 0.14) * giftPounceEnv
+            soloEyeGazeOverride = CGPoint(x: gdx * 0.95 * giftPounceEnv, y: gdy * 0.92 * giftPounceEnv)
         } else if soloEnv > 0.01 && soloPlayKind != .happyWave {
             switch soloPlayKind {
             case .yarnBall:
@@ -2993,7 +3154,9 @@ final class CatPhysics {
         eyeGaze.step(dt: dt, stiffness: 210 + hunt * 80, damping: 21)
 
         // Pupil dilation
-        if hindFootActive.value > 0.3 {
+        if giftPounceTimer > 0.01 {
+            pupilScale.target = giftPounceUnwrapped ? 1.28 : 1.22
+        } else if hindFootActive.value > 0.3 {
             pupilScale.target = 1.24
         } else if isSoloPlaying && soloPlayKind == .noseSnowflake && soloProgress < 0.68 {
             pupilScale.target = 1.18

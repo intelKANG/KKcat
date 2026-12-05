@@ -82,6 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !CatSettings.shared.fullScreenOverlay {
             CatSettings.shared.fullScreenOverlay = true
         }
+        CatSettings.shared.refreshSeasonalState()
+        _ = CatSettings.shared.applyAnnualAutoChristmasOutfitIfNeeded()
 
         overlayWindow = OverlayWindow()
         overlayWindow.applyEffectiveOpacity(hiddenByFullscreen: hiddenByFullscreen)
@@ -120,6 +122,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         catView.onWakeActive = { [weak self] in
             self?.wakeRenderLoopIfNeeded(forceActive: true)
+        }
+        catView.onChristmasGiftChanged = { [weak self] in
+            self?.handleChristmasGiftStateChanged()
         }
 
         setupWorkspaceObservers()
@@ -214,13 +219,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let autoPromptKey = "kkPaw.AutoPromptListenEventOnce"
         let legacyAutoPromptKey = "KKcat.AutoPromptListenEventOnce"
+        var willOpenPermissionGuide = false
         if UserDefaults.standard.bool(forKey: autoPromptKey) || UserDefaults.standard.bool(forKey: legacyAutoPromptKey) {
             UserDefaults.standard.removeObject(forKey: autoPromptKey)
             UserDefaults.standard.removeObject(forKey: legacyAutoPromptKey)
             if InputEngine.shared.status == .needsPermission {
+                willOpenPermissionGuide = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                     self?.showPermissionSettingsWithDragGuide()
                 }
+            }
+        }
+
+        if !CatSettings.shared.hasShownWelcomeGuide {
+            let delay: TimeInterval = willOpenPermissionGuide ? 0.95 : 0.60
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, !CatSettings.shared.hasShownWelcomeGuide else { return }
+                self.presentWelcomeGuide()
             }
         }
     }
@@ -412,6 +427,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settings = CatSettings.shared
         let wasActive = settings.effectiveChristmasActive
         let calendarChanged = settings.refreshSeasonalState()
+        let autoDressed = settings.applyAnnualAutoChristmasOutfitIfNeeded()
+        if autoDressed {
+            syncAssignedWardrobeToPhysics()
+        }
         let isActive = settings.effectiveChristmasActive
         let activeChanged = (wasActive != isActive)
 
@@ -419,14 +438,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ChristmasStageController.shared.resetAllEphemeralState()
         }
 
-        if activeChanged || calendarChanged || forceIconRefresh {
+        if activeChanged || calendarChanged || autoDressed || forceIconRefresh {
             statusItem?.button?.image = makeMenuBarCatIcon()
             overlayWindow?.catView.invalidateCachedLayerPoses()
             overlayWindow?.catView.needsDisplay = true
             if isActive {
-                wakeRenderLoopIfNeeded()
+                wakeRenderLoopIfNeeded(forceActive: autoDressed)
             }
         }
+    }
+
+    private func syncAssignedWardrobeToPhysics() {
+        guard let win = overlayWindow else { return }
+        let settings = CatSettings.shared
+        let duo = win.catView.duoEngine
+        duo.leftPhysics.assignedHat = settings.hat
+        duo.leftPhysics.assignedAccessory = settings.accessory
+        duo.rightPhysics.assignedHat = settings.partnerHat
+        duo.rightPhysics.assignedAccessory = settings.partnerAccessory
+    }
+
+    private func handleChristmasGiftStateChanged() {
+        statusItem?.menu?.update()
+        wakeRenderLoopIfNeeded(forceActive: true)
     }
 
     private func handleScreenParametersChanged() {
@@ -691,6 +725,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return .active60
         }
 
+        let christmasStage = ChristmasStageController.shared
+        let christmasBurstActive = settings.effectiveChristmasActive && (
+            christmasStage.giftPhase == .unwrappedBurst
+            || !christmasStage.giftConfetti.isEmpty
+            || christmasStage.keepsakeBounceTimer > 0
+        )
+
         let isFastActive = now < activeHoldUntil
             || (now - lastDirectInput) < 0.65
             || mouseNearPet
@@ -700,6 +741,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             || duo.isInteractionActive
             || duo.isAnySoloPlaying
             || partnerActive
+            || christmasBurstActive
             || physics.isMarqueeAnimating
             || !physics.keyGlow.isEmpty || !physics.floatingKeycaps.isEmpty || !physics.sparkles.isEmpty
             || physics.petHeadIntensity > 0.02 || physics.petBodyIntensity > 0.02
@@ -715,12 +757,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return preferredActiveCadence
         }
 
-        // Music vibing, distant cursor tracking, and active Christmas sky/star moments run at 24 FPS;
+        // Music vibing, distant cursor tracking, and active Christmas sky/star/gift moments run at 24 FPS;
         // quiet awake idle (including calm snowfall/garland) runs at .idleSlow (15 FPS);
         // deep sleep drops to .paused (0 Hz).
         let christmasHighlight = settings.effectiveChristmasActive && (
-            ChristmasStageController.shared.activeSkyTargetInCanvas != nil
-            || ChristmasStageController.shared.starCelebrateTimer > 0
+            christmasStage.activeSkyTargetInCanvas != nil
+            || christmasStage.starCelebrateTimer > 0
+            || christmasStage.giftPhase == .waitingUnopened
+            || christmasStage.giftPhase == .pouncedOnce
+            || christmasStage.giftBannerTimer > 0
         )
         if duo.isMusicVibing || mouseMoving || christmasHighlight {
             return .active24
@@ -829,7 +874,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let status = engine.status
         let settings = CatSettings.shared
 
-        let featuredCoats: [CatCoatTheme] = [.silverWuhua, .silverShaded, .tabbyMittens, .tabbyNaonao, .exoticMimi]
+        let featuredCoats: [CatCoatTheme] = [
+            .silverShaded,
+            .silverWuhua,
+            .tabbyMittens,
+            .tabbyNaonao,
+            .exoticMimi,
+            .chinchillaYige,
+            .munchkinDobby,
+            .goldenDatou,
+            .ragdollTagore
+        ]
         let classicCoats: [CatCoatTheme] = [.classicBlack, .siamese, .shorthair, .orangeWhite]
 
         func populateCoatItems(into targetMenu: NSMenu, selected: CatCoatTheme, action: Selector) {
@@ -850,7 +905,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        let roleEyes: [EyeColorTheme] = [.wuhuaEmerald, .emeraldSilver, .oliveMeadow, .naonaoJadeGreen, .mimiCopperAmber, .neonChartreuse, .siameseBlue]
+        let roleEyes: [EyeColorTheme] = [
+            .emeraldSilver,
+            .wuhuaEmerald,
+            .oliveMeadow,
+            .naonaoJadeGreen,
+            .mimiCopperAmber,
+            .yigeEmerald,
+            .dobbySeafoam,
+            .datouLakeGreen,
+            .tagoreOceanBlue,
+            .neonChartreuse,
+            .siameseBlue
+        ]
         let generalEyes: [EyeColorTheme] = [.warmAmber, .iceCyan, .referenceHazel]
 
         func populateEyeItems(into targetMenu: NSMenu, selected: EyeColorTheme, action: Selector) {
@@ -1016,7 +1083,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         deskAndSoundMenu.addItem(.separator())
-        deskAndSoundMenu.addItem(makeSectionHeader(L10n.typingAndPurrHeader))
+        deskAndSoundMenu.addItem(makeSectionHeader(L10n.typingSoundSectionHeader))
         for profile in KeySoundProfile.allCases {
             let item = NSMenuItem(
                 title: L10n.keySoundName(profile),
@@ -1029,6 +1096,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             deskAndSoundMenu.addItem(item)
         }
 
+        deskAndSoundMenu.addItem(.separator())
+        deskAndSoundMenu.addItem(makeSectionHeader(L10n.catPurrSectionHeader))
         let purrItem = NSMenuItem(
             title: L10n.catPurrSound,
             action: #selector(togglePurrSound),
@@ -1128,8 +1197,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         christmasMenu.addItem(.separator())
 
+        let randomOutfitItem = NSMenuItem(
+            title: L10n.randomChristmasOutfit,
+            action: #selector(applyRandomChristmasOutfitAction),
+            keyEquivalent: ""
+        )
+        randomOutfitItem.target = self
+        christmasMenu.addItem(randomOutfitItem)
+
         let giftItem = NSMenuItem(
-            title: L10n.unwrapChristmasGiftNow,
+            title: L10n.openChristmasBlindBox(
+                unlocked: settings.unlockedGiftPrizes.count,
+                total: ChristmasGiftPrize.allCases.count
+            ),
             action: #selector(triggerChristmasGiftAction),
             keyEquivalent: ""
         )
@@ -1386,6 +1466,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsMenu.addItem(autoRestartItem)
 
         settingsMenu.addItem(.separator())
+
+        let quickGuideItem = NSMenuItem(
+            title: L10n.quickGuideMenuItem,
+            action: #selector(openWelcomeGuide),
+            keyEquivalent: ""
+        )
+        quickGuideItem.target = self
+        settingsMenu.addItem(quickGuideItem)
 
         let versionItem = NSMenuItem(
             title: L10n.version(currentAppVersion),
@@ -1761,8 +1849,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CatSettings.shared.language = code
         permissionGuideWindow?.refreshCopy()
         hotkeyRecorderPanel?.refreshCopy()
+        WelcomeGuideWindowController.shared.refreshLanguage()
         overlayWindow.catView.needsDisplay = true
         wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
+    @objc private func openWelcomeGuide() {
+        presentWelcomeGuide()
+    }
+
+    private func presentWelcomeGuide() {
+        var lastDuoMode = CatSettings.shared.duoMode
+        let avoidRect: NSRect? = (permissionGuideWindow?.isVisible == true) ? permissionGuideWindow?.frame : nil
+        WelcomeGuideWindowController.shared.show(settings: CatSettings.shared, avoidingFrame: avoidRect) { [weak self] in
+            guard let self else { return }
+            let nowDuoMode = CatSettings.shared.duoMode
+            let enteredDuo = (!lastDuoMode && nowDuoMode)
+            lastDuoMode = nowDuoMode
+            self.overlayWindow.syncCanvasSizeForDuoMode()
+            self.syncAssignedWardrobeToPhysics()
+            self.overlayWindow.catView.invalidateCachedLayerPoses()
+            self.overlayWindow.catView.needsDisplay = true
+            self.statusItem?.menu?.update()
+            self.wakeRenderLoopIfNeeded(forceActive: true)
+            if enteredDuo {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    guard let self, CatSettings.shared.duoMode else { return }
+                    self.overlayWindow.catView.duoEngine.triggerRandomInteraction()
+                    self.overlayWindow.catView.needsDisplay = true
+                    self.wakeRenderLoopIfNeeded(forceActive: true)
+                }
+            }
+        }
     }
 
     @objc private func selectScale(_ sender: NSMenuItem) {
@@ -1982,6 +2100,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wakeRenderLoopIfNeeded(forceActive: true)
     }
 
+    @objc private func applyRandomChristmasOutfitAction() {
+        let settings = CatSettings.shared
+        if !settings.effectiveChristmasActive {
+            settings.christmasMode = .on
+            refreshChristmasSeasonIfNeeded(forceIconRefresh: true)
+        }
+        if !isPetVisible {
+            isPetVisible = true
+            overlayWindow.applyEffectiveOpacity(hiddenByFullscreen: hiddenByFullscreen)
+            overlayWindow.orderFrontRegardless()
+        }
+        settings.applyRandomChristmasOutfit()
+        syncAssignedWardrobeToPhysics()
+        KeySoundEngine.shared.playHolidayChime(.bellTap)
+        overlayWindow.catView.invalidateCachedLayerPoses()
+        overlayWindow.catView.needsDisplay = true
+        statusItem?.menu?.update()
+        wakeRenderLoopIfNeeded(forceActive: true)
+    }
+
     @objc private func triggerChristmasGiftAction() {
         let settings = CatSettings.shared
         if !settings.effectiveChristmasActive {
@@ -1993,9 +2131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             overlayWindow.applyEffectiveOpacity(hiddenByFullscreen: hiddenByFullscreen)
             overlayWindow.orderFrontRegardless()
         }
-        overlayWindow.catView.duoEngine.leftPhysics.triggerChristmasGiftNow()
-        overlayWindow.catView.invalidateCachedLayerPoses()
-        overlayWindow.catView.needsDisplay = true
+        overlayWindow.spawnInteractiveChristmasGift()
+        statusItem?.menu?.update()
         wakeRenderLoopIfNeeded(forceActive: true)
     }
 
