@@ -2447,6 +2447,10 @@ enum CatRenderer {
             bodyColor = RGBA(0.89, 0.87, 0.82, 1.0)
             borderColor = RGBA(0.20, 0.19, 0.18, 1.0)
             wheelColor = RGBA(0.88, 0.42, 0.24, 1.0)
+        case .christmasHolly:
+            bodyColor = RGBA(0.76, 0.14, 0.19, 1.0)
+            borderColor = RGBA(0.11, 0.24, 0.16, 1.0)
+            wheelColor = RGBA(0.95, 0.78, 0.30, 1.0)
         }
 
         // Mouse body (palm-rest dome toward cat at top, click buttons & scroll wheel away from cat at bottom!)
@@ -2614,6 +2618,16 @@ enum CatRenderer {
             glassBot = RGBA(0.886, 0.866, 0.814, 1.0)
             glassSeam = RGBA(0.60, 0.57, 0.51, 0.58)
             lusterAlpha = 0.32
+        case .christmasHolly:
+            wedgeTop = RGBA(0.14, 0.32, 0.22, 1.0)
+            wedgeBot = RGBA(0.08, 0.20, 0.14, 1.0)
+            wedgeBorder = RGBA(0.05, 0.12, 0.08, 0.84)
+            rimFill = RGBA(0.84, 0.68, 0.32, 1.0)
+            rimCatchlight = RGBA(1.0, 0.94, 0.76, 0.72)
+            glassTop = RGBA(0.96, 0.93, 0.88, 1.0)
+            glassBot = RGBA(0.90, 0.86, 0.80, 1.0)
+            glassSeam = RGBA(0.64, 0.20, 0.22, 0.48)
+            lusterAlpha = 0.36
         }
 
         let bounds = outerShadow.boundingBoxOfPath.union(rimPath.boundingBoxOfPath).insetBy(dx: -3, dy: -3)
@@ -2760,6 +2774,8 @@ enum CatRenderer {
                 baseGlow = baseEye.blended(with: RGBA(0.20, 0.62, 0.96, 1.0), t: 0.58)
             case .retroCream:
                 baseGlow = baseEye.blended(with: RGBA(0.90, 0.48, 0.22, 1.0), t: 0.52)
+            case .christmasHolly:
+                baseGlow = baseEye.blended(with: RGBA(0.96, 0.76, 0.24, 1.0), t: 0.58)
             }
             let clickTint = rightPress > leftPress
                 ? baseGlow.blended(with: RGBA(0.96, 0.52, 0.24, 1.0), t: 0.50)
@@ -3013,6 +3029,12 @@ enum CatRenderer {
             keyColor = RGBA(0.90, 0.88, 0.82, 1.0)
             keyBorderColor = RGBA(0.52, 0.49, 0.45, 0.86)
             accentColor = RGBA(0.88, 0.42, 0.24, 1.0)
+        case .christmasHolly:
+            baseColor = RGBA(0.08, 0.20, 0.14, 1.0)
+            deckColor = RGBA(0.12, 0.29, 0.20, 1.0)
+            keyColor = RGBA(0.97, 0.94, 0.88, 1.0)
+            keyBorderColor = RGBA(0.58, 0.52, 0.44, 0.82)
+            accentColor = RGBA(0.78, 0.16, 0.20, 1.0)
         }
 
         let lowerChassis = roundedQuadPath(
@@ -7468,6 +7490,10 @@ enum CatRenderer {
             }
             RGBA.hex(0xEB3B3B).setFill(in: ctx)
             ctx.fillEllipse(in: CGRect(x: bowX - 1.8, y: bowY - 1.8, width: 3.6, height: 3.6))
+
+        case .santaHat, .reindeerAntlers:
+            // Wave 2 xmas-renderer replaces these stubs with full festive hat artwork.
+            break
         }
 
         ctx.restoreGState()
@@ -8148,6 +8174,10 @@ enum CatRenderer {
             ctx.strokePath()
 
             ctx.restoreGState()
+
+        case .hollyBellCollar, .nordicSweaterBib:
+            // Wave 2 xmas-renderer replaces these stubs with full festive accessory artwork.
+            break
         }
 
         ctx.restoreGState()

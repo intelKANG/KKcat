@@ -107,6 +107,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/KeySound.swift"
     "$ROOT/Sources/CatPhysics.swift"
     "$ROOT/Sources/DuoEngine.swift"
+    "$ROOT/Sources/ChristmasFestival.swift"
     "$ROOT/Sources/CatRenderer.swift"
     "$ROOT/Sources/CoatPatterns.swift"
     "$ROOT/Sources/OverlayWindow.swift"

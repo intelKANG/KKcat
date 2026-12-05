@@ -9,6 +9,7 @@ enum DuoInteractionKind: Equatable {
     case snuggle
     case playFight
     case boopPlay
+    case snowballToss
 }
 
 struct DuoSpark: Equatable {
@@ -343,10 +344,11 @@ final class DuoEngine {
         nextAutoInteractionTimer = Self.randomCooldown(for: freq)
 
         switch kind {
-        case .snuggle:   interactionDuration = 3.8
-        case .playFight: interactionDuration = 4.2
-        case .boopPlay:  interactionDuration = 3.2
-        case .none:      interactionDuration = 0
+        case .snuggle:      interactionDuration = 3.8
+        case .playFight:    interactionDuration = 4.2
+        case .boopPlay:     interactionDuration = 3.2
+        case .snowballToss: interactionDuration = 3.6
+        case .none:         interactionDuration = 0
         }
 
         leftPhysics.wakeGently()
@@ -735,6 +737,9 @@ final class DuoEngine {
                     }
                 }
             }
+
+        case .snowballToss:
+            break
         }
     }
 

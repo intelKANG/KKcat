@@ -8,6 +8,7 @@ enum KeyboardTheme: String, CaseIterable {
     case classicMilk = "经典奶白暖黄 (原版)"
     case midnightHacker = "暗夜极客黑"
     case retroCream = "复古奶油灰"
+    case christmasHolly = "圣诞红绿"
 }
 
 enum KeyboardMarqueeMode: String, CaseIterable {
@@ -119,6 +120,8 @@ enum CatHat: String, CaseIterable {
     case pomBeanie = "pomBeanie"
     case miniCrown = "miniCrown"
     case strawHat = "strawHat"
+    case santaHat = "santaHat"
+    case reindeerAntlers = "reindeerAntlers"
 
     static func saved(_ raw: String) -> Self {
         Self(rawValue: raw) ?? .none
@@ -133,6 +136,8 @@ enum CatAccessory: String, CaseIterable {
     case goldBellCollar = "goldBellCollar"
     case pearlFlowerCollar = "pearlFlowerCollar"
     case pinkBowtie = "pinkBowtie"
+    case hollyBellCollar = "hollyBellCollar"
+    case nordicSweaterBib = "nordicSweaterBib"
 
     static func saved(_ raw: String) -> Self {
         Self(rawValue: raw) ?? .none
@@ -317,6 +322,40 @@ final class CatSettings {
         didSet { UserDefaults.standard.set(autoRestartOnUpdate, forKey: "kkPaw.AutoRestartOnUpdate") }
     }
 
+    // Seasonal Christmas festival preferences (v1.8.0)
+    var christmasMode: ChristmasMode {
+        didSet { UserDefaults.standard.set(christmasMode.rawValue, forKey: "kkPaw.ChristmasMode") }
+    }
+    var christmasSnow: Bool {
+        didSet { UserDefaults.standard.set(christmasSnow, forKey: "kkPaw.ChristmasSnow") }
+    }
+    var christmasDeskDecor: Bool {
+        didSet { UserDefaults.standard.set(christmasDeskDecor, forKey: "kkPaw.ChristmasDeskDecor") }
+    }
+    var christmasInteractions: Bool {
+        didSet { UserDefaults.standard.set(christmasInteractions, forKey: "kkPaw.ChristmasInteractions") }
+    }
+    private(set) var cachedInChristmasWindow: Bool = false
+    private(set) var cachedIsChristmasEveOrDay: Bool = false
+
+    var effectiveChristmasActive: Bool {
+        switch christmasMode {
+        case .on:   return true
+        case .off:  return false
+        case .auto: return cachedInChristmasWindow
+        }
+    }
+
+    @discardableResult
+    func refreshSeasonalState(now: Date = Date()) -> Bool {
+        let inWindow = HolidayCalendar.isWithinChristmasWindow(now)
+        let isEveOrDay = HolidayCalendar.isChristmasEveOrDay(now)
+        let changed = (inWindow != cachedInChristmasWindow) || (isEveOrDay != cachedIsChristmasEveOrDay)
+        cachedInChristmasWindow = inWindow
+        cachedIsChristmasEveOrDay = isEveOrDay
+        return changed
+    }
+
     func swapDuoBuddies() {
         let oldLeftCoat = coatTheme
         let oldLeftEye = eyeTheme
@@ -405,6 +444,16 @@ final class CatSettings {
         totalPetCount = max(0, Self.readInt(d, "PetCount", default: 0))
         autoCheckUpdates = Self.readBool(d, "AutoCheckUpdates", default: true)
         autoRestartOnUpdate = Self.readBool(d, "AutoRestartOnUpdate", default: true)
+        if let rawXmas = Self.readString(d, "ChristmasMode"),
+           let mode = ChristmasMode(rawValue: rawXmas) {
+            christmasMode = mode
+        } else {
+            christmasMode = .auto
+        }
+        christmasSnow = Self.readBool(d, "ChristmasSnow", default: true)
+        christmasDeskDecor = Self.readBool(d, "ChristmasDeskDecor", default: true)
+        christmasInteractions = Self.readBool(d, "ChristmasInteractions", default: true)
+        refreshSeasonalState()
     }
 }
 
@@ -508,6 +557,9 @@ enum SoloPlayKind: Int, CaseIterable {
     case happyWave
     case snackMunch
     case bellyUpCute
+    case noseSnowflake
+    case ornamentBat
+    case giftUnwrap
 }
 
 // MARK: - Cat Physics & Procedural Animation State
@@ -779,6 +831,8 @@ final class CatPhysics {
     private(set) var bellyUpBlend: CGFloat = 0
     private(set) var snackMunchPhase: CGFloat = 0
     private(set) var snackCheekPuff: CGFloat = 0
+    private(set) var crossEyeAmount: CGFloat = 0
+    private(set) var giftPrizeKind: ChristmasGiftPrize = .driedFish
     private(set) var milkeeExclusiveIntroRemaining: Int = 0
     var isDuoInteractionActive: Bool = false
 
@@ -858,6 +912,7 @@ final class CatPhysics {
         bellyUpBlend = 0
         snackMunchPhase = 0
         snackCheekPuff = 0
+        crossEyeAmount = 0
     }
 
     // Recent key memory so fast single taps linger visibly (~140ms)
@@ -935,7 +990,7 @@ final class CatPhysics {
 
         if assignedCoat == .silverShaded {
             if soloPlayQueue.isEmpty {
-                var nextBatch = SoloPlayKind.allCases.shuffled()
+                var nextBatch = ([.snackMunch, .bellyUpCute] + Self.universalSoloPlayKinds).shuffled()
                 if nextBatch.first == soloPlayKind, nextBatch.count > 1 {
                     nextBatch.swapAt(0, nextBatch.count - 1)
                 }
@@ -980,6 +1035,13 @@ final class CatPhysics {
         startSoloPlay(nextKind)
     }
 
+    /// Triggers the festive Christmas blind-box gift unwrapping solo play immediately.
+    func triggerChristmasGiftNow() {
+        giftPrizeKind = ChristmasGiftPrize.allCases.randomElement() ?? .driedFish
+        lastLocalInteractTime = CACurrentMediaTime()
+        startSoloPlay(.giftUnwrap)
+    }
+
     private func startSoloPlay(_ kind: SoloPlayKind) {
         sleepiness = 0
         isYawning = false
@@ -1003,6 +1065,9 @@ final class CatPhysics {
         case .happyWave:      soloPlayDuration = 2.0
         case .snackMunch:     soloPlayDuration = 3.6
         case .bellyUpCute:    soloPlayDuration = 4.2
+        case .noseSnowflake:  soloPlayDuration = 3.2
+        case .ornamentBat:    soloPlayDuration = 3.6
+        case .giftUnwrap:     soloPlayDuration = 3.8
         }
 
         soloPlayElapsed = 0
@@ -1084,6 +1149,9 @@ final class CatPhysics {
                     isSleepZ: false
                 ))
             }
+
+        case .noseSnowflake, .ornamentBat, .giftUnwrap:
+            earTwitch.velocity += 2.6
         }
     }
 
@@ -2098,6 +2166,9 @@ final class CatPhysics {
                     y: CatPhysics.leftPawRest.y - (42.0 + sin(time * 6.5) * 8.0) * soloEnv
                 )
                 leftPawTyping = true
+            case .noseSnowflake, .ornamentBat, .giftUnwrap:
+                leftPaw.target = CatPhysics.leftPawRest
+                leftPawTyping = false
             }
         } else if pointerEngaged {
             if usesTrackpad {
@@ -2224,6 +2295,9 @@ final class CatPhysics {
                     y: CatPhysics.rightPawRest.y - (42.0 - sin(time * 6.5) * 8.0) * soloEnv
                 )
                 rightPawTyping = true
+            case .noseSnowflake, .ornamentBat, .giftUnwrap:
+                rightPaw.target = CatPhysics.rightPawRest
+                rightPawTyping = false
             }
         } else {
             rightPaw.target = CatPhysics.rightPawRest
@@ -2355,6 +2429,8 @@ final class CatPhysics {
                 soloHeadY = (2.5 + sin(snackMunchPhase) * 1.8) * soloEnv
             case .bellyUpCute:
                 soloHeadY = 4.0 * soloEnv
+            case .noseSnowflake, .ornamentBat, .giftUnwrap:
+                soloHeadY = 0
             }
         }
         if isSoloPlaying && soloPlayKind == .bigStretch && soloProgress < 0.65 {
@@ -2460,7 +2536,7 @@ final class CatPhysics {
                 headPitch.target = -0.08 * soloEnv
                 soloTiltOverride = sin(soloPlayElapsed * 2.8) * 0.14 * soloEnv
                 soloEyeGazeOverride = CGPoint(x: sin(soloPlayElapsed * 2.4) * 0.16 * soloEnv, y: -0.05 * soloEnv)
-            case .happyWave:
+            case .happyWave, .noseSnowflake, .ornamentBat, .giftUnwrap:
                 break
             }
         } else if sleepiness > 0.45 {

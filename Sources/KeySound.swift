@@ -10,16 +10,25 @@ enum KeySoundProfile: String, CaseIterable {
     case tactile = "tactile"
     case clicky = "clicky"
     case mahjong = "mahjong"
+    case sleighBell = "sleighBell"
 
     fileprivate var seedOrdinal: UInt32 {
         switch self {
-        case .off:     return 0
-        case .linear:  return 1
-        case .tactile: return 2
-        case .clicky:  return 3
-        case .mahjong: return 4
+        case .off:        return 0
+        case .linear:     return 1
+        case .tactile:    return 2
+        case .clicky:     return 3
+        case .mahjong:    return 4
+        case .sleighBell: return 5
         }
     }
+}
+
+/// Festive holiday audio chime kinds played via `KeySoundEngine.shared.playHolidayChime(_:)`.
+enum HolidayChimeKind: Hashable {
+    case giftUnwrap
+    case treeStar
+    case bellTap
 }
 
 /// Keycap acoustic geometry class for stabilizer & cavity tuning.
@@ -156,7 +165,7 @@ enum KeySoundSynth {
         let rngSeed = seed &* 6 &+ (down ? 0 : 1) &+ stabBits &* 2 &+ profile.seedOrdinal &* 977
         var rng = KeySoundRng(rngSeed)
 
-        let pitchJitter: Float = (profile == .mahjong) ? 0.028 : 0.035
+        let pitchJitter: Float = (profile == .mahjong || profile == .sleighBell) ? 0.020 : 0.035
         let pitchMultiplier: Float
         let levelMultiplier: Float
         let duration: Float
@@ -165,15 +174,15 @@ enum KeySoundSynth {
         case .standard:
             pitchMultiplier = 1.0
             levelMultiplier = 1.0
-            duration = down ? 0.075 : 0.055
+            duration = (profile == .sleighBell) ? (down ? 0.115 : 0.072) : (down ? 0.075 : 0.055)
         case .stabilized:
             pitchMultiplier = 0.88
             levelMultiplier = 0.95
-            duration = down ? 0.085 : 0.065
+            duration = (profile == .sleighBell) ? (down ? 0.125 : 0.078) : (down ? 0.085 : 0.065)
         case .spacebar:
             pitchMultiplier = 0.82
             levelMultiplier = 0.98
-            duration = down ? 0.092 : 0.068
+            duration = (profile == .sleighBell) ? (down ? 0.135 : 0.082) : (down ? 0.092 : 0.068)
         }
 
         let pitch = (1.0 + pitchJitter * rng.bipolar()) * pitchMultiplier
@@ -237,6 +246,22 @@ enum KeySoundSynth {
             modes.append(KeySoundMode(0.000, 1450 * fScale, 0.055 * relAmp, 0.004 * relTau, 0.00015))
             impacts.append(KeySoundImpact(0.000, 0.0025 * relAmp, 2400 * pitch, 400, 0.0003))
 
+        case .sleighBell:
+            // Sleigh Bell (圣诞铃音): delicate celesta + jingle shimmer with pentatonic variation
+            let pentatonic: [Float] = [1.0, 1.12246, 1.25992, 1.49831, 1.68179, 1.33484]
+            let stepRatio = pentatonic[Int(seed % UInt32(pentatonic.count))]
+            let baseHz = 880.0 * stepRatio * fScale
+            modes.append(KeySoundMode(0.000, baseHz * 1.00, 0.22 * relAmp, 0.036 * relTau, 0.00028))
+            modes.append(KeySoundMode(0.000, baseHz * 2.01, 0.095 * relAmp, 0.022 * relTau, 0.00024))
+            modes.append(KeySoundMode(0.000, baseHz * 3.96, 0.036 * relAmp, 0.011 * relTau, 0.00020))
+            // Subtle crystalline sleigh-bell shimmer (E7 / G7 partials)
+            let shimmerScale = 1.0 + 0.018 * rng.bipolar()
+            modes.append(KeySoundMode(0.0012, 2637.0 * shimmerScale, 0.048 * relAmp, 0.016 * relTau, 0.00022))
+            modes.append(KeySoundMode(0.0024, 3136.0 * shimmerScale, 0.034 * relAmp, 0.012 * relTau, 0.00022))
+            // Gentle soft keybed warmth underneath so typing still feels grounded
+            modes.append(KeySoundMode(0.000, 245.0 * fScale, 0.085 * relAmp, 0.011 * relTau, 0.00030))
+            impacts.append(KeySoundImpact(0.000, 0.006 * relAmp, 3200 * pitch, 900, 0.00045 * relTau))
+
         case .off:
             break
         }
@@ -260,7 +285,12 @@ enum KeySoundSynth {
         var rawPeak: Float = 1e-6
         for s in out { rawPeak = max(rawPeak, abs(s)) }
         let baseGain: Float = 0.95 * level
-        let ceiling: Float = down ? 0.36 : 0.18
+        let ceiling: Float
+        if profile == .sleighBell {
+            ceiling = down ? 0.27 : 0.12
+        } else {
+            ceiling = down ? 0.36 : 0.18
+        }
         let gain = baseGain * min(1.0, ceiling / max(1e-6, baseGain * rawPeak))
 
         // Short ~4 ms end fade-out so clips never terminate on a non-zero sample click.
@@ -274,6 +304,78 @@ enum KeySoundSynth {
                 }
                 out[i] *= g
             }
+        }
+        return out
+    }
+
+    /// Synthesizes a pre-baked 48 kHz mono celesta + sleigh-bell holiday chime.
+    static func synthesizeHolidayChime(_ kind: HolidayChimeKind) -> [Float] {
+        let duration: Float
+        let notes: [(at: Float, freq: Float, amp: Float, tau: Float)]
+        let shimmers: [(at: Float, freq: Float, amp: Float, tau: Float)]
+
+        switch kind {
+        case .giftUnwrap:
+            duration = 0.56
+            notes = [
+                (0.000, 1046.50, 0.22, 0.130), // C6
+                (0.070, 1318.51, 0.23, 0.135), // E6
+                (0.140, 1567.98, 0.24, 0.145), // G6
+                (0.215, 2093.00, 0.26, 0.175)  // C7
+            ]
+            shimmers = [
+                (0.010, 2637.0, 0.040, 0.065),
+                (0.150, 3136.0, 0.048, 0.075),
+                (0.230, 3520.0, 0.036, 0.085)
+            ]
+        case .treeStar:
+            duration = 0.72
+            notes = [
+                (0.000,  783.99, 0.18, 0.140), // G5
+                (0.075, 1046.50, 0.20, 0.150), // C6
+                (0.150, 1318.51, 0.22, 0.160), // E6
+                (0.225, 1567.98, 0.24, 0.175), // G6
+                (0.310, 2093.00, 0.26, 0.220)  // C7
+            ]
+            shimmers = [
+                (0.085, 2637.0, 0.042, 0.070),
+                (0.235, 3136.0, 0.052, 0.085),
+                (0.325, 4186.0, 0.036, 0.110)
+            ]
+        case .bellTap:
+            duration = 0.26
+            notes = [
+                (0.000, 1318.51, 0.20, 0.080), // E6
+                (0.028, 1567.98, 0.14, 0.075)  // G6
+            ]
+            shimmers = [
+                (0.004, 2637.0, 0.050, 0.045),
+                (0.016, 3136.0, 0.042, 0.042)
+            ]
+        }
+
+        var out = [Float](repeating: 0, count: Int(duration * Float(sampleRate)))
+        for n in notes {
+            addMode(&out, KeySoundMode(n.at, n.freq * 1.00, n.amp, n.tau, 0.0012))
+            addMode(&out, KeySoundMode(n.at, n.freq * 2.01, n.amp * 0.36, n.tau * 0.62, 0.0010))
+            addMode(&out, KeySoundMode(n.at, n.freq * 3.96, n.amp * 0.12, n.tau * 0.34, 0.0008))
+        }
+        for s in shimmers {
+            addMode(&out, KeySoundMode(s.at, s.freq, s.amp, s.tau, 0.0008))
+        }
+
+        var rawPeak: Float = 1e-6
+        for sample in out { rawPeak = max(rawPeak, abs(sample)) }
+        let ceiling: Float = 0.28
+        let gain = min(1.0, ceiling / rawPeak)
+        let fade = min(out.count, sampleRate / 80) // ~12.5 ms smooth tail fade
+        for i in 0..<out.count {
+            var g = gain
+            let remaining = out.count - i
+            if remaining < fade {
+                g *= Float(remaining) / Float(fade)
+            }
+            out[i] *= g
         }
         return out
     }
@@ -424,6 +526,7 @@ final class KeySoundEngine {
     private var heldKeyTimes: [PhysicalKey: CFTimeInterval] = [:]
     private var lastKeyDownProfile: KeySoundProfile = .off
     private var clipBank: [KeySoundProfile: [[Float]]] = [:]
+    private var holidayChimeBank: [HolidayChimeKind: [Float]] = [:]
     private var counter: UInt32 = 1
 
     private var engine: AVAudioEngine?
@@ -460,6 +563,19 @@ final class KeySoundEngine {
     func playKeyUp(_ key: PhysicalKey, profile: KeySoundProfile, volume: Float = 0.72) {
         let execute: () -> Void = { [weak self] in
             self?.performPlayKey(key, down: false, profile: profile, volume: volume)
+        }
+        if Thread.isMainThread {
+            execute()
+        } else {
+            DispatchQueue.main.async(execute: execute)
+        }
+    }
+
+    /// Plays a pre-synthesized celesta + sleigh-bell festive chime ONLY when user audio
+    /// (typing switch sound or cat purr sound) is enabled. Reuses the 2s auto-idle stop.
+    func playHolidayChime(_ kind: HolidayChimeKind, volume: Float = 0.72) {
+        let execute: () -> Void = { [weak self] in
+            self?.performPlayHolidayChime(kind, volume: volume)
         }
         if Thread.isMainThread {
             execute()
@@ -568,6 +684,35 @@ final class KeySoundEngine {
             voices.removeFirst()
         }
         voices.append(Voice(samples: sampleClip, pos: 0, gain: linearGain))
+        os_unfair_lock_unlock(lock)
+
+        stopWork?.cancel()
+        stopWork = nil
+        startEngineIfNeeded()
+        scheduleIdleStop()
+    }
+
+    private func performPlayHolidayChime(_ kind: HolidayChimeKind, volume: Float) {
+        let settings = CatSettings.shared
+        guard settings.keySoundProfile != .off || settings.purrSoundEnabled else { return }
+        let linearGain = KeySoundSynth.perceptualGain(volume)
+        guard linearGain > 1e-5 else { return }
+
+        let clip: [Float]
+        if let cached = holidayChimeBank[kind] {
+            clip = cached
+        } else {
+            let built = KeySoundSynth.synthesizeHolidayChime(kind)
+            holidayChimeBank[kind] = built
+            clip = built
+        }
+        guard !clip.isEmpty else { return }
+
+        os_unfair_lock_lock(lock)
+        if voices.count >= Self.maxVoices {
+            voices.removeFirst()
+        }
+        voices.append(Voice(samples: clip, pos: 0, gain: linearGain))
         os_unfair_lock_unlock(lock)
 
         stopWork?.cancel()

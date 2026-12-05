@@ -819,6 +819,28 @@ enum L10n {
                 fr: "Chapeau de Paille",
                 de: "Strohhut mit rotem Band"
             )
+        case .santaHat:
+            return t(
+                en: "Santa Hat",
+                zhHans: "圣诞红帽",
+                zhHant: "聖誕紅帽",
+                ja: "サンタ帽",
+                ko: "산타 모자",
+                es: "Gorro de Navidad",
+                fr: "Bonnet de Noël",
+                de: "Nikolausmütze"
+            )
+        case .reindeerAntlers:
+            return t(
+                en: "Reindeer Antlers",
+                zhHans: "麋鹿小鹿角",
+                zhHant: "麋鹿小鹿角",
+                ja: "トナカイの角",
+                ko: "루돌프 뿔",
+                es: "Cuernos de Reno",
+                fr: "Bois de Renne",
+                de: "Rentiergeweih"
+            )
         }
     }
 
@@ -901,6 +923,28 @@ enum L10n {
                 fr: "Nœud Papillon Rose",
                 de: "Rosa Fliege"
             )
+        case .hollyBellCollar:
+            return t(
+                en: "Holly Bell Collar",
+                zhHans: "冬青铃铛项圈",
+                zhHant: "冬青鈴鐺項圈",
+                ja: "ヒイラギ鈴首輪",
+                ko: "호랑가시 방울 목걸이",
+                es: "Collar de Acebo",
+                fr: "Collier Houx & Clochette",
+                de: "Stechpalmen-Glöckchen"
+            )
+        case .nordicSweaterBib:
+            return t(
+                en: "Nordic Knit Bib",
+                zhHans: "北欧雪花围兜",
+                zhHant: "北歐雪花圍兜",
+                ja: "北欧ニットスタイ",
+                ko: "노르딕 니트 턱받이",
+                es: "Cuello Nórdico",
+                fr: "Col Nordique",
+                de: "Nordischer Strickkragen"
+            )
         }
     }
 
@@ -951,6 +995,17 @@ enum L10n {
                 es: "Gris Crema",
                 fr: "Gris Crème",
                 de: "Cremegrau"
+            )
+        case .christmasHolly:
+            return t(
+                en: "Christmas Holly",
+                zhHans: "圣诞红绿",
+                zhHant: "聖誕紅綠",
+                ja: "クリスマスホーリー",
+                ko: "크리스마스 홀리",
+                es: "Acebo Navideño",
+                fr: "Houx de Noël",
+                de: "Weihnachts-Stechpalme"
             )
         }
     }
@@ -1088,6 +1143,17 @@ enum L10n {
                 es: "Mahjong",
                 fr: "Mahjong",
                 de: "Mahjong"
+            )
+        case .sleighBell:
+            return t(
+                en: "Sleigh Bell",
+                zhHans: "圣诞铃音",
+                zhHant: "聖誕鈴音",
+                ja: "ジングルベル",
+                ko: "징글벨",
+                es: "Cascabel Navideño",
+                fr: "Grelots de Noël",
+                de: "Schlittenglocken"
             )
         }
     }
@@ -2142,6 +2208,228 @@ enum L10n {
             es: "El proceso actual no se ejecuta desde un paquete .app.",
             fr: "Le processus actuel ne s'exécute pas depuis un paquet .app.",
             de: "Der aktuelle Prozess läuft nicht aus einem .app-Bundle."
+        )
+    }
+
+    // MARK: - Flattened Menus & Christmas Mode (v1.8.0)
+
+    static var wardrobeMenu: String {
+        t(
+            en: "Wardrobe",
+            zhHans: "衣橱穿搭",
+            zhHant: "衣櫥穿搭",
+            ja: "ワードローブ",
+            ko: "옷장 꾸미기",
+            es: "Vestuario",
+            fr: "Garde-robe",
+            de: "Garderobe"
+        )
+    }
+
+    static var duoSettingsMenu: String {
+        t(
+            en: "Duo Settings",
+            zhHans: "搭档设置",
+            zhHant: "搭檔設定",
+            ja: "デュオ設定",
+            ko: "듀오 설정",
+            es: "Ajustes de Dúo",
+            fr: "Réglages Duo",
+            de: "Duo-Einstellungen"
+        )
+    }
+
+    static var deskAndSoundMenu: String {
+        t(
+            en: "Desk & Sound",
+            zhHans: "键鼠与音效",
+            zhHant: "鍵鼠與音效",
+            ja: "デスクとサウンド",
+            ko: "데스크 및 사운드",
+            es: "Escritorio y Sonido",
+            fr: "Bureau & Son",
+            de: "Schreibtisch & Ton"
+        )
+    }
+
+    static var switchCompanionMenu: String {
+        t(
+            en: "Switch Companion",
+            zhHans: "切换伙伴",
+            zhHant: "切換夥伴",
+            ja: "パートナー切替",
+            ko: "파트너 전환",
+            es: "Cambiar Compañero",
+            fr: "Changer de Compagnon",
+            de: "Begleiter wechseln"
+        )
+    }
+
+    static var pointerDeviceHeader: String {
+        t(
+            en: "Pointer Device",
+            zhHans: "指针设备",
+            zhHant: "指標裝置",
+            ja: "ポインティングデバイス",
+            ko: "포인팅 장치",
+            es: "Dispositivo Puntero",
+            fr: "Dispositif de Pointage",
+            de: "Zeigegerät"
+        )
+    }
+
+    static var typingAndPurrHeader: String {
+        t(
+            en: "Typing & Purr Sound",
+            zhHans: "打字与呼噜音效",
+            zhHant: "打字與呼嚕音效",
+            ja: "打鍵音・ゴロゴロ音",
+            ko: "타건음 및 골골송",
+            es: "Sonido de Teclas y Ronroneo",
+            fr: "Clavier & Ronronnement",
+            de: "Tipp- & Schnurrgeräusch"
+        )
+    }
+
+    static var christmasModeMenu: String {
+        t(
+            en: "Christmas Mode",
+            zhHans: "圣诞模式",
+            zhHant: "聖誕模式",
+            ja: "クリスマスモード",
+            ko: "크리스마스 모드",
+            es: "Modo Navidad",
+            fr: "Mode Noël",
+            de: "Weihnachtsmodus"
+        )
+    }
+
+    static var christmasModeActiveMenu: String {
+        t(
+            en: "Christmas Mode · Active",
+            zhHans: "圣诞模式 · 开启中",
+            zhHant: "聖誕模式 · 開啟中",
+            ja: "クリスマスモード · 有効",
+            ko: "크리스마스 모드 · 켜짐",
+            es: "Modo Navidad · Activo",
+            fr: "Mode Noël · Actif",
+            de: "Weihnachtsmodus · Aktiv"
+        )
+    }
+
+    static var christmasTriggerHeader: String {
+        t(
+            en: "Activation",
+            zhHans: "启动方式",
+            zhHant: "啟動方式",
+            ja: "有効化",
+            ko: "활성화 방식",
+            es: "Activación",
+            fr: "Activation",
+            de: "Aktivierung"
+        )
+    }
+
+    static var christmasElementsHeader: String {
+        t(
+            en: "Festive Elements",
+            zhHans: "圣诞氛围项",
+            zhHant: "聖誕氛圍項",
+            ja: "クリスマス演出",
+            ko: "크리스마스 요소",
+            es: "Elementos Festivos",
+            fr: "Éléments Festifs",
+            de: "Festliche Elemente"
+        )
+    }
+
+    static func christmasModeOption(_ mode: ChristmasMode) -> String {
+        switch mode {
+        case .auto:
+            return t(
+                en: "Auto (Dec 20–27)",
+                zhHans: "自动 (12.20–12.27)",
+                zhHant: "自動 (12.20–12.27)",
+                ja: "自動 (12/20–27)",
+                ko: "자동 (12.20–12.27)",
+                es: "Auto (20–27 dic)",
+                fr: "Auto (20–27 déc.)",
+                de: "Auto (20.–27. Dez.)"
+            )
+        case .on:
+            return t(
+                en: "Always On",
+                zhHans: "始终开启",
+                zhHant: "始終開啟",
+                ja: "常にオン",
+                ko: "항상 켜기",
+                es: "Siempre Activo",
+                fr: "Toujours Activé",
+                de: "Immer Ein"
+            )
+        case .off:
+            return t(
+                en: "Off",
+                zhHans: "关闭",
+                zhHant: "關閉",
+                ja: "オフ",
+                ko: "끄기",
+                es: "Desactivado",
+                fr: "Désactivé",
+                de: "Aus"
+            )
+        }
+    }
+
+    static var christmasSnowToggle: String {
+        t(
+            en: "Warm Snowfall",
+            zhHans: "暖金微距飘雪",
+            zhHant: "暖金微距飄雪",
+            ja: "あったか粉雪",
+            ko: "따뜻한 눈송이",
+            es: "Nieve Cálida",
+            fr: "Neige Dorée",
+            de: "Warmer Schneefall"
+        )
+    }
+
+    static var christmasDeskDecorToggle: String {
+        t(
+            en: "Lights & Desk Decor",
+            zhHans: "彩灯与桌面摆件",
+            zhHant: "彩燈與桌面擺件",
+            ja: "イルミとデスク飾り",
+            ko: "전구 및 데스크 장식",
+            es: "Luces y Decoración",
+            fr: "Guirlande & Décor",
+            de: "Lichter & Deko"
+        )
+    }
+
+    static var christmasInteractionsToggle: String {
+        t(
+            en: "Festive Cat Capers",
+            zhHans: "猫咪圣诞小剧场",
+            zhHant: "貓咪聖誕小劇場",
+            ja: "クリスマスミニ劇",
+            ko: "크리스마스 고양이 극장",
+            es: "Travesuras Navideñas",
+            fr: "Scènes de Noël",
+            de: "Weihnachtsspaß"
+        )
+    }
+
+    static var unwrapChristmasGiftNow: String {
+        t(
+            en: "Send a Christmas Gift!",
+            zhHans: "送一份圣诞盲盒！",
+            zhHant: "送一份聖誕盲盒！",
+            ja: "クリスマスギフトを贈る！",
+            ko: "크리스마스 선물 보내기!",
+            es: "¡Enviar un Regalo!",
+            fr: "Offrir un Cadeau !",
+            de: "Weihnachtsgeschenk senden!"
         )
     }
 }
